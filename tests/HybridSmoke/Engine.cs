@@ -1,0 +1,180 @@
+// Minimal deterministic engine doubles. Production controllers and serializers are linked in the project.
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using EasyHKMP.HybridCoop.Core;
+using Hkmp.Api.Client;
+namespace UnityEngine {
+    public class Obj { public static implicit operator bool(Obj o) => o != null; }
+    public class MonoBehaviour : Obj {
+        public GameObject gameObject = new();
+        public Transform transform => gameObject.transform;
+        public bool TryGetComponent<T>(out T value) => gameObject.TryGetComponent(out value);
+    }
+    public class GameObject : Obj {
+        public Scene scene;
+        public Transform transform = new();
+        public Rigidbody2D body = new();
+        public bool TryGetComponent<T>(out T value) {
+            value = body is T result ? result : default;
+            return value != null;
+        }
+    }
+    public class Rigidbody2D : Obj { public bool simulated = true; }
+    public class Transform : Obj {
+        public Vector3 position, localPosition, localScale = new(1,1,1);
+        public Vector3 lossyScale => localScale;
+    }
+    public struct Vector2(float a,float b) {
+        public float x=a,y=b;
+        public float sqrMagnitude => x*x+y*y;
+        public static Vector2 up => new(0,1);
+        public static implicit operator Vector2(Vector3 v)=>new(v.x,v.y);
+        public static implicit operator Vector3(Vector2 v)=>new(v.x,v.y,0);
+        public static Vector2 operator +(Vector2 a,Vector2 b)=>new(a.x+b.x,a.y+b.y);
+        public static Vector2 operator -(Vector2 a,Vector2 b)=>new(a.x-b.x,a.y-b.y);
+        public static Vector2 operator *(Vector2 a,float b)=>new(a.x*b,a.y*b);
+    }
+    public struct Vector3(float a,float b,float c) {
+        public float x=a,y=b,z=c;
+        public static Vector3 operator -(Vector3 a,Vector3 b)=>new(a.x-b.x,a.y-b.y,a.z-b.z);
+    }
+    public static class Mathf {
+        public static float Abs(float a)=>Math.Abs(a);
+        public static float Sign(float a)=>Math.Sign(a);
+    }
+    public static class Time {
+        public static float unscaledTime,deltaTime,realtimeSinceStartup,timeScale=1;
+    }
+    public enum KeyCode { None,G,B }
+    public static class Input {
+        public static KeyCode key;
+        public static bool GetKeyDown(KeyCode k)=>key==k;
+    }
+    public static class Application { public static bool CanStreamedLevelBeLoaded(string s)=>true; }
+    public static class Screen { public static int width,height; }
+    public record Rect(float x,float y,float w,float h);
+    public static class GUI { public static void Box(Rect r,string message){} }
+}
+namespace UnityEngine.SceneManagement {
+    public struct Scene { public string name; }
+    public static class SceneManager {
+        public static event Action<Scene,Scene> activeSceneChanged;
+        public static Scene current;
+        public static Scene GetActiveScene()=>current;
+    }
+}
+namespace GlobalEnums {
+    public enum GameState { PLAYING }
+    public enum HazardType { Spike }
+    public enum CollisionSide { other }
+}
+public class GameManager : MonoBehaviour {
+    public static GameManager instance;
+    public bool isPaused,IsInSceneTransition,acceptingInput=true;
+    public GameManager inputHandler=>this;
+    public GlobalEnums.GameState gameState;
+    public bool IsGameplayScene()=>true;
+    public class SceneLoadInfo {
+        public string SceneName, EntryGateName;
+        public bool WaitForSceneTransitionCameraFade,PreventCameraFadeOut;
+    }
+    public SceneLoadInfo pending;
+    public void BeginSceneTransition(SceneLoadInfo info)=>pending=info;
+}
+public class HeroController : MonoBehaviour {
+    public static HeroController instance;
+    public HeroController cState=>this;
+    public bool onGround=true,dead,controlReqlinquished,hazardDeath,hazardRespawning,transitioning,facingRight;
+    public int damage;
+    public void FaceRight()=>facingRight=true;
+    public void FaceLeft()=>facingRight=false;
+    public void RelinquishControl()=>controlReqlinquished=true;
+    public void RegainControl()=>controlReqlinquished=false;
+    public void TakeDamage(GameObject obj,GlobalEnums.CollisionSide side,int amount,int type)=>damage+=amount;
+}
+public class PlayerData {
+    public static PlayerData instance=new();
+    public bool atBench,respawnFacingRight;
+    public string respawnScene="Town",respawnMarkerName="bench";
+    public int respawnType;
+}
+public class TransitionPoint : MonoBehaviour {
+    public static List<TransitionPoint> TransitionPoints=new();
+    public bool isActiveAndEnabled=true;
+    public string targetScene,entryPoint;
+}
+public class tk2dSpriteAnimator {
+    public tk2dSpriteAnimator[] frames;
+    public int spriteId,spriteCollection;
+    public tk2dSpriteAnimator GetClipByName(string name)=>null;
+    public void SetSprite(int collection,int id){}
+}
+public class BossSceneController {}
+namespace HutongGames.PlayMaker { public class Fsm { public GameObject GameObject=new(); } }
+namespace On {
+    public class GameManager {
+        public delegate void orig_BeginSceneTransition(global::GameManager game,global::GameManager.SceneLoadInfo info);
+        public static event Action<orig_BeginSceneTransition,global::GameManager,global::GameManager.SceneLoadInfo> BeginSceneTransition;
+    }
+    public class HeroController {
+        public delegate System.Collections.IEnumerator orig_DieFromHazard(global::HeroController hero,GlobalEnums.HazardType type,float angle);
+        public static event Func<orig_DieFromHazard,global::HeroController,GlobalEnums.HazardType,float,System.Collections.IEnumerator> DieFromHazard;
+    }
+    public class BossSceneController {
+        public delegate void orig_EndBossScene(global::BossSceneController boss);
+        public static event Action<orig_EndBossScene,global::BossSceneController> EndBossScene;
+    }
+}
+namespace On.HutongGames.PlayMaker {
+    public class Fsm {
+        public delegate void orig_Update(global::HutongGames.PlayMaker.Fsm fsm);
+        public static event Action<orig_Update,global::HutongGames.PlayMaker.Fsm> Update;
+    }
+}
+namespace Hkmp.Util { static class SceneUtil { public static bool IsNonGameplayScene(string s)=>false; } }
+namespace Hkmp.Game.Client.Entity { static class BossHealth { public static bool IsBossObject(GameObject obj)=>true; } }
+namespace Hkmp.Api.Client {
+    public class IClientPlayer {
+        public bool IsInLocalScene=true;
+        public GameObject PlayerObject=new();
+    }
+}
+namespace EasyHKMP.HybridCoop.Core {
+    public class HybridCoopManager {
+        public static HybridCoopManager Instance;
+        public HybridPacketRouter Router;
+        public Revive.DownedController Downed=new();
+        public HybridCoopManager Effects=>this;
+        public int mounts,drops,arrivals;
+        public void Carry(GameObject obj,bool up){ if(up) mounts++; else drops++; }
+        public void BossArrival(GameObject obj)=>arrivals++;
+    }
+    public static class BossArenaDetector {
+        public static bool IsReviveRuleScene()=>false;
+        public static bool IsDreamEncounter(string s)=>false;
+        public static bool IsColosseumScene(string s)=>false;
+    }
+}
+namespace EasyHKMP.HybridCoop.Revive {
+    public class DownedController {
+        public bool IsDowned,IsPartnerDowned;
+        public static bool TryGroundedPosition(HeroController hero,Vector2 p,float r,out Vector2 safe){
+            safe=new(p.x,0);return true;
+        }
+        public static void PlaceHero(HeroController h,Vector2 p)=>h.transform.position=p;
+    }
+}
+namespace EasyHKMP.HybridCoop.Infra {
+    public class PlayerIndividualSaveData {
+        public string RespawnScene,RespawnMarker;
+        public int RespawnType;
+        public bool RespawnFacingRight;
+    }
+}
+namespace EasyHKMP.HybridCoop.BossInstance {
+    public class BossSummonUI {
+        public Action accept,decline;
+        public void ShowRequest(string scene,float duration,Action yes,Action no){accept=yes;decline=no;}
+        public void Hide(){accept=null;decline=null;}
+    }
+}

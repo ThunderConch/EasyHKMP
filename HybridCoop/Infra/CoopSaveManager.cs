@@ -277,15 +277,7 @@ namespace EasyHKMP.HybridCoop.Infra
         {
             if (next.name == "Menu_Title")
             {
-                _playingDedicatedProfile = false;
-                _protectVanillaSave = false;
-                _protectedSlot = 0;
-                _snapshot = null;
-                _resumePosition = null;
-                _initialSpawn = null;
-                _sendProgressWhenReady = false;
-                _itemSync.ResetProgress();
-                HybridCoopManager.Instance?.NpcVote?.RestoreDecisions(null);
+                ClearPendingProfile();
                 return;
             }
 
@@ -296,6 +288,20 @@ namespace EasyHKMP.HybridCoop.Infra
                 _protectVanillaSave = true;
                 LoadSnapshot(game.profileID);
             }
+        }
+
+        internal void ClearPendingProfile()
+        {
+            _selectingDedicatedProfile = false;
+            _playingDedicatedProfile = false;
+            _protectVanillaSave = false;
+            _protectedSlot = 0;
+            _snapshot = null;
+            _resumePosition = null;
+            _initialSpawn = null;
+            _sendProgressWhenReady = false;
+            _itemSync.ResetProgress();
+            HybridCoopManager.Instance?.NpcVote?.RestoreDecisions(null);
         }
 
         private static string GetCoopSavePath(int slotId, bool dedicated) =>

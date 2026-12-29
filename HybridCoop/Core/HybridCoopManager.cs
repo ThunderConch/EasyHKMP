@@ -19,6 +19,7 @@ namespace EasyHKMP.HybridCoop.Core
         public HostConfigSettings Config { get; private set; }
         internal HostConfigMenu HostConfig { get; private set; }
         internal CoopEffects Effects { get; private set; }
+        internal HybridReadyLobby Lobby { get; private set; }
 
         // Part 1
         public DownedController Downed { get; private set; }
@@ -88,6 +89,8 @@ namespace EasyHKMP.HybridCoop.Core
 
             if (transport is EasyHKMPTransportAdapter adapter)
             {
+                Lobby = new HybridReadyLobby(adapter, Router);
+                adapter.ClientManager.DisconnectEvent += Lobby.Reset;
                 gameObject.AddComponent<CarryController>().Initialize(this, adapter);
                 _bridge = gameObject.AddComponent<HybridCoopGameBridge>();
                 _bridge.Initialize(this, adapter);
@@ -104,12 +107,17 @@ namespace EasyHKMP.HybridCoop.Core
             NpcVote?.CancelPendingVote("파트너 연결이 끊어졌습니다.");
         }
 
+        private void Update() => Lobby?.Tick(Time.unscaledTime);
+
         private void OnDestroy()
         {
             if (Transport != null)
                 Transport.OnPartnerDisconnected -= OnPartnerDisconnected;
 
             _bridge?.Dispose();
+            if (Transport is EasyHKMPTransportAdapter adapter && Lobby != null)
+                adapter.ClientManager.DisconnectEvent -= Lobby.Reset;
+            Lobby?.Dispose();
             ItemSync?.Dispose();
             ShopSync?.Dispose();
             SaveManager?.Dispose();

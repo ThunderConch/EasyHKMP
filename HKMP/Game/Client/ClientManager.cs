@@ -850,7 +850,9 @@ internal class ClientManager : IClientManager {
         }
 
         if (!_autoConnect) {
-            if (_shareSaves) {
+            if (IsHybridRoom) {
+                _uiManager.OpenHybridLobby(false);
+            } else if (_shareSaves) {
                 // This was not an auto-connect and saves are shared, so we set save data.
                 // Otherwise, with hosting we already have the save data, or without shared saves, we don't need it.
                 _saveManager.SetSaveWithData(serverInfo.CurrentSave);
@@ -859,9 +861,7 @@ internal class ClientManager : IClientManager {
             } else {
                 // This was not an auto-connect and saves are not shared, so we need to prompt the user
                 // with a local save file that they want to use
-                UiManager.InternalChatBox.AddMessage(IsHybridRoom
-                    ? "Choose your HybridCoop profile."
-                    : "Everyone plays on their own file. Choose the one you want to use.");
+                UiManager.InternalChatBox.AddMessage("Everyone plays on their own file. Choose the one you want to use.");
                 _uiManager.OpenSaveSlotSelection(saveSelected => {
                     // If this callback executes, but we have not selected a save (by pressing the back button on the
                     // save selection screen, we need to disconnect from the server again, because we are not entering
@@ -871,7 +871,7 @@ internal class ClientManager : IClientManager {
                     }
 
                     Disconnect();
-                }, serverInfo.IsHybridRoom);
+                });
             }
         }
 
@@ -927,7 +927,7 @@ internal class ClientManager : IClientManager {
             _ => null
         };
 
-        if (_uiManager.IsSelectingSaveSlot) {
+        if (_uiManager.IsSelectingSaveSlot || _uiManager.IsInHybridLobby) {
             // Disconnect without sending the server that we disconnect, because the server knows that already
             InternalDisconnect();
             _uiManager.ReturnToMultiplayerMenuFromSaveSelection(message ?? "You are disconnected from the server");
@@ -1671,7 +1671,7 @@ internal class ClientManager : IClientManager {
         Logger.Info("Connection to server timed out, moving to main menu");
 
         const string message = "You are disconnected from the server (server timed out)";
-        if (_uiManager.IsSelectingSaveSlot) {
+        if (_uiManager.IsSelectingSaveSlot || _uiManager.IsInHybridLobby) {
             Disconnect();
             _uiManager.ReturnToMultiplayerMenuFromSaveSelection(message);
             return;

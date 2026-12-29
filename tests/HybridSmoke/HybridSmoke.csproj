@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <NoWarn>CS0067;CS0649;CS8632</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../HybridCoop/Core/IHybridTransport.cs;../../HybridCoop/Core/HybridPacketRouter.cs;../../HybridCoop/Core/HybridReadyLobby.cs;../../HybridCoop/Exploration/CarryController.cs;../../HybridCoop/BossInstance/BossSummonManager.cs" />
+  </ItemGroup>
+</Project>

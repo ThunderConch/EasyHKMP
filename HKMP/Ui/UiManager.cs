@@ -260,6 +260,9 @@ internal class UiManager : IUiManager {
     /// </summary>
     private Action<bool> _saveSlotSelectedAction;
     private CoopSaveManager _dedicatedProfileSelection;
+    private HybridReadyLobby _hybridLobby;
+    private string _hybridLobbyCode;
+    internal bool IsInHybridLobby => _hybridLobby?.IsOpen == true;
     private Action _restoreProfileTitle;
 
     /// <summary>
@@ -389,7 +392,8 @@ internal class UiManager : IUiManager {
         On.UIManager.UIGoToMainMenu += (orig, self) => {
             // The button for going back leads here from the save slots. Without this, the next game without multiplayer
             // would be hosted
-            EndSaveSlotSelection(false);
+            if (IsInHybridLobby) LeaveHybridLobby();
+            else EndSaveSlotSelection(false);
 
             orig(self);
 
@@ -417,6 +421,20 @@ internal class UiManager : IUiManager {
         };
 
         _connectInterface.StartHostButtonPressed += (username, port, hostMode, routerPort) => {
+            if (ModServerManager.IsHybridHostMode(hostMode)) {
+                try {
+                    RequestServerStartHostEvent?.Invoke(port, hostMode, routerPort);
+                    OpenHybridLobby(true);
+                    RequestClientConnectEvent?.Invoke(LocalhostAddress, port, username, true);
+                } catch (Exception e) {
+                    Logger.Error($"Could not open HybridCoop lobby:\n{e}");
+                    LeaveHybridLobby();
+                    RequestServerStopHostEvent?.Invoke();
+                    _connectInterface.ShowError("코옵 방을 만들 수 없습니다.");
+                }
+                return;
+            }
+
             OpenSaveSlotSelection(saveSelected => {
                 if (!saveSelected) {
                     routerPort?.Close();
@@ -436,8 +454,13 @@ internal class UiManager : IUiManager {
 
                 RequestClientConnectEvent?.Invoke(LocalhostAddress, port, username, true);
                 CoopHost.Current?.OnHosting(port);
-            }, ModServerManager.IsHybridHostMode(hostMode));
+            });
         };
+        _connectInterface.LobbyProfilePressed += () => {
+            if (IsInHybridLobby && !_hybridLobby.LocalReady && !IsSelectingSaveSlot)
+                OpenSaveSlotSelection(dedicatedProfile: true);
+        };
+        _connectInterface.LobbyStartPressed += () => _hybridLobby?.TryStartGame();
 
         _connectInterface.StartLocalCoop = () => StartLocalCoop?.Invoke();
         _connectInterface.ConnectButtonPressed += (address, port, username) => {
@@ -634,6 +657,7 @@ internal class UiManager : IUiManager {
     /// </summary>
     private void OnStartNewGame(On.GameManager.orig_StartNewGame orig, GameManager self, bool permaDeathMode, bool bossRushMode) {
         _dedicatedProfileSelection?.PrepareNewProfile(self.profileID);
+        if (DeferHybridLobbyGame(() => self.StartNewGame(permaDeathMode, bossRushMode))) return;
         orig(self, permaDeathMode, bossRushMode);
         EndSaveSlotSelection(true);
     }
@@ -643,8 +667,66 @@ internal class UiManager : IUiManager {
     /// the save menu.
     /// </summary>
     private void OnContinueGame(On.GameManager.orig_ContinueGame orig, GameManager self) {
+        if (DeferHybridLobbyGame(self.ContinueGame)) return;
         orig(self);
         EndSaveSlotSelection(true);
+    }
+
+    internal void OpenHybridLobby(bool hosting) {
+        if (_hybridLobby == null) {
+            _hybridLobby = HybridCoopManager.Instance.Lobby;
+            _hybridLobby.Changed += RefreshHybridLobby;
+        }
+        _hybridLobby.Open(hosting);
+        ShowHybridLobbyPage();
+    }
+
+    private void ShowHybridLobbyPage() {
+        _connectInterface.ShowHybridLobby(_hybridLobby.IsHosting ? _hybridLobbyCode : null);
+        RefreshHybridLobby();
+    }
+
+    private void RefreshHybridLobby() {
+        if (IsInHybridLobby) {
+            _connectInterface.SetHybridLobbyState(_hybridLobby.IsHosting, _hybridLobby.PartnerPresent,
+                _hybridLobby.LocalReady, _hybridLobby.PartnerReady, _hybridLobby.CanStart);
+        }
+    }
+
+    private bool DeferHybridLobbyGame(Action enterGame) {
+        if (!IsInHybridLobby || _dedicatedProfileSelection == null) return false;
+        EndSaveSlotSelection(true);
+        UM.StartCoroutine(ReadyHybridLobby(enterGame));
+        return true;
+    }
+
+    private IEnumerator ReadyHybridLobby(Action enterGame) {
+        yield return GoToMultiplayerMenu();
+        if (!IsInHybridLobby) yield break;
+        _hybridLobby.SetReady(() => {
+            IH.StopUIInput();
+            _connectGroup.SetActive(false);
+            UM.uiAudioPlayer.PlayStartGame();
+            if (MenuStyles.Instance) MenuStyles.Instance.StopAudio();
+            enterGame();
+        });
+    }
+
+    private void LeaveHybridLobby() {
+        if (!IsInHybridLobby) return;
+        bool hosting = _hybridLobby.IsHosting;
+        ClearHybridLobby();
+        RequestClientDisconnectEvent?.Invoke();
+        if (hosting) RequestServerStopHostEvent?.Invoke();
+        _connectInterface.ShowHomePage();
+    }
+
+    private void ClearHybridLobby() {
+        if (!IsInHybridLobby) return;
+        _hybridLobby.Reset();
+        EndSaveSlotSelection(false);
+        HybridCoopManager.Instance?.SaveManager.ClearPendingProfile();
+        ClearProfileSlotCache();
     }
 
     /// <summary>
@@ -729,6 +811,11 @@ internal class UiManager : IUiManager {
     /// Go back to the first page of the multiplayer menu, or to the main menu if that is open already.
     /// </summary>
     private void GoBackInMultiplayerMenu() {
+        if (IsInHybridLobby) {
+            LeaveHybridLobby();
+            return;
+        }
+
         // There is only one back button, also for the other pages of the panel
         if (_connectInterface.GoBack()) {
             return;
@@ -791,7 +878,8 @@ internal class UiManager : IUiManager {
         UM.currentDynamicMenu = _connectMenu;
         UM.menuState = MainMenuState.DYNAMIC_MENU;
 
-        _connectInterface.ShowHomePage();
+        if (IsInHybridLobby) ShowHybridLobbyPage();
+        else _connectInterface.ShowHomePage();
         _connectGroup.SetActive(true);
         _isOpeningMultiplayerMenu = false;
     }
@@ -1014,13 +1102,17 @@ internal class UiManager : IUiManager {
     /// <param name="joinCode">The code for joining, or null if players connect with the IP address and port.</param>
     /// <param name="hasSteam">Whether friends can be invited through Steam.</param>
     /// <param name="isInternet">Whether the code has the IP address of the host in it.</param>
-    public void OnHostingStarted(string joinCode, bool hasSteam, bool isInternet) {
+    public void OnHostingStarted(string joinCode, bool hasSteam, bool isInternet, bool hybridRoom) {
         if (CoopHost.Current != null) {
             // There is nobody to invite, allow or kick with local co-op
             return;
         }
 
         _hostInterface.OnHostingStarted(joinCode, hasSteam);
+        if (hybridRoom) {
+            _hybridLobbyCode = joinCode;
+            return;
+        }
 
         if (isInternet) {
             InternalChatBox.AddMessage("You are hosting! Pause the game to copy your join code. Your IP address is in it,");
@@ -1033,7 +1125,14 @@ internal class UiManager : IUiManager {
     /// <summary>
     /// Callback method for when we stop hosting.
     /// </summary>
-    public void OnHostingStopped() => _hostInterface.OnHostingStopped();
+    public void OnHostingStopped() {
+        _hostInterface.OnHostingStopped();
+        _hybridLobbyCode = null;
+        if (IsInHybridLobby && _hybridLobby.IsHosting) {
+            ClearHybridLobby();
+            if (IsMultiplayerMenuOpen()) _connectInterface.ShowHomePage();
+        }
+    }
 
     /// <summary>
     /// Callback method for when the client successfully connects.
@@ -1048,6 +1147,7 @@ internal class UiManager : IUiManager {
     /// </summary>
     /// <param name="result">The result of the failed connection.</param>
     public void OnFailedConnect(ConnectionFailedResult result) {
+        if (IsInHybridLobby && _hybridLobby.IsHosting) LeaveHybridLobby();
         _connectInterface.OnFailedConnect(result);
     }
 
@@ -1055,6 +1155,9 @@ internal class UiManager : IUiManager {
     /// Callback method for when the client disconnects.
     /// </summary>
     public void OnClientDisconnect() {
+        bool stopHosting = IsInHybridLobby && _hybridLobby.IsHosting;
+        ClearHybridLobby();
+        if (stopHosting) RequestServerStopHostEvent?.Invoke();
         _connectInterface.OnClientDisconnect();
         _pingInterface.SetEnabled(false);
     }

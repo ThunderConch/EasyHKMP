@@ -123,6 +123,7 @@ internal class ConnectInterface {
 
     private readonly ComponentGroup _homePage;
     private readonly ComponentGroup _hostPage;
+    private readonly ComponentGroup _lobbyPage;
     private readonly ComponentGroup _friendsPage;
     private readonly ComponentGroup _codePage;
     private readonly ComponentGroup _directPage;
@@ -138,6 +139,15 @@ internal class ConnectInterface {
     private ButtonComponent _savesButton;
     private ButtonComponent _enemiesButton;
     private ITextComponent _saveModeText;
+    private ITextComponent _lobbyStatus;
+    private ButtonComponent _lobbyInvite;
+    private ButtonComponent _lobbyCopy;
+    private ButtonComponent _lobbyProfile;
+    private ButtonComponent _lobbyStart;
+    private string _lobbyCode;
+
+    internal event Action LobbyProfilePressed;
+    internal event Action LobbyStartPressed;
 
     private ITextComponent _friendsText;
     private readonly ButtonComponent[] _friendButtons = new ButtonComponent[MaxFriends];
@@ -249,12 +259,14 @@ internal class ConnectInterface {
 
         _homePage = new ComponentGroup(true, connectGroup);
         _hostPage = new ComponentGroup(false, connectGroup);
+        _lobbyPage = new ComponentGroup(false, connectGroup);
         _friendsPage = new ComponentGroup(false, connectGroup);
         _codePage = new ComponentGroup(false, connectGroup);
         _directPage = new ComponentGroup(false, connectGroup);
 
         CreateHomePage();
         CreateHostPage();
+        CreateLobbyPage();
         CreateFriendsPage();
         CreateCodePage();
         CreateDirectPage();
@@ -360,6 +372,26 @@ internal class ConnectInterface {
         ShowPage(_homePage);
     }
 
+    internal void ShowHybridLobby(string code) {
+        _lobbyCode = code;
+        _lobbyCopy.SetText("참가 코드 복사");
+        _lobbyInvite.SetText("Steam 친구 초대");
+        HideOldJoinText();
+        ShowPage(_lobbyPage);
+    }
+
+    internal void SetHybridLobbyState(bool hosting, bool partnerPresent, bool localReady, bool partnerReady, bool canStart) {
+        _lobbyInvite.SetInteractable(hosting);
+        _lobbyCopy.SetInteractable(hosting && _lobbyCode != null);
+        _lobbyProfile.SetInteractable(!localReady);
+        _lobbyProfile.SetText(localReady ? "내 프로필 준비 완료" : "코옵 프로필 선택");
+        _lobbyStart.SetInteractable(canStart);
+        _lobbyStart.SetText(hosting ? "코옵 시작" : "호스트의 시작을 기다리는 중");
+        _lobbyStatus.SetText(partnerPresent
+            ? partnerReady ? "동료 준비 완료" : "동료가 코옵 프로필을 선택하는 중"
+            : "동료가 참가하기를 기다리는 중");
+    }
+
     /// <summary>
     /// Go back to the first page, for the back button of the menu below the panel.
     /// </summary>
@@ -390,7 +422,7 @@ internal class ConnectInterface {
 
         var previousPage = _currentPage;
 
-        foreach (var otherPage in new[] { _homePage, _hostPage, _friendsPage, _codePage, _directPage }) {
+        foreach (var otherPage in new[] { _homePage, _hostPage, _lobbyPage, _friendsPage, _codePage, _directPage }) {
             if (otherPage != page) {
                 otherPage.SetActive(false);
             }
@@ -541,6 +573,28 @@ internal class ConnectInterface {
         }
 
         EndPage(_hostPage, y);
+    }
+
+    private void CreateLobbyPage() {
+        var y = CreateHeader(_lobbyPage, "HybridCoop 대기실");
+        _lobbyStatus = CreateText(_lobbyPage, y, "");
+        y -= TextHeight + Spacing;
+        y = CreateStartButton(_lobbyPage, y, "Steam 친구 초대", () => {
+            if (!SteamLobby.OpenInviteDialog()) {
+                SteamLobby.RetryHostLobby();
+                _lobbyInvite.SetText("Steam 방 준비 중 · 다시 시도");
+            } else if (!SteamP2P.IsOverlayEnabled()) {
+                _lobbyInvite.SetText("Steam 오버레이를 켜거나 참가 코드 사용");
+            }
+        }, out _lobbyInvite);
+        y = CreateStartButton(_lobbyPage, y, "참가 코드 복사", () => {
+            GUIUtility.systemCopyBuffer = _lobbyCode;
+            _lobbyCopy.SetText(GUIUtility.systemCopyBuffer == _lobbyCode ? "참가 코드 복사됨" : "코드를 복사할 수 없음");
+        }, out _lobbyCopy);
+        y = CreateStartButton(_lobbyPage, y, "코옵 프로필 선택", () => LobbyProfilePressed?.Invoke(), out _lobbyProfile);
+        y = CreateStartButton(_lobbyPage, y, "코옵 시작", () => LobbyStartPressed?.Invoke(), out _lobbyStart);
+        _firstItems[_lobbyPage] = _lobbyProfile;
+        EndPage(_lobbyPage, y);
     }
 
     /// <summary>

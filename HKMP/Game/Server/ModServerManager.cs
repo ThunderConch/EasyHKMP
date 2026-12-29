@@ -206,7 +206,7 @@ internal class ModServerManager : ServerManager {
         var hasSteam = useSteam && _netServer.SteamAddress != null;
         var joinCode = _routerPort != null ? JoinCode.Encode(_routerPort.Address, _routerPort.Port, _sessionPin) :
             hasSteam ? JoinCode.Encode(SteamP2P.LocalSteamId, _sessionPin) : null;
-        _uiManager.OnHostingStarted(joinCode, hasSteam, _routerPort != null);
+        _uiManager.OnHostingStarted(joinCode, hasSteam, _routerPort != null, IsHybridRoom);
 
         if (hasSteam) {
             SteamLobby.CreateHostLobby(_sessionPin, hostMode != HostMode.CodeOnly, _routerPort == null);
