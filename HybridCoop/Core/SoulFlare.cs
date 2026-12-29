@@ -5,7 +5,7 @@ using static UnityEngine.Mathf;
 namespace EasyHKMP.HybridCoop.Core;
 
 // A single vertex-coloured mesh for the moving soul, ink filaments and impact rings.
-internal sealed class SoulFlare {
+internal sealed partial class SoulFlare {
     private readonly List<Vector3> _points = new(4096);
     private readonly List<Color32> _colors = new(4096);
     private readonly List<int> _indices = new(8192);

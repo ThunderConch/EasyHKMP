@@ -10,7 +10,7 @@ These five RGBA PNGs are the original outputs of the built-in ImageGen tool. The
 | [Carry Puff](Effects/carry-puff.png) | One mist sprite for mounting and dismounting, anchored at the junction of the two strokes |
 | [Boss Summon](Effects/boss-summon.png) | One arrival sprite centered on the arriving player, with a transparent opening |
 
-The mask PNGs are the single-angle source artwork. The in-game skins adapt their silhouettes with [EasyHKMP's frame-by-frame renderer](../../HKMP/Game/Client/Skin/Design/AbyssMaskDesigns.cs), which handles facing and head tilt. Both effect PNGs are embedded in the mod, and [CoopEffects](../Core/CoopEffects.cs) scales and fades them on carry mount and dismount and when a summoned player finishes loading into a boss room.
+The mask PNGs are the single-angle source artwork. The in-game skins adapt their silhouettes with [EasyHKMP's frame-by-frame renderer](../../HKMP/Game/Client/Skin/Design/AbyssMaskDesigns.cs), which handles facing and head tilt. The two effect PNGs are concept references only. [SoulFlare](../Core/SoulFlare.cs) now draws the invitation, transfer, heartbeat and burst. [SummonLight](../Core/SummonLight.cs) draws the boss gate and moves temporary renderers for ascent and descent.
 
 ## ImageGen prompts
 

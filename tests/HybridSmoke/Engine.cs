@@ -155,7 +155,11 @@ namespace EasyHKMP.HybridCoop.Core {
         public void Invite(GameObject from,GameObject to){}
         public void EndInvite(){}
         public void StopSoul(){}
-        public void BossArrival(GameObject obj)=>arrivals++;
+        public int ascents;
+        public void Ascend(GameObject obj)=>ascents++;
+        public void SummonRing(GameObject obj){}
+        public void EndSummon(){}
+        public void BossArrival(GameObject obj,bool partner)=>arrivals++;
     }
     public static class BossArenaDetector {
         public static bool IsReviveRuleScene()=>false;

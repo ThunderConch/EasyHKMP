@@ -58,6 +58,8 @@ namespace EasyHKMP.HybridCoop.BossInstance
             OutgoingOffer,
             IncomingOffer,
             WaitForHost,
+            Ascending,
+            Descending,
             Loading,
             Ready,
             Fighting
@@ -72,6 +74,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
             public Phase Phase;
             public float Deadline;
             public bool PartnerArrivalShown;
+            public float FinishAt;
         }
 
         private sealed class Bench
@@ -130,9 +133,16 @@ namespace EasyHKMP.HybridCoop.BossInstance
                     return;
                 }
 
-                if (summon.Phase == Phase.Loading)
+                if (summon.Phase == Phase.Ascending && Time.realtimeSinceStartup >= summon.FinishAt)
+                    Travel(summon);
+                else if (summon.Phase == Phase.Descending && Time.realtimeSinceStartup >= summon.FinishAt)
+                {
+                    summon.Phase = Phase.Fighting;
+                    ReleaseReadinessPause();
+                }
+                else if (summon.Phase == Phase.Loading)
                     CheckLocalReady(summon);
-                else if (summon.Phase == Phase.Fighting && !summon.PartnerArrivalShown &&
+                else if (summon.Phase == Phase.Descending && !summon.PartnerArrivalShown &&
                     Time.realtimeSinceStartup < summon.Deadline)
                     ShowPartnerArrival(summon);
                 return;
@@ -218,6 +228,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
         {
             if (_summon == null && !_previousTimeScale.HasValue)
                 return;
+            HybridCoopManager.Instance?.Effects?.EndSummon();
             _summon = null;
             _ui.Hide();
             ReleaseReadinessPause();
@@ -321,7 +332,10 @@ namespace EasyHKMP.HybridCoop.BossInstance
             if (_transport.IsHost)
                 EnterBossScene(summon);
             else
+            {
                 summon.Phase = Phase.WaitForHost;
+                HybridCoopManager.Instance?.Effects?.SummonRing(HeroController.SilentInstance?.gameObject);
+            }
         }
 
         private void EnterBossScene(Summon summon)
@@ -330,6 +344,23 @@ namespace EasyHKMP.HybridCoop.BossInstance
             {
                 SendEvent(BossInstanceEvent.Cancel, summon.Id);
                 CancelPendingRequest("Unable to enter the boss room.");
+                return;
+            }
+
+            summon.Phase = Phase.Ascending;
+            summon.FinishAt = Time.realtimeSinceStartup + 1.05f;
+            summon.Deadline = summon.FinishAt + ReadyTimeoutSeconds;
+            HoldForSummon();
+            HybridCoopManager.Instance?.Effects?.Ascend(HeroController.instance.gameObject);
+        }
+
+        private void Travel(Summon summon)
+        {
+            ReleaseReadinessPause();
+            if (!CanTransition())
+            {
+                SendEvent(BossInstanceEvent.Cancel, summon.Id);
+                CancelPendingRequest("Departure interrupted.");
                 return;
             }
 
@@ -358,20 +389,26 @@ namespace EasyHKMP.HybridCoop.BossInstance
 
             summon.Phase = Phase.Ready;
             summon.Deadline = Time.realtimeSinceStartup + ReadyTimeoutSeconds;
+            HoldForSummon();
+            HybridCoopManager.Instance?.Effects?.SummonRing(HeroController.instance.gameObject);
+            SendEvent(BossInstanceEvent.SceneReadyAck, summon.Id);
+        }
+
+        private void HoldForSummon()
+        {
             if (Time.timeScale > ReadyTimeScale)
             {
                 _previousTimeScale = Time.timeScale;
                 Time.timeScale = ReadyTimeScale;
             }
-            SendEvent(BossInstanceEvent.SceneReadyAck, summon.Id);
-            HybridCoopManager.Instance?.Effects.BossArrival(HeroController.instance.gameObject);
         }
 
         private void BeginFight(Summon summon)
         {
-            summon.Phase = Phase.Fighting;
-            summon.Deadline = Time.realtimeSinceStartup + 1.5f;
-            ReleaseReadinessPause();
+            summon.Phase = Phase.Descending;
+            summon.FinishAt = Time.realtimeSinceStartup + 0.92f;
+            summon.Deadline = summon.FinishAt + ReadyTimeoutSeconds;
+            HybridCoopManager.Instance?.Effects?.BossArrival(HeroController.instance.gameObject, false);
             ShowPartnerArrival(summon);
         }
 
@@ -383,13 +420,13 @@ namespace EasyHKMP.HybridCoop.BossInstance
             if (partner?.IsInLocalScene != true || !partner.PlayerObject)
                 return;
             summon.PartnerArrivalShown = true;
-            HybridCoopManager.Instance?.Effects.BossArrival(partner.PlayerObject);
+            HybridCoopManager.Instance?.Effects?.BossArrival(partner.PlayerObject, true);
         }
 
         private void OnBossFsmUpdate(On.HutongGames.PlayMaker.Fsm.orig_Update orig, Fsm fsm)
         {
             var summon = _summon;
-            if (summon != null && (summon.Phase == Phase.Loading || summon.Phase == Phase.Ready))
+            if (summon != null && (summon.Phase is Phase.Loading or Phase.Ready or Phase.Descending))
             {
                 var owner = fsm.GameObject;
                 if (owner && (owner.scene.name == summon.Scene ||
@@ -468,7 +505,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
                 return;
             if (summon.Phase == Phase.Fighting && next.name != summon.Scene)
                 CancelPendingRequest("Left the boss room.");
-            else if (summon.Phase == Phase.Ready && next.name != summon.Scene)
+            else if (summon.Phase == Phase.Ascending || (summon.Phase is Phase.Ready or Phase.Descending && next.name != summon.Scene))
             {
                 SendEvent(BossInstanceEvent.Cancel, summon.Id);
                 CancelPendingRequest("Left before the boss room was ready.");
@@ -495,6 +532,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
 
         private void OnDestroy()
         {
+            HybridCoopManager.Instance?.Effects?.EndSummon();
             UnitySceneManager.activeSceneChanged -= OnSceneChanged;
             On.BossSceneController.EndBossScene -= OnBossEnded;
             On.HutongGames.PlayMaker.Fsm.Update -= OnBossFsmUpdate;
