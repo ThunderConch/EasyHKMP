@@ -25,7 +25,8 @@ internal static class SkinDesigns {
         ("Honeyguard", GetHoneyguard()),
         ("Waxwick", GetWaxwick()),
         ("Needle", GetNeedle()),
-        ("Thornrose", GetThornrose())
+        ("Thornrose", GetThornrose()),
+        .. AbyssMaskDesigns.All
     ];
 
     private static float Sin(double value) => (float) System.Math.Sin(value);

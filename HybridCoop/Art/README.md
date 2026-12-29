@@ -10,7 +10,7 @@ These five RGBA PNGs are the original outputs of the built-in ImageGen tool. The
 | [Carry Puff](Effects/carry-puff.png) | One mist sprite for mounting and dismounting, anchored at the junction of the two strokes |
 | [Boss Summon](Effects/boss-summon.png) | One arrival sprite centered on the arriving player, with a transparent opening |
 
-The mask images show one angle. EasyHKMP's built-in skin renderer draws the head over individual animation frames, so adding these designs to the picker requires an animation-frame adaptation. The effect textures can use position, scale, and alpha over time. Their playback is pending.
+The mask PNGs are the single-angle source artwork. The in-game skins adapt their silhouettes with [EasyHKMP's frame-by-frame renderer](../../HKMP/Game/Client/Skin/Design/AbyssMaskDesigns.cs), which handles facing and head tilt. Both effect PNGs are embedded in the mod, and [CoopEffects](../Core/CoopEffects.cs) scales and fades them on carry mount and dismount and when a summoned player finishes loading into a boss room.
 
 ## ImageGen prompts
 

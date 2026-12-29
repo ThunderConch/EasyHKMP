@@ -423,7 +423,7 @@ namespace EasyHKMP.HybridCoop.Revive
             }
         }
 
-        private static bool TryGroundedPosition(HeroController hero, Vector2 origin, float depth, out Vector2 position)
+        internal static bool TryGroundedPosition(HeroController hero, Vector2 origin, float depth, out Vector2 position)
         {
             position = default;
             var hit = Physics2D.Raycast(origin + Vector2.up * 0.1f, Vector2.down, depth + 0.1f, TerrainMask);
@@ -441,7 +441,7 @@ namespace EasyHKMP.HybridCoop.Revive
             return true;
         }
 
-        private static void PlaceHero(HeroController hero, Vector2 position)
+        internal static void PlaceHero(HeroController hero, Vector2 position)
         {
             if (hero.TryGetComponent<Rigidbody2D>(out var body))
             {

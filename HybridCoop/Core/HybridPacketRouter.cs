@@ -5,7 +5,7 @@ using Modding;
 namespace EasyHKMP.HybridCoop.Core
 {
     /// <summary>
-    /// EasyHKMP 업스트림 패킷과 충돌하지 않도록 예약된 HybridCoop 전용 패킷 ID 대역(200~205).
+    /// EasyHKMP 업스트림 패킷과 충돌하지 않도록 예약된 HybridCoop 전용 패킷 ID 대역.
     /// </summary>
     public enum HybridPacketId : byte
     {
@@ -14,7 +14,8 @@ namespace EasyHKMP.HybridCoop.Core
         PartnerWarp = 202,
         BossInstance = 203,
         BossSettings = 204,
-        NpcVote = 205
+        NpcVote = 205,
+        Carry = 206
     }
 
     public class HybridPacketRouter

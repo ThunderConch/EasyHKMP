@@ -71,6 +71,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
             public Bench RequesterBench;
             public Phase Phase;
             public float Deadline;
+            public bool PartnerArrivalShown;
         }
 
         private sealed class Bench
@@ -131,6 +132,9 @@ namespace EasyHKMP.HybridCoop.BossInstance
 
                 if (summon.Phase == Phase.Loading)
                     CheckLocalReady(summon);
+                else if (summon.Phase == Phase.Fighting && !summon.PartnerArrivalShown &&
+                    Time.realtimeSinceStartup < summon.Deadline)
+                    ShowPartnerArrival(summon);
                 return;
             }
 
@@ -360,12 +364,26 @@ namespace EasyHKMP.HybridCoop.BossInstance
                 Time.timeScale = ReadyTimeScale;
             }
             SendEvent(BossInstanceEvent.SceneReadyAck, summon.Id);
+            HybridCoopManager.Instance?.Effects.BossArrival(HeroController.instance.gameObject);
         }
 
         private void BeginFight(Summon summon)
         {
             summon.Phase = Phase.Fighting;
+            summon.Deadline = Time.realtimeSinceStartup + 1.5f;
             ReleaseReadinessPause();
+            ShowPartnerArrival(summon);
+        }
+
+        private void ShowPartnerArrival(Summon summon)
+        {
+            if (_transport is not EasyHKMPTransportAdapter adapter)
+                return;
+            var partner = adapter.ClientManager.GetPlayer(_transport.PartnerPlayerId);
+            if (partner?.IsInLocalScene != true || !partner.PlayerObject)
+                return;
+            summon.PartnerArrivalShown = true;
+            HybridCoopManager.Instance?.Effects.BossArrival(partner.PlayerObject);
         }
 
         private void OnBossFsmUpdate(On.HutongGames.PlayMaker.Fsm.orig_Update orig, Fsm fsm)

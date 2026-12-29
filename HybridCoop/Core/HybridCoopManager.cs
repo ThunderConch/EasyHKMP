@@ -18,6 +18,7 @@ namespace EasyHKMP.HybridCoop.Core
         public HybridPacketRouter Router { get; private set; }
         public HostConfigSettings Config { get; private set; }
         internal HostConfigMenu HostConfig { get; private set; }
+        internal CoopEffects Effects { get; private set; }
 
         // Part 1
         public DownedController Downed { get; private set; }
@@ -56,6 +57,7 @@ namespace EasyHKMP.HybridCoop.Core
             Transport = transport;
             Config = config;
             Router = new HybridPacketRouter(transport);
+            Effects = gameObject.AddComponent<CoopEffects>();
 
             // Part 1: Revive
             Downed = gameObject.AddComponent<DownedController>();
@@ -86,6 +88,7 @@ namespace EasyHKMP.HybridCoop.Core
 
             if (transport is EasyHKMPTransportAdapter adapter)
             {
+                gameObject.AddComponent<CarryController>().Initialize(this, adapter);
                 _bridge = gameObject.AddComponent<HybridCoopGameBridge>();
                 _bridge.Initialize(this, adapter);
             }
