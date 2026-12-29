@@ -53,7 +53,6 @@ namespace UnityEngine {
     public static class Application { public static bool CanStreamedLevelBeLoaded(string s)=>true; }
     public static class Screen { public static int width,height; }
     public record Rect(float x,float y,float w,float h);
-    public static class GUI { public static void Box(Rect r,string message){} }
 }
 namespace UnityEngine.SceneManagement {
     public struct Scene { public string name; }
@@ -132,7 +131,7 @@ namespace On.HutongGames.PlayMaker {
         public static event Action<orig_Update,global::HutongGames.PlayMaker.Fsm> Update;
     }
 }
-namespace Hkmp.Ui { static class CoopText { public static string Pick(string en,string ko)=>en; } }
+namespace Hkmp.Ui { static class CoopHud { public static void Box(UnityEngine.Rect r,string message){} } static class CoopText { public static string Pick(string en,string ko)=>en; } }
 namespace Hkmp.Util { static class SceneUtil { public static bool IsNonGameplayScene(string s)=>false; } }
 namespace Hkmp.Game.Client.Entity { static class BossHealth { public static bool IsBossObject(GameObject obj)=>true; } }
 namespace Hkmp.Api.Client {

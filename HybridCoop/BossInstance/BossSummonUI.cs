@@ -88,7 +88,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
         {
             if (!_visible) return;
             var cfg = Core.HybridCoopManager.Instance?.Config;
-            GUI.Box(new Rect(Screen.width - 330f, 20f, 310f, 70f),
+            Hkmp.Ui.CoopHud.Box(new Rect(Screen.width - 330f, 20f, 310f, 70f),
                 !Hkmp.Ui.CoopText.Korean
                     ? $"Join boss fight · {_bossSceneName}\n[{cfg?.AcceptKey ?? KeyCode.Y}] Accept / [{cfg?.DeclineKey ?? KeyCode.N}] Decline\n{Mathf.CeilToInt(_remainingSeconds)}s remaining"
                     : $"[보스전 합류 요청] {_bossSceneName}\n" +

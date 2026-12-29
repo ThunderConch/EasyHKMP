@@ -378,7 +378,7 @@ internal sealed class CarryController : MonoBehaviour {
             _ => null
         };
         if (message != null)
-            GUI.Box(new Rect((Screen.width - 240f) * 0.5f, Screen.height * 0.82f, 240f, 28f), message);
+            Hkmp.Ui.CoopHud.Box(new Rect((Screen.width - 240f) * 0.5f, Screen.height * 0.82f, 240f, 28f), message);
     }
 
     private void OnPartnerDisconnected(ushort _) => ResetCarry();

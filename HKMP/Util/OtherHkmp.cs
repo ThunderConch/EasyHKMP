@@ -159,6 +159,8 @@ internal static class OtherHkmp {
             _style ??= new GUIStyle(GUI.skin.box) {
                 fontSize = Mathf.Max(16, Screen.height / 40), wordWrap = true, alignment = TextAnchor.MiddleCenter
             };
+            if (!_style.font) _style.font = Ui.Resources.UiFonts.UIFontRegular ??
+                Resources.FindObjectsOfTypeAll<Font>().FirstOrDefault(font => font.name == "Perpetua");
             var width = Screen.width * 0.6f;
             var height = Mathf.Max(Screen.height * 0.2f, _style.CalcHeight(new GUIContent(Text), width) + 20f);
             GUI.Box(new Rect((Screen.width - width) / 2, Screen.height * 0.03f, width, height), Text, _style);

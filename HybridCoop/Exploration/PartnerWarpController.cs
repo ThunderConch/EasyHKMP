@@ -410,12 +410,12 @@ namespace EasyHKMP.HybridCoop.Exploration
             if (_phase is WarpPhase.Channeling or WarpPhase.AwaitingConfirm)
             {
                 float progress = _phase == WarpPhase.Channeling ? Mathf.Clamp01(1 - (_deadline - Time.unscaledTime) / ChannelDuration) : 1;
-                GUI.Box(new Rect(Screen.width / 2f - 100f, Screen.height - 90f, 200f, 32f),
+                Hkmp.Ui.CoopHud.Box(new Rect(Screen.width / 2f - 100f, Screen.height - 90f * Hkmp.Ui.CoopHud.Scale, 200f, 32f),
                     CoopText.Pick($"Warping to partner... {(int)(100 * progress)}%", $"동료에게 워프 중… {(int)(100 * progress)}%"));
             }
             else if (Time.unscaledTime < _toastDeadline)
             {
-                GUI.Box(new Rect(Screen.width / 2f - 150f, Screen.height - 90f, 300f, 32f), _statusToast);
+                Hkmp.Ui.CoopHud.Box(new Rect(Screen.width / 2f - 150f, Screen.height - 90f * Hkmp.Ui.CoopHud.Scale, 300f, 32f), _statusToast);
             }
         }
 

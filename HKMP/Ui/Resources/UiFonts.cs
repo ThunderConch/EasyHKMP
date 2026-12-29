@@ -1,4 +1,4 @@
-﻿#if GAME_12620
+#if GAME_12620
 using TMProOld;
 #else
 using TMPro;
@@ -16,6 +16,10 @@ internal static class UiFonts {
     /// The font used for UI.
     /// </summary>
     public static Font UIFontRegular;
+
+    // IMGUI does not reliably follow the CJK fallback chain of Perpetua.
+    private static Font _cjkSerif;
+    internal static Font HudFont => CoopText.Korean && _cjkSerif ? _cjkSerif : UIFontRegular;
 
     /// <summary>
     /// The font of the game's own menus, for headings.
@@ -37,6 +41,9 @@ internal static class UiFonts {
                 fallbackFont = font;
             }
             switch (font.name) {
+                case "NotoSerifCJKsc-Regular":
+                    _cjkSerif = font;
+                    break;
                 case "Perpetua":
                     UIFontRegular = font;
                     break;

@@ -65,7 +65,7 @@ namespace EasyHKMP.HybridCoop.Infra
         {
             if (!_visible) return;
             var cfg = Core.HybridCoopManager.Instance?.Config;
-            GUI.Box(new Rect(20f, 20f, 340f, 70f),
+            Hkmp.Ui.CoopHud.Box(new Rect(20f, 20f, 340f, 70f),
                 !Hkmp.Ui.CoopText.Korean
                     ? $"NPC decision\n{_description}\n[{cfg?.AcceptKey ?? KeyCode.Y}] Accept / [{cfg?.DeclineKey ?? KeyCode.N}] Decline ({Mathf.CeilToInt(_remainingSeconds)}s)"
                     : $"[NPC 분기 동의 요청]\n{_description}\n" +

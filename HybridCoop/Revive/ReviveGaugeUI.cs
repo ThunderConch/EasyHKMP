@@ -52,9 +52,9 @@ namespace EasyHKMP.HybridCoop.Revive
             if (screenPos.z < 0) return;
 
             float guiX = screenPos.x - 60f;
-            float guiY = Screen.height - screenPos.y - 30f;
+            float guiY = Screen.height - screenPos.y - 56f * Hkmp.Ui.CoopHud.Scale;
 
-            GUI.Box(new Rect(guiX, guiY, 120f, 36f), $"{label}\n[{remaining} / {maxHits} {CoopText.Pick("hits", "타")}]");
+            Hkmp.Ui.CoopHud.Box(new Rect(guiX, guiY, 120f, 36f), $"{label}\n[{remaining} / {maxHits} {CoopText.Pick("hits", "타")}]");
         }
     }
 }
