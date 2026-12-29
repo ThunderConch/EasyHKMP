@@ -1,3 +1,4 @@
+using CoopText = Hkmp.Ui.CoopText;
 // Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
 using System;
 using System.Collections;
@@ -40,12 +41,12 @@ internal class ModMenu {
     /// <summary>
     /// The text for options that cannot change during a game.
     /// </summary>
-    private const string NextHostText = "Starts the next time you host.";
+    private static string NextHostText => CoopText.Pick("Starts the next time you host.", "다음 방부터 적용됩니다.");
 
     /// <summary>
     /// The text for rules that the local player may not change.
     /// </summary>
-    private const string HostOnlyText = "Only the host can change them, or allow you to.";
+    private static string HostOnlyText => CoopText.Pick("Only the host can change them, or allow you to.", "호스트 또는 권한을 받은 동료만 변경할 수 있습니다.");
 
     /// <summary>
     /// The color of the values of options that cannot be changed.
@@ -55,14 +56,14 @@ internal class ModMenu {
     /// <summary>
     /// The options for saves, enemies and what happens to shared Geo when someone dies.
     /// </summary>
-    private static readonly string[] SavesNames = ["Host's World", "Own Files"];
-    private static readonly string[] EnemiesNames = ["Shared", "Shared, Own Bosses", "Own"];
-    private static readonly string[] DeathNames = ["Geo in Shade", "No Geo Lost"];
+    private static string[] SavesNames => [CoopText.Pick("Host's World", "호스트 세계"), CoopText.Pick("Own Files", "개별 저장")];
+    private static string[] EnemiesNames => [CoopText.Pick("Shared", "공유"), CoopText.Pick("Shared, Own Bosses", "보스만 개별"), CoopText.Pick("Own", "개별")];
+    private static string[] DeathNames => [CoopText.Pick("Geo in Shade", "그림자에 보관"), CoopText.Pick("No Geo Lost", "지오 유지")];
 
     /// <summary>
     /// How many kinds of items are shared, for the entry that opens the page of Shared Items.
     /// </summary>
-    private static readonly string[] ItemsNames = ["Off", "Some", "All"];
+    private static string[] ItemsNames => [CoopText.Pick("Off", "끄기"), CoopText.Pick("Some", "일부"), CoopText.Pick("All", "전체")];
 
     /// <summary>
     /// The key in <see cref="_ruleOptions"/> of the option that turns every kind of shared item on or off.
@@ -358,17 +359,17 @@ internal class ModMenu {
             RegularGridLayout.CreateVerticalLayout(150f),
             c => {
                 c.AddMenuButton("Your Settings", new MenuButtonConfig {
-                    Label = "Your Settings",
+                    Label = CoopText.Pick("Your Settings", "개인 설정"),
                     SubmitAction = _ => UIManager.instance.UIGoToDynamicMenu(_clientSettingsMenu),
                     Proceed = true,
                     CancelAction = _ => UIManager.instance.UIGoToDynamicMenu(modListMenu),
                     Description = new DescriptionInfo {
-                        Text = "Your skin, team, keys and what is shown on the screen"
+                        Text = CoopText.Pick("Your skin, team, keys and what is shown on the screen", "스킨, 팀, 키 배치와 화면 표시를 설정합니다")
                     }
                 });
 
                 c.AddMenuButton("Game Rules", new MenuButtonConfig {
-                    Label = "Game Rules",
+                    Label = CoopText.Pick("Game Rules", "게임 규칙"),
                     SubmitAction = _ => {
                         // These can also be changed in the multiplayer menu
                         UpdateModeOptions();
@@ -377,7 +378,7 @@ internal class ModMenu {
                     Proceed = true,
                     CancelAction = _ => UIManager.instance.UIGoToDynamicMenu(modListMenu),
                     Description = new DescriptionInfo {
-                        Text = "Saves, enemies, Geo, PvP and more. The host decides these."
+                        Text = CoopText.Pick("Saves, enemies, Geo, PvP and more. The host decides these.", "호스트가 저장 방식, 적, 지오, 대전 규칙을 정합니다")
                     }
                 }, out _rulesButton);
             }
@@ -397,15 +398,15 @@ internal class ModMenu {
     /// </summary>
     /// <returns>A <see cref="MenuScreen"/> for the client settings menu.</returns>
     private MenuScreen CreateClientSettingsMenu() {
-        var builder = MenuUtils.CreateMenuBuilderWithBackButton("Your Settings", _hkmpMenu, out var backButton);
+        var builder = MenuUtils.CreateMenuBuilderWithBackButton(CoopText.Pick("Your Settings", "개인 설정"), _hkmpMenu, out var backButton);
 
         AddScrollingContent(
             builder, backButton, _hkmpMenu, 11, 112f, c => {
                 c.AddHorizontalOption(
                     "TeamOption",
                     new HorizontalOptionConfig {
-                        Options = Enum.GetNames(typeof(Team)),
-                        Label = "Team",
+                        Options = Enum.GetNames(typeof(Team)).Select(CoopText.Rule).ToArray(),
+                        Label = CoopText.Pick("Team", "팀"),
                         ApplySetting = (_, _) => { },
                         RefreshSetting = (s, _) => s.optionList.SetOptionTo((int) _clientManager.Team),
                         CancelAction = _ => UIManager.instance.UIGoToDynamicMenu(_hkmpMenu),
@@ -418,7 +419,7 @@ internal class ModMenu {
                 ModifyTeamHorizontalOption(_teamHorizontalOptionEnabled);
 
                 c.AddMenuButton("Skins", new MenuButtonConfig {
-                    Label = "Skins",
+                    Label = CoopText.Pick("Skins", "스킨"),
                     SubmitAction = button => {
                         SetFirstSelected(_clientSettingsMenu, button);
                         _skinMenu.Open();
@@ -426,30 +427,30 @@ internal class ModMenu {
                     Proceed = true,
                     CancelAction = _ => UIManager.instance.UIGoToDynamicMenu(_hkmpMenu),
                     Description = new DescriptionInfo {
-                        Text = "Choose how your knight looks, or add new skins"
+                        Text = CoopText.Pick("Choose how your knight looks, or add new skins", "기사의 외형을 고르거나 스킨을 추가합니다")
                     }
                 });
 
                 MenuUtils.AddModMenuContent(
                     [
                         new IMenuMod.MenuEntry {
-                            Name = "Ping Display",
-                            Description = "Show your connection delay while playing with others",
-                            Values = ["Off", "On"],
+                            Name = CoopText.Pick("Ping Display", "지연 시간 표시"),
+                            Description = CoopText.Pick("Show your connection delay while playing with others", "플레이 중 네트워크 지연 시간을 표시합니다"),
+                            Values = [CoopText.Pick("Off", "끄기"), CoopText.Pick("On", "켜기")],
                             Saver = index => _modSettings.DisplayPing = index == 1,
                             Loader = () => _modSettings.DisplayPing ? 1 : 0
                         },
                         new IMenuMod.MenuEntry {
-                            Name = "Friends' Health",
-                            Description = "Where to show how many masks the other players have",
-                            Values = ["Off", "Above Heads", "List", "Both"],
+                            Name = CoopText.Pick("Friends' Health", "동료 체력"),
+                            Description = CoopText.Pick("Where to show how many masks the other players have", "동료의 남은 가면을 표시할 위치를 선택합니다"),
+                            Values = [CoopText.Pick("Off", "끄기"), CoopText.Pick("Above Heads", "머리 위"), CoopText.Pick("List", "목록"), CoopText.Pick("Both", "둘 다")],
                             Saver = index => _modSettings.HealthDisplay = (HealthDisplay) index,
                             Loader = () => (int) _modSettings.HealthDisplay
                         },
                         new IMenuMod.MenuEntry {
-                            Name = "Friends' Skins",
-                            Description = "Built-in hides pictures that players made themselves",
-                            Values = ["Off", "Built-in", "All"],
+                            Name = CoopText.Pick("Friends' Skins", "동료 스킨"),
+                            Description = CoopText.Pick("Built-in hides pictures that players made themselves", "내장만 선택하면 사용자 제작 스킨을 숨깁니다"),
+                            Values = [CoopText.Pick("Off", "끄기"), CoopText.Pick("Built-in", "내장만"), CoopText.Pick("All", "전체")],
                             Saver = index => {
                                 _modSettings.FriendSkins = (FriendSkins) index;
                                 _clientManager.UpdateShownSkins();
@@ -457,16 +458,16 @@ internal class ModMenu {
                             Loader = () => (int) _modSettings.FriendSkins
                         },
                         new IMenuMod.MenuEntry {
-                            Name = "Friends' Emotes",
-                            Description = "Show the emotes of the other players",
-                            Values = ["Off", "On"],
+                            Name = CoopText.Pick("Friends' Emotes", "동료 감정 표현"),
+                            Description = CoopText.Pick("Show the emotes of the other players", "동료의 감정 표현을 표시합니다"),
+                            Values = [CoopText.Pick("Off", "끄기"), CoopText.Pick("On", "켜기")],
                             Saver = index => _modSettings.ShowEmotes = index == 1,
                             Loader = () => _modSettings.ShowEmotes ? 1 : 0
                         },
                         new IMenuMod.MenuEntry {
-                            Name = "Count Me",
-                            Description = "Counts how many people play. Sends nothing about you",
-                            Values = ["Off", "On"],
+                            Name = CoopText.Pick("Count Me", "통계 참여"),
+                            Description = CoopText.Pick("Counts how many people play. Sends nothing about you", "개인 정보 없이 플레이어 수만 집계합니다"),
+                            Values = [CoopText.Pick("Off", "끄기"), CoopText.Pick("On", "켜기")],
                             Saver = index => _modSettings.CountMe = index == 1,
                             Loader = () => _modSettings.CountMe ? 1 : 0
                         }
@@ -479,7 +480,7 @@ internal class ModMenu {
                     "OpenChatKeybind",
                     _modSettings.Keybinds.OpenChat,
                     new KeybindConfig {
-                        Label = "Key to open the chat",
+                        Label = CoopText.Pick("Key to open the chat", "채팅 열기 키"),
                         CancelAction = _ => UIManager.instance.UIGoToDynamicMenu(_hkmpMenu)
                     }
                 );
@@ -488,7 +489,7 @@ internal class ModMenu {
                     "OpenChatButton",
                     _modSettings.Keybinds.OpenChatController,
                     new ButtonBindConfig {
-                        Label = "Chat on a controller",
+                        Label = CoopText.Pick("Chat on a controller", "채팅 열기 버튼"),
                         CancelAction = _ => UIManager.instance.UIGoToDynamicMenu(_hkmpMenu)
                     },
                     out _
@@ -498,7 +499,7 @@ internal class ModMenu {
                     "OpenEmotesKeybind",
                     _modSettings.Keybinds.OpenEmotes,
                     new KeybindConfig {
-                        Label = "Hold for emotes",
+                        Label = CoopText.Pick("Hold for emotes", "감정 표현 키 (길게)"),
                         CancelAction = _ => UIManager.instance.UIGoToDynamicMenu(_hkmpMenu)
                     }
                 );
@@ -507,7 +508,7 @@ internal class ModMenu {
                     "OpenEmotesButton",
                     _modSettings.Keybinds.OpenEmotesController,
                     new ButtonBindConfig {
-                        Label = "Emotes on a controller",
+                        Label = CoopText.Pick("Emotes on a controller", "감정 표현 버튼"),
                         CancelAction = _ => UIManager.instance.UIGoToDynamicMenu(_hkmpMenu)
                     },
                     out _
@@ -539,10 +540,10 @@ internal class ModMenu {
             .OrderBy(prop => RuleOrder.Contains(prop.Name) ? Array.IndexOf(RuleOrder, prop.Name) : RuleOrder.Length)
             .ToArray();
 
-        var rulesMenu = CreateRulesMenu("Game Rules", _hkmpMenu, ruleProps, RuleHeight, 2, AddModeOptions, 2, AddSubmenuButtons);
-        _damageSettingsMenu = CreateRulesMenu("PvP Damage", rulesMenu, damageProps, DamageHeight);
+        var rulesMenu = CreateRulesMenu(CoopText.Pick("Game Rules", "게임 규칙"), _hkmpMenu, ruleProps, RuleHeight, 2, AddModeOptions, 2, AddSubmenuButtons);
+        _damageSettingsMenu = CreateRulesMenu(CoopText.Pick("PvP Damage", "대전 피해량"), rulesMenu, damageProps, DamageHeight);
         _presetsMenu = CreatePresetsMenu(rulesMenu);
-        _itemsMenu = CreateRulesMenu("Shared Items", rulesMenu, itemProps, RuleHeight, 1, AddAllItemsOption);
+        _itemsMenu = CreateRulesMenu(CoopText.Pick("Shared Items", "아이템 공유"), rulesMenu, itemProps, RuleHeight, 1, AddAllItemsOption);
 
         UpdateModeOptions();
 
@@ -561,13 +562,13 @@ internal class ModMenu {
     private void AddModeOptions(ContentArea c) {
         _savesOption = AddModeOption(
             "SavesOption",
-            "Saves",
+            CoopText.Pick("Saves", "저장 방식"),
             SavesNames,
             i => SaveModeExtensions.Create(i == 0, _modSettings.SaveMode.GetEnemyMode())
         );
         _enemiesOption = AddModeOption(
             "EnemiesOption",
-            "Enemies",
+            CoopText.Pick("Enemies", "적 공유"),
             EnemiesNames,
             i => SaveModeExtensions.Create(_modSettings.SaveMode.HasSharedWorld(), EnemyMode.Shared - i)
         );
@@ -613,19 +614,19 @@ internal class ModMenu {
         var isConnected = _netClient.IsConnected;
         var isWorldShared = isConnected ? _isServerWorldShared : _modSettings.SaveMode.HasSharedWorld();
         var enemyMode = isConnected ? _serverEnemyMode : _modSettings.SaveMode.GetEnemyMode();
-        var whenText = isConnected ? "Chosen when the game was hosted." : NextHostText;
+        var whenText = isConnected ? CoopText.Pick("Chosen when the game was hosted.", "방 생성 시 정한 설정입니다.") : NextHostText;
 
         _savesOption.SetOptionTo(isWorldShared ? 0 : 1);
         SetDescription(_savesOption, (isWorldShared
-            ? isConnected ? "Everyone plays in the host's world." : "Everyone plays in your world."
-            : "Everyone plays on their own file."
+            ? isConnected ? CoopText.Pick("Everyone plays in the host's world.", "호스트의 세계에서 플레이합니다.") : CoopText.Pick("Everyone plays in your world.", "내 세계에서 함께 플레이합니다.")
+            : CoopText.Pick("Everyone plays on their own file.", "각자 저장 파일로 플레이합니다.")
         ) + " " + whenText);
 
         _enemiesOption.SetOptionTo(EnemyMode.Shared - enemyMode);
         SetDescription(_enemiesOption, enemyMode switch {
-            EnemyMode.Shared => "Everyone fights the same enemies.",
-            EnemyMode.SharedOwnBosses => "Everyone beats bosses themselves.",
-            _ => "Everyone fights their own enemies."
+            EnemyMode.Shared => CoopText.Pick("Everyone fights the same enemies.", "모두 같은 적과 싸웁니다."),
+            EnemyMode.SharedOwnBosses => CoopText.Pick("Everyone beats bosses themselves.", "보스는 각자 처치합니다."),
+            _ => CoopText.Pick("Everyone fights their own enemies.", "각자 적과 싸웁니다.")
         } + " " + whenText);
 
         SetReadOnly(_savesOption, isConnected);
@@ -642,8 +643,8 @@ internal class ModMenu {
 
         if (_rulesButton) {
             SetDescription(_rulesButton, CanChangeRules
-                ? "Saves, enemies, Geo, PvP and more. The host decides these."
-                : "The rules of this game. " + HostOnlyText
+                ? CoopText.Pick("Saves, enemies, Geo, PvP and more. The host decides these.", "호스트가 저장 방식, 적, 지오, 대전 규칙을 정합니다")
+                : CoopText.Pick("The rules of this game. ", "현재 방 규칙입니다. ") + HostOnlyText
             );
         }
 
@@ -698,8 +699,8 @@ internal class ModMenu {
         c.AddHorizontalOption(
             AllItemsName,
             new HorizontalOptionConfig {
-                Options = ["Off", "On"],
-                Label = "All Items",
+                Options = [CoopText.Pick("Off", "끄기"), CoopText.Pick("On", "켜기")],
+                Label = CoopText.Pick("All Items", "모든 아이템"),
                 ApplySetting = (_, i) => {
                     if (CanChangeRules && CanShareGeo) {
                         _localServerSettings.AreItemsShared = i == 1;
@@ -754,8 +755,8 @@ internal class ModMenu {
         if (_ruleOptions.TryGetValue(nameof(ServerSettings.AreItemsShared), out var itemOption) && itemOption) {
             itemOption.SetOptionTo(GetItemsIndex());
             SetDescription(itemOption, CanShareGeo
-                ? "When one player finds an item, everyone gets it. Choose which kinds."
-                : "Only works with Saves: Host's World"
+                ? CoopText.Pick("When one player finds an item, everyone gets it. Choose which kinds.", "한 명이 얻으면 모두 받는 아이템 종류를 선택합니다.")
+                : CoopText.Pick("Only works with Saves: Host's World", "호스트 세계에서만 적용됩니다")
             );
         }
 
@@ -769,33 +770,33 @@ internal class ModMenu {
         if (_ruleOptions.TryGetValue(AllItemsName, out var allOption) && allOption) {
             allOption.SetOptionTo(GetItemsIndex() == 2 ? 1 : 0);
             SetDescription(allOption, CanShareGeo
-                ? "Turn every kind of item below on or off"
-                : "Only works with Saves: Host's World"
+                ? CoopText.Pick("Turn every kind of item below on or off", "아래 모든 아이템의 공유를 켜거나 끕니다")
+                : CoopText.Pick("Only works with Saves: Host's World", "호스트 세계에서만 적용됩니다")
             );
         }
 
         if (_ruleOptions.TryGetValue(nameof(ServerSettings.StartNextToHost), out var startOption) && startOption) {
             SetDescription(startOption, !CanShareGeo
-                ? "Only works with Saves: Host's World"
+                ? CoopText.Pick("Only works with Saves: Host's World", "호스트 세계에서만 적용됩니다")
                 : _localServerSettings.StartNextToHost
-                    ? "Players who join for the first time start where the host is"
-                    : "Players who join for the first time start a new game at King's Pass"
+                    ? CoopText.Pick("Players who join for the first time start where the host is", "처음 참가하는 동료가 호스트 옆에서 시작합니다")
+                    : CoopText.Pick("Players who join for the first time start a new game at King's Pass", "처음 참가하는 동료가 왕의 길에서 시작합니다")
             );
         }
 
         if (_ruleOptions.TryGetValue(nameof(ServerSettings.HasBossHealth), out var bossOption) && bossOption) {
             var enemyMode = _netClient.IsConnected ? _serverEnemyMode : _modSettings.SaveMode.GetEnemyMode();
             SetDescription(bossOption, enemyMode == EnemyMode.Shared
-                ? "Bosses get 50% more health for each extra player in the room"
-                : "Only works with Enemies: Shared"
+                ? CoopText.Pick("Bosses get 50% more health for each extra player in the room", "추가 플레이어 한 명당 보스 체력이 50% 증가합니다")
+                : CoopText.Pick("Only works with Enemies: Shared", "적 공유를 켜야 적용됩니다")
             );
         }
 
         if (_ruleOptions.TryGetValue(nameof(ServerSettings.IsEssenceShared), out var essenceOption) && essenceOption) {
             essenceOption.SetOptionTo(CanShareGeo && _localServerSettings.IsEssenceShared ? 1 : 0);
             SetDescription(essenceOption, CanShareGeo
-                ? "Everyone gets the Essence that one player collects"
-                : "Only works with Saves: Host's World"
+                ? CoopText.Pick("Everyone gets the Essence that one player collects", "한 명이 모은 정수를 모두 받습니다")
+                : CoopText.Pick("Only works with Saves: Host's World", "호스트 세계에서만 적용됩니다")
             );
         }
 
@@ -808,12 +809,12 @@ internal class ModMenu {
 
         geoOption.SetOptionTo(isShared ? 1 : 0);
         SetDescription(geoOption, CanShareGeo
-            ? "Everyone uses the same Geo. Each piece can be picked up once."
-            : "Only works with Saves: Host's World"
+            ? CoopText.Pick("Everyone uses the same Geo. Each piece can be picked up once.", "지오를 공유합니다. 각 지오는 한 번만 획득할 수 있습니다.")
+            : CoopText.Pick("Only works with Saves: Host's World", "호스트 세계에서만 적용됩니다")
         );
         SetDescription(deathOption, _localServerSettings.KeepGeoOnDeath
-            ? "The shared Geo stays when someone dies"
-            : "The Geo goes in their shade. Beat it to get it back for everyone."
+            ? CoopText.Pick("The shared Geo stays when someone dies", "사망해도 공유 지오를 유지합니다")
+            : CoopText.Pick("The Geo goes in their shade. Beat it to get it back for everyone.", "그림자를 처치하면 모두의 지오를 되찾습니다.")
         );
 
         if (!isShared && deathOption.gameObject == EventSystem.current?.currentSelectedGameObject) {
@@ -887,10 +888,10 @@ internal class ModMenu {
     /// </summary>
     /// <param name="c">The content area to add to.</param>
     private void AddSubmenuButtons(ContentArea c) {
-        AddButton("DamageMenu", "PvP Damage", "How much each attack hurts other players", () => {
+        AddButton("DamageMenu", CoopText.Pick("PvP Damage", "대전 피해량"), CoopText.Pick("How much each attack hurts other players", "공격별로 다른 플레이어에게 주는 피해량을 설정합니다"), () => {
             OpenAtTop(_damageSettingsMenu);
         });
-        AddButton("PresetsMenu", "Presets", "Change several rules at once, or put everything back to normal", () => {
+        AddButton("PresetsMenu", CoopText.Pick("Presets", "프리셋"), CoopText.Pick("Change several rules at once, or put everything back to normal", "여러 규칙을 한꺼번에 변경하거나 초기화합니다"), () => {
             foreach (var pair in _presetTexts) {
                 pair.Key.text = pair.Value;
             }
@@ -925,16 +926,16 @@ internal class ModMenu {
     private MenuScreen CreatePresetsMenu(MenuScreen rulesMenu) {
         _presetTexts.Clear();
 
-        var builder = MenuUtils.CreateMenuBuilderWithBackButton("Presets", rulesMenu, out _);
+        var builder = MenuUtils.CreateMenuBuilderWithBackButton(CoopText.Pick("Presets", "프리셋"), rulesMenu, out _);
         builder.AddContent(
             RegularGridLayout.CreateVerticalLayout(150f),
             c => {
                 AddButton(
                     c,
                     "CoopPreset",
-                    "Use Co-op Rules",
-                    "PvP off, everyone on the map, names and health shown. The rest stays.",
-                    "Co-op rules are on",
+                    CoopText.Pick("Use Co-op Rules", "협동 규칙 적용"),
+                    CoopText.Pick("PvP off, everyone on the map, names and health shown. The rest stays.", "대전을 끄고 지도에 모두 표시하며 이름과 체력을 표시합니다."),
+                    CoopText.Pick("Co-op rules are on", "협동 규칙 적용 완료"),
                     () => ChangeRules(rules => {
                         rules.IsPvpEnabled = false;
                         rules.AlwaysShowMapIcons = true;
@@ -945,9 +946,9 @@ internal class ModMenu {
                 AddButton(
                     c,
                     "PvpPreset",
-                    "Use PvP Rules",
-                    "PvP on, only compass wearers on the map, names shown, health hidden. The rest stays.",
-                    "PvP rules are on",
+                    CoopText.Pick("Use PvP Rules", "대전 규칙 적용"),
+                    CoopText.Pick("PvP on, only compass wearers on the map, names shown, health hidden. The rest stays.", "대전을 켜고 나침반 착용자만 지도에 표시합니다. 이름은 보이고 체력은 숨깁니다."),
+                    CoopText.Pick("PvP rules are on", "대전 규칙 적용 완료"),
                     () => ChangeRules(rules => {
                         rules.IsPvpEnabled = true;
                         rules.AlwaysShowMapIcons = false;
@@ -959,9 +960,9 @@ internal class ModMenu {
                 AddButton(
                     c,
                     "ResetRules",
-                    "Reset All Rules",
-                    "Put every rule back to normal, also Saves, Enemies, Shared Geo, Shared Items and PvP Damage",
-                    "All rules are back to normal",
+                    CoopText.Pick("Reset All Rules", "규칙 초기화"),
+                    CoopText.Pick("Put every rule back to normal, also Saves, Enemies, Shared Geo, Shared Items and PvP Damage", "저장 방식, 적, 지오, 아이템과 대전 피해량 등 모든 규칙을 초기화합니다"),
+                    CoopText.Pick("All rules are back to normal", "모든 규칙 초기화 완료"),
                     () => {
                         if (!CanChangeRules) {
                             return;
@@ -1122,7 +1123,7 @@ internal class ModMenu {
                     Action<ServerSettings, MenuOptionHorizontal> serverSettingsChangedAction;
 
                     if (type == typeof(bool) && SharedItemTable.Kinds.ContainsKey(name)) {
-                        options = ["Off", "On"];
+                        options = [CoopText.Pick("Off", "끄기"), CoopText.Pick("On", "켜기")];
                         saver = i => {
                             if (CanShareGeo) {
                                 SetItemKind(name, i == 1);
@@ -1146,7 +1147,7 @@ internal class ModMenu {
                         serverSettingsChangedAction = (newSettings, _) =>
                             _localServerSettings.AreItemsShared = newSettings.AreItemsShared;
                     } else if (type == typeof(bool)) {
-                        options = name == nameof(ServerSettings.KeepGeoOnDeath) ? DeathNames : ["Off", "On"];
+                        options = name == nameof(ServerSettings.KeepGeoOnDeath) ? DeathNames : [CoopText.Pick("Off", "끄기"), CoopText.Pick("On", "켜기")];
 
                         saver = i => {
                             if (name is not (nameof(ServerSettings.IsGeoShared) or nameof(ServerSettings.AreItemsShared) or
@@ -1207,10 +1208,10 @@ internal class ModMenu {
                     DescriptionInfo? descriptionInfo = null;
                     var menuSettingAttr = propInfo.GetCustomAttribute<ModMenuSettingAttribute>();
                     if (menuSettingAttr != null) {
-                        label = menuSettingAttr.Name;
+                        label = CoopText.Rule(menuSettingAttr.Name);
                         if (menuSettingAttr.Description != null) {
                             descriptionInfo = new DescriptionInfo {
-                                Text = menuSettingAttr.Description
+                                Text = CoopText.Rule(menuSettingAttr.Description)
                             };
                         }
                     }
@@ -1271,7 +1272,7 @@ internal class ModMenu {
             "ScrollHint",
             new RelVector2(new Vector2(600f, 50f)),
             new TextPanelConfig {
-                Text = "More below",
+                Text = CoopText.Pick("More below", "아래에 더 있음"),
                 Size = 36,
                 Font = TextPanelConfig.TextFont.Perpetua,
                 Anchor = TextAnchor.MiddleCenter
@@ -1373,13 +1374,13 @@ internal class ModMenu {
                 }
             };
 
-            description = "Players on the same team cannot hurt each other";
+            description = CoopText.Pick("Players on the same team cannot hurt each other", "같은 팀끼리는 공격할 수 없습니다");
         } else {
             applySetting = (m, _) => {
                 m.optionList.SetOptionTo(0);
             };
 
-            description = "You can pick a team once you are in a game with teams on";
+            description = CoopText.Pick("You can pick a team once you are in a game with teams on", "팀 기능이 켜진 방에서 팀을 선택할 수 있습니다");
         }
         
         _teamHorizontalOptionEnabled = allowTeams;

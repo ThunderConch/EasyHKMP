@@ -353,7 +353,7 @@ namespace EasyHKMP.HybridCoop.Revive
 
         private void Update()
         {
-            var hero = HeroController.instance;
+            var hero = HeroController.SilentInstance;
             if (!_transport.IsConnected || !hero) return;
 
             if (IsDowned && !HasPartnerInScene()) ForceClearDownedState();

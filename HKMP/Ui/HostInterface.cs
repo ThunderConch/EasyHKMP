@@ -36,13 +36,13 @@ internal class HostInterface {
 
     private const float RowHeight = 50f;
 
-    private const string CopyText = "Copy join code";
+    private static string CopyText => CoopText.Pick("Copy join code", "참가 코드 복사");
 
     /// <summary>
     /// What stands in place of the join code until the button is pressed, so that streams and recordings do not show it.
     /// </summary>
-    private const string HiddenCode = "Hidden until you copy it";
-    private const string InviteText = "Invite Steam friends";
+    private static string HiddenCode => CoopText.Pick("Hidden until you copy it", "복사하기 전까지 숨김");
+    private static string InviteText => CoopText.Pick("Invite Steam friends", "Steam 친구 초대");
 
     private const int NameFontSize = 28;
 
@@ -127,9 +127,9 @@ internal class HostInterface {
             _group, new Vector2(CenterX, TopY), new Vector2(Width, 0f), PanelStyle.BackgroundColor
         );
 
-        PanelStyle.CreateHeader(_group, new Vector2(CenterX, TopY), InnerWidth, "You are hosting");
+        PanelStyle.CreateHeader(_group, new Vector2(CenterX, TopY), InnerWidth, CoopText.Pick("You are hosting", "내가 만든 방"));
 
-        CreateText(_codeGroup, new Vector2(CenterX, HeaderBottomY - 26f), InnerWidth, "Join code", 22)
+        CreateText(_codeGroup, new Vector2(CenterX, HeaderBottomY - 26f), InnerWidth, CoopText.Pick("Join code", "참가 코드"), 22)
             .SetColor(PanelStyle.ExplanationColor);
         _codeText = CreateText(
             _codeGroup, new Vector2(CenterX, HeaderBottomY - 62f), InnerWidth, "", UiManager.HeaderFontSize
@@ -141,7 +141,7 @@ internal class HostInterface {
         _copyButton.SetOnPress(() => {
             GUIUtility.systemCopyBuffer = _joinCode;
             // Some systems do not let the game do this, but the code is shown too
-            _copyButton.SetText(GUIUtility.systemCopyBuffer == _joinCode ? "Copied!" : "Could not copy");
+            _copyButton.SetText(GUIUtility.systemCopyBuffer == _joinCode ? CoopText.Pick("Copied!", "복사 완료") : CoopText.Pick("Could not copy", "복사 실패"));
             _codeText.SetText(_joinCode ?? "");
         });
 
@@ -151,11 +151,11 @@ internal class HostInterface {
         _inviteButton.SetOnPress(() => {
             if (!SteamLobby.OpenInviteDialog()) {
                 SteamLobby.RetryHostLobby();
-                _inviteButton.SetText("Not ready, try again");
+                _inviteButton.SetText(CoopText.Pick("Not ready, try again", "준비 중 · 다시 시도"));
                 return;
             }
 
-            _inviteButton.SetText(SteamP2P.IsOverlayEnabled() ? InviteText : "Turn on Steam overlay");
+            _inviteButton.SetText(SteamP2P.IsOverlayEnabled() ? InviteText : CoopText.Pick("Turn on Steam overlay", "Steam 오버레이 켜기"));
         });
 
         _playersLine = PanelStyle.CreateLine(_group, new Vector2(CenterX, 0f), InnerWidth);
@@ -168,9 +168,9 @@ internal class HostInterface {
                 _group, new Vector2(Left + NameWidth / 2f, 0f), NameWidth, "", NameFontSize, TextAnchor.MiddleLeft
             );
             _allowButtons[i] = CreateButton(
-                _group, new Vector2(Right - KickWidth - Spacing - AllowWidth / 2f, 0f), AllowWidth, "Allow"
+                _group, new Vector2(Right - KickWidth - Spacing - AllowWidth / 2f, 0f), AllowWidth, CoopText.Pick("Allow", "권한 부여")
             );
-            _kickButtons[i] = CreateButton(_group, new Vector2(Right - KickWidth / 2f, 0f), KickWidth, "Kick");
+            _kickButtons[i] = CreateButton(_group, new Vector2(Right - KickWidth / 2f, 0f), KickWidth, CoopText.Pick("Kick", "내보내기"));
         }
 
         _moreText = CreateText(_group, new Vector2(CenterX, 0f), InnerWidth, "", 22);
@@ -255,14 +255,14 @@ internal class HostInterface {
         _playersLine.SetPosition(new Vector2(CenterX, y));
         _playersLine.SetActive(_joinCode != null);
 
-        _playersText.SetText(players.Count == 0 ? "Nobody has joined yet" : "Players with you");
+        _playersText.SetText(players.Count == 0 ? CoopText.Pick("Nobody has joined yet", "아직 참가한 동료가 없습니다") : CoopText.Pick("Players with you", "참가 중인 동료"));
         _playersText.SetPosition(new Vector2(CenterX, y - 34f));
 
         _explanationText.SetText(players.Count == 0
-            ? "You can let them change rules here later."
+            ? CoopText.Pick("You can let them change rules here later.", "참가 후 규칙 변경 권한을 부여할 수 있습니다.")
             : _confirmKickId != null && _joinCode != null
-                ? "They can't come back until you host again."
-                : "Allow lets a player change rules and use commands."
+                ? CoopText.Pick("They can't come back until you host again.", "방을 다시 만들기 전까지 재참가할 수 없습니다.")
+                : CoopText.Pick("Allow lets a player change rules and use commands.", "권한을 받으면 규칙을 바꾸고 명령어를 쓸 수 있습니다.")
         );
         _explanationText.SetPosition(new Vector2(CenterX, y - 68f));
         y -= 114f;
@@ -284,13 +284,13 @@ internal class HostInterface {
 
             var (id, name, isAllowed) = players[i];
             _playerTexts[i].SetTextOnOneLine(name);
-            _allowButtons[i].SetText(isAllowed ? "Allowed" : "Allow");
+            _allowButtons[i].SetText(isAllowed ? CoopText.Pick("Allowed", "허용됨") : CoopText.Pick("Allow", "권한 부여"));
             _allowButtons[i].SetTextColor(isAllowed ? PanelStyle.PositiveColor : Color.white);
             _allowButtons[i].SetOnPress(() => {
                 PermissionEvent?.Invoke(id, !isAllowed);
                 Refresh();
             });
-            _kickButtons[i].SetText(_confirmKickId == id ? "Sure?" : "Kick");
+            _kickButtons[i].SetText(_confirmKickId == id ? CoopText.Pick("Sure?", "확인") : CoopText.Pick("Kick", "내보내기"));
             _kickButtons[i].SetTextColor(_confirmKickId == id ? PanelStyle.NegativeColor : Color.white);
             _kickButtons[i].SetOnPress(() => {
                 if (_confirmKickId == id) {
@@ -307,7 +307,7 @@ internal class HostInterface {
         var hiddenCount = players.Count - MaxPlayers;
         _moreText.SetActive(hiddenCount > 0);
         if (hiddenCount > 0) {
-            _moreText.SetText($"And {hiddenCount} more");
+            _moreText.SetText(CoopText.Pick($"And {hiddenCount} more", $"외 {hiddenCount}명"));
             _moreText.SetPosition(new Vector2(CenterX, y));
             y -= RowHeight;
         }

@@ -1,3 +1,4 @@
+using CoopText = Hkmp.Ui.CoopText;
 using System.Collections;
 using System.IO;
 using EasyHKMP.HybridCoop.Core;
@@ -52,7 +53,7 @@ internal sealed class CarryController : MonoBehaviour {
 
     private void Update() {
         var game = GameManager.instance;
-        var hero = HeroController.instance;
+        var hero = HeroController.SilentInstance;
         if (!_transport.IsConnected || !game || !hero) {
             ResetCarry();
             return;
@@ -162,7 +163,7 @@ internal sealed class CarryController : MonoBehaviour {
     }
 
     private void LateUpdate() {
-        if (_destination != null || !CanPlay(GameManager.instance, HeroController.instance)) return;
+        if (_destination != null || !CanPlay(GameManager.instance, HeroController.SilentInstance)) return;
         var partner = Partner;
         if (partner?.IsInLocalScene != true || !partner.PlayerObject) return;
 
@@ -221,7 +222,7 @@ internal sealed class CarryController : MonoBehaviour {
     }
 
     private bool IsGate(string destination, string entry) {
-        var hero = HeroController.instance;
+        var hero = HeroController.SilentInstance;
         if (string.IsNullOrEmpty(destination) || string.IsNullOrEmpty(entry) ||
             destination.Length > 80 || entry.Length > 80 || destination == _scene ||
             !hero || !Application.CanStreamedLevelBeLoaded(destination) || Hkmp.Util.SceneUtil.IsNonGameplayScene(destination))
@@ -274,7 +275,7 @@ internal sealed class CarryController : MonoBehaviour {
         int id = reader.ReadInt32();
         string scene = reader.ReadString();
         var game = GameManager.instance;
-        var hero = HeroController.instance;
+        var hero = HeroController.SilentInstance;
         if (kind == Event.Offer && reader.BaseStream.Position == payload.Length && scene == UnitySceneManager.GetActiveScene().name &&
             (_state == State.Idle || _state == State.Offering && !_transport.IsHost) &&
             CanPlay(game, hero) && CanMount(hero)) {
@@ -369,11 +370,11 @@ internal sealed class CarryController : MonoBehaviour {
     }
 
     private void OnGUI() {
-        if (_destination != null || !CanPlay(GameManager.instance, HeroController.instance)) return;
+        if (_destination != null || !CanPlay(GameManager.instance, HeroController.SilentInstance)) return;
         string message = _state switch {
-            State.Offering => "동행 요청을 보냈습니다",
-            State.Offered => "동행 요청 · G로 수락",
-            State.Carrying or State.Riding => _dropRequested ? "안전한 발판에서 내립니다" : "동행 중 · G로 내리기",
+            State.Offering => CoopText.Pick("Carry request sent", "동행 요청을 보냈습니다"),
+            State.Offered => CoopText.Pick("Carry request · G to accept", "동행 요청 · G로 수락"),
+            State.Carrying or State.Riding => _dropRequested ? CoopText.Pick("Dismounting on safe ground", "안전한 발판에서 내립니다") : CoopText.Pick("Carrying · G to dismount", "동행 중 · G로 내리기"),
             _ => null
         };
         if (message != null)

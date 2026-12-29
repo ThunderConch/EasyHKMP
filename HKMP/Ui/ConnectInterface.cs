@@ -293,7 +293,7 @@ internal class ConnectInterface {
     /// </summary>
     /// <param name="version">The version of the update.</param>
     private void ShowUpdateButton(string version) {
-        _updateButton.SetText($"Update to {version}");
+        _updateButton.SetText(CoopText.Pick($"Update to {version}", $"{version} 버전으로 업데이트"));
         _updateGroup.SetActive(true);
         _pageBottoms[_homePage] -= LineSpacing * 2f + ButtonComponent.DefaultHeight;
 
@@ -315,7 +315,7 @@ internal class ConnectInterface {
     public void OnSuccessfulConnect() {
         _busy = false;
         _currentJoin = null;
-        SetFeedbackText(Color.green, "Connected!");
+        SetFeedbackText(Color.green, CoopText.Pick("Connected!", "연결됨"));
         UserCount.CountDay();
     }
 
@@ -374,8 +374,8 @@ internal class ConnectInterface {
 
     internal void ShowHybridLobby(string code) {
         _lobbyCode = code;
-        _lobbyCopy.SetText("참가 코드 복사");
-        _lobbyInvite.SetText("Steam 친구 초대");
+        _lobbyCopy.SetText(CoopText.Pick("Copy join code", "참가 코드 복사"));
+        _lobbyInvite.SetText(CoopText.Pick("Invite Steam friends", "Steam 친구 초대"));
         HideOldJoinText();
         ShowPage(_lobbyPage);
     }
@@ -384,12 +384,12 @@ internal class ConnectInterface {
         _lobbyInvite.SetInteractable(hosting);
         _lobbyCopy.SetInteractable(hosting && _lobbyCode != null);
         _lobbyProfile.SetInteractable(!localReady);
-        _lobbyProfile.SetText(localReady ? "내 프로필 준비 완료" : "코옵 프로필 선택");
+        _lobbyProfile.SetText(localReady ? CoopText.Pick("Profile ready", "내 프로필 준비 완료") : CoopText.Pick("Choose co-op profile", "코옵 프로필 선택"));
         _lobbyStart.SetInteractable(canStart);
-        _lobbyStart.SetText(hosting ? "코옵 시작" : "호스트의 시작을 기다리는 중");
+        _lobbyStart.SetText(hosting ? CoopText.Pick("Start co-op", "코옵 시작") : CoopText.Pick("Waiting for the host to start", "호스트의 시작을 기다리는 중"));
         _lobbyStatus.SetText(partnerPresent
-            ? partnerReady ? "동료 준비 완료" : "동료가 코옵 프로필을 선택하는 중"
-            : "동료가 참가하기를 기다리는 중");
+            ? partnerReady ? CoopText.Pick("Partner ready", "동료 준비 완료") : CoopText.Pick("Partner is choosing a profile", "동료가 코옵 프로필을 선택하는 중")
+            : CoopText.Pick("Waiting for a partner", "동료가 참가하기를 기다리는 중"));
     }
 
     /// <summary>
@@ -467,34 +467,34 @@ internal class ConnectInterface {
     }
 
     private void CreateHomePage() {
-        var y = CreateHeader(_homePage, "Multiplayer");
+        var y = CreateHeader(_homePage, CoopText.Pick("Multiplayer", "멀티플레이"));
 
         var username = _modSettings.Username;
         if (string.IsNullOrEmpty(username)) {
             username = GetDefaultUsername();
         }
 
-        CreateLabel(_homePage, y, "Your name");
+        CreateLabel(_homePage, y, CoopText.Pick("Your name", "플레이어 이름"));
         _usernameInput = CreateInput(
-            _homePage, GetFieldPosition(y), FieldWidth, username, "Name", ServerManager.UsernameMaxLength,
+            _homePage, GetFieldPosition(y), FieldWidth, username, CoopText.Pick("Name", "이름"), ServerManager.UsernameMaxLength,
             addedChar => char.IsLetterOrDigit(addedChar) ? addedChar : '\0'
         );
         y = CreateLine(_homePage, y - InputComponent.DefaultHeight);
 
-        y = CreatePageButton(y, "Host a game", _hostPage);
+        y = CreatePageButton(y, CoopText.Pick("Host a game", "방 만들기"), _hostPage);
         if (_hasSteam) {
-            y = CreatePageButton(y, "Join a Steam friend", _friendsPage);
+            y = CreatePageButton(y, CoopText.Pick("Join a Steam friend", "Steam 친구에게 합류"), _friendsPage);
         }
 
-        y = CreatePageButton(y, "Join with a code", _codePage);
+        y = CreatePageButton(y, CoopText.Pick("Join with a code", "참가 코드로 합류"), _codePage);
 
 #if GAME_12620
         // Not tried with the older version of the game yet
-        CreateButtonComponent(_homePage, y, InnerWidth, "Local co-op (two controllers, one screen)", HostLocalCoop);
+        CreateButtonComponent(_homePage, y, InnerWidth, CoopText.Pick("Local co-op (two controllers, one screen)", "로컬 협동 (컨트롤러 2개, 화면 1개)"), HostLocalCoop);
         y -= ButtonComponent.DefaultHeight + Spacing;
 #endif
 
-        y = CreatePageButton(y, "Use an IP address (advanced)", _directPage);
+        y = CreatePageButton(y, CoopText.Pick("Use an IP address (advanced)", "IP 주소로 연결 (고급)"), _directPage);
         _firstItems[_homePage] = _pageButtons[_hostPage];
         y += Spacing;
 
@@ -515,27 +515,27 @@ internal class ConnectInterface {
         }
 
         _busy = true;
-        SetFeedbackText(Color.white, "Downloading the update...", false);
+        SetFeedbackText(Color.white, CoopText.Pick("Downloading the update...", "업데이트 다운로드 중…"), false);
 
         MonoBehaviourUtil.Instance.StartCoroutine(Updater.Install(installed => {
             _busy = false;
 
             if (installed) {
-                SetFeedbackText(Color.green, "Updated! Close the game and start it again to use the new version.", false);
-                _updateButton.SetText("Close the game");
+                SetFeedbackText(Color.green, CoopText.Pick("Updated! Close the game and start it again to use the new version.", "업데이트 완료. 게임을 다시 시작하세요."), false);
+                _updateButton.SetText(CoopText.Pick("Close the game", "게임 종료"));
                 _updateButton.SetOnPress(Application.Quit);
             } else {
-                SetFeedbackText(ErrorColor, "The update did not work. You can download it yourself instead.", false);
-                _updateButton.SetText("Open the download page");
+                SetFeedbackText(ErrorColor, CoopText.Pick("The update did not work. You can download it yourself instead.", "업데이트 실패. 다운로드 페이지에서 직접 받으세요."), false);
+                _updateButton.SetText(CoopText.Pick("Open the download page", "다운로드 페이지 열기"));
                 _updateButton.SetOnPress(() => Application.OpenURL(Updater.DownloadPage));
             }
         }));
     }
 
     private void CreateHostPage() {
-        var y = CreateHeader(_hostPage, "Host a game");
+        var y = CreateHeader(_hostPage, CoopText.Pick("Host a game", "방 만들기"));
 
-        CreateLabel(_hostPage, y, "Saves");
+        CreateLabel(_hostPage, y, CoopText.Pick("Saves", "저장 방식"));
         _savesButton = CreateChoice(_hostPage, y, () => {
             var mode = _modSettings.SaveMode;
             _modSettings.SaveMode = SaveModeExtensions.Create(!mode.HasSharedWorld(), mode.GetEnemyMode());
@@ -543,7 +543,7 @@ internal class ConnectInterface {
         });
         y -= ButtonComponent.DefaultHeight + Spacing;
 
-        CreateLabel(_hostPage, y, "Enemies");
+        CreateLabel(_hostPage, y, CoopText.Pick("Enemies", "적 공유"));
         _enemiesButton = CreateChoice(_hostPage, y, () => {
             var mode = _modSettings.SaveMode;
             _modSettings.SaveMode = SaveModeExtensions.Create(mode.HasSharedWorld(), mode.GetEnemyMode() switch {
@@ -559,16 +559,16 @@ internal class ConnectInterface {
         _saveModeText.SetColor(PanelStyle.ExplanationColor);
         y = CreateLine(_hostPage, y - TextHeight * 2f);
 
-        CreateText(_hostPage, y, "Who can join your game?");
+        CreateText(_hostPage, y, CoopText.Pick("Who can join your game?", "참가 방식을 선택하세요"));
         y -= TextHeight + Spacing;
 
         if (_hasSteam) {
-            y = CreateStartButton(_hostPage, y, "HybridCoop with Steam friends", () => HostOverSteam(HostMode.SteamFriends), out var button);
+            y = CreateStartButton(_hostPage, y, CoopText.Pick("HybridCoop with Steam friends", "HybridCoop · Steam 친구 공개"), () => HostOverSteam(HostMode.SteamFriends), out var button);
             _firstItems[_hostPage] = button;
-            y = CreateStartButton(_hostPage, y, "HybridCoop by invite", () => HostOverSteam(HostMode.CodeOnly), out _);
-            y = CreateStartButton(_hostPage, y, "People without Steam too", HostOverInternet, out _);
+            y = CreateStartButton(_hostPage, y, CoopText.Pick("HybridCoop by invite", "HybridCoop · 초대 전용"), () => HostOverSteam(HostMode.CodeOnly), out _);
+            y = CreateStartButton(_hostPage, y, CoopText.Pick("People without Steam too", "Steam 없이도 참가 가능"), HostOverInternet, out _);
         } else {
-            y = CreateStartButton(_hostPage, y, "Anyone with my code", HostOverInternet, out var button);
+            y = CreateStartButton(_hostPage, y, CoopText.Pick("Anyone with my code", "참가 코드가 있는 누구나"), HostOverInternet, out var button);
             _firstItems[_hostPage] = button;
         }
 
@@ -576,23 +576,23 @@ internal class ConnectInterface {
     }
 
     private void CreateLobbyPage() {
-        var y = CreateHeader(_lobbyPage, "HybridCoop 대기실");
+        var y = CreateHeader(_lobbyPage, CoopText.Pick("HybridCoop lobby", "HybridCoop 대기실"));
         _lobbyStatus = CreateText(_lobbyPage, y, "");
         y -= TextHeight + Spacing;
-        y = CreateStartButton(_lobbyPage, y, "Steam 친구 초대", () => {
+        y = CreateStartButton(_lobbyPage, y, CoopText.Pick("Invite Steam friends", "Steam 친구 초대"), () => {
             if (!SteamLobby.OpenInviteDialog()) {
                 SteamLobby.RetryHostLobby();
-                _lobbyInvite.SetText("Steam 방 준비 중 · 다시 시도");
+                _lobbyInvite.SetText(CoopText.Pick("Preparing Steam lobby · Retry", "Steam 방 준비 중 · 다시 시도"));
             } else if (!SteamP2P.IsOverlayEnabled()) {
-                _lobbyInvite.SetText("Steam 오버레이를 켜거나 참가 코드 사용");
+                _lobbyInvite.SetText(CoopText.Pick("Enable Steam overlay or use a code", "Steam 오버레이를 켜거나 참가 코드 사용"));
             }
         }, out _lobbyInvite);
-        y = CreateStartButton(_lobbyPage, y, "참가 코드 복사", () => {
+        y = CreateStartButton(_lobbyPage, y, CoopText.Pick("Copy join code", "참가 코드 복사"), () => {
             GUIUtility.systemCopyBuffer = _lobbyCode;
-            _lobbyCopy.SetText(GUIUtility.systemCopyBuffer == _lobbyCode ? "참가 코드 복사됨" : "코드를 복사할 수 없음");
+            _lobbyCopy.SetText(GUIUtility.systemCopyBuffer == _lobbyCode ? CoopText.Pick("Join code copied", "참가 코드 복사됨") : CoopText.Pick("Unable to copy code", "코드를 복사할 수 없음"));
         }, out _lobbyCopy);
-        y = CreateStartButton(_lobbyPage, y, "코옵 프로필 선택", () => LobbyProfilePressed?.Invoke(), out _lobbyProfile);
-        y = CreateStartButton(_lobbyPage, y, "코옵 시작", () => LobbyStartPressed?.Invoke(), out _lobbyStart);
+        y = CreateStartButton(_lobbyPage, y, CoopText.Pick("Choose co-op profile", "코옵 프로필 선택"), () => LobbyProfilePressed?.Invoke(), out _lobbyProfile);
+        y = CreateStartButton(_lobbyPage, y, CoopText.Pick("Start co-op", "코옵 시작"), () => LobbyStartPressed?.Invoke(), out _lobbyStart);
         _firstItems[_lobbyPage] = _lobbyProfile;
         EndPage(_lobbyPage, y);
     }
@@ -603,33 +603,33 @@ internal class ConnectInterface {
     private void UpdateSaveMode() {
         var mode = _modSettings.SaveMode;
 
-        _savesButton.SetText(mode.HasSharedWorld() ? "Host's world" : "Own files");
+        _savesButton.SetText(mode.HasSharedWorld() ? CoopText.Pick("Host's world", "호스트 세계") : CoopText.Pick("Own files", "개별 저장"));
         _enemiesButton.SetText(mode.GetEnemyMode() switch {
-            EnemyMode.Shared => "Shared",
-            EnemyMode.SharedOwnBosses => "Shared, own bosses",
-            _ => "Own"
+            EnemyMode.Shared => CoopText.Pick("Shared", "공유"),
+            EnemyMode.SharedOwnBosses => CoopText.Pick("Shared, own bosses", "보스만 개별"),
+            _ => CoopText.Pick("Own", "개별")
         });
 
         var description = mode switch {
             SaveMode.OwnFiles =>
-                "Everyone plays on their own save file.\nProgress and enemies are not shared.",
+                CoopText.Pick("Everyone plays on their own save file.\nProgress and enemies are not shared.", "각자 저장 파일로 플레이합니다.\n진행도와 적은 공유하지 않습니다."),
             SaveMode.OwnFilesSharedEnemies =>
-                "Everyone keeps their own save and progress,\nbut you fight the same enemies and bosses.",
+                CoopText.Pick("Everyone keeps their own save and progress,\nbut you fight the same enemies and bosses.", "진행도는 각자 저장합니다.\n적과 보스는 함께 상대합니다."),
             SaveMode.OwnFilesOwnBosses =>
-                "Everyone keeps their own save and progress. You fight the\nsame enemies, but everyone beats bosses themselves.",
+                CoopText.Pick("Everyone keeps their own save and progress. You fight the\nsame enemies, but everyone beats bosses themselves.", "진행도는 각자 저장합니다.\n적은 함께 상대하고 보스는 따로 처치합니다."),
             SaveMode.SharedWorldOwnBosses =>
-                "Everyone plays in your world and fights the same enemies,\nbut beats bosses and arenas themselves.",
+                CoopText.Pick("Everyone plays in your world and fights the same enemies,\nbut beats bosses and arenas themselves.", "호스트 세계에서 적을 함께 상대합니다.\n보스와 투기장은 각자 진행합니다."),
             SaveMode.SharedWorldOwnEnemies =>
-                "Everyone plays in your world and shares its progress,\nbut beats the enemies and bosses themselves.",
+                CoopText.Pick("Everyone plays in your world and shares its progress,\nbut beats the enemies and bosses themselves.", "호스트 세계의 진행도를 공유합니다.\n적과 보스는 각자 상대합니다."),
             _ =>
-                "Everyone plays in your world. Your file stores each friend's\ncharacter and position. Their own files are never touched."
+                CoopText.Pick("Everyone plays in your world. Your file stores each friend's\ncharacter and position. Their own files are never touched.", "호스트 세계에 동료의 캐릭터와 위치를 저장합니다.\n동료의 기존 저장 파일은 유지됩니다.")
         };
 
         _saveModeText.SetText(description);
     }
 
     private void CreateFriendsPage() {
-        var y = CreateHeader(_friendsPage, "Join a Steam friend");
+        var y = CreateHeader(_friendsPage, CoopText.Pick("Join a Steam friend", "Steam 친구에게 합류"));
 
         _friendsText = CreateText(_friendsPage, y, "");
         _friendsText.SetColor(PanelStyle.ExplanationColor);
@@ -647,9 +647,9 @@ internal class ConnectInterface {
     }
 
     private void CreateCodePage() {
-        var y = CreateHeader(_codePage, "Join with a code");
+        var y = CreateHeader(_codePage, CoopText.Pick("Join with a code", "참가 코드로 합류"));
 
-        CreateText(_codePage, y, "Enter the code from the host").SetColor(PanelStyle.ExplanationColor);
+        CreateText(_codePage, y, CoopText.Pick("Enter the code from the host", "호스트에게 받은 참가 코드를 입력하세요")).SetColor(PanelStyle.ExplanationColor);
         y -= TextHeight + Spacing;
 
         var codeInput = CreateInput(
@@ -661,16 +661,16 @@ internal class ConnectInterface {
         _firstItems[_codePage] = codeInput;
         y -= InputComponent.DefaultHeight + Spacing * 2f;
 
-        y = CreateStartButton(_codePage, y, "Join", OnJoinCodePressed, out _);
+        y = CreateStartButton(_codePage, y, CoopText.Pick("Join", "참가"), OnJoinCodePressed, out _);
         EndPage(_codePage, y);
     }
 
     private void CreateDirectPage() {
         const float portWidth = InnerWidth - FieldWidth - Spacing;
 
-        var y = CreateHeader(_directPage, "Use an IP address");
+        var y = CreateHeader(_directPage, CoopText.Pick("Use an IP address", "IP 주소로 연결"));
 
-        CreateText(_directPage, y, "IP address and port").SetColor(PanelStyle.ExplanationColor);
+        CreateText(_directPage, y, CoopText.Pick("IP address and port", "IP 주소와 포트")).SetColor(PanelStyle.ExplanationColor);
         y -= TextHeight + Spacing;
 
         var inputY = y - InputComponent.DefaultHeight / 2f;
@@ -678,7 +678,7 @@ internal class ConnectInterface {
             _directPage,
             new Vector2(Left + FieldWidth / 2f, inputY),
             _modSettings.ConnectAddress ?? "",
-            "IP address",
+            CoopText.Pick("IP address", "IP 주소"),
             FieldWidth
         );
 
@@ -687,7 +687,7 @@ internal class ConnectInterface {
             _directPage,
             new Vector2(Right - portWidth / 2f, inputY),
             port.ToString(),
-            "Port",
+            CoopText.Pick("Port", "포트"),
             portWidth
         );
         y -= InputComponent.DefaultHeight + Spacing * 2f;
@@ -695,8 +695,8 @@ internal class ConnectInterface {
         _addressInput = addressInput;
         _firstItems[_directPage] = addressInput;
 
-        y = CreateStartButton(_directPage, y, "Join this address", OnJoinAddressPressed, out _);
-        y = CreateStartButton(_directPage, y, "Host on this port", OnHostPortPressed, out _);
+        y = CreateStartButton(_directPage, y, CoopText.Pick("Join this address", "이 주소로 참가"), OnJoinAddressPressed, out _);
+        y = CreateStartButton(_directPage, y, CoopText.Pick("Host on this port", "이 포트로 방 만들기"), OnHostPortPressed, out _);
         EndPage(_directPage, y);
     }
 
@@ -868,7 +868,7 @@ internal class ConnectInterface {
         HostRequested?.Invoke();
 
         if (!TryGetFreePort(IPAddress.Loopback, 0, out var port)) {
-            SetFeedbackText(ErrorColor, "Could not start local co-op. Restart the game and try again.");
+            SetFeedbackText(ErrorColor, CoopText.Pick("Could not start local co-op. Restart the game and try again.", "로컬 협동을 시작할 수 없습니다. 게임을 재시작하세요."));
             return;
         }
 
@@ -899,7 +899,7 @@ internal class ConnectInterface {
 
         // Only our own client uses this port, so any free one will do
         if (!TryGetFreePort(IPAddress.Loopback, 0, out var port)) {
-            SetFeedbackText(ErrorColor, "Could not start hosting. Restart the game and try again.");
+            SetFeedbackText(ErrorColor, CoopText.Pick("Could not start hosting. Restart the game and try again.", "방을 만들 수 없습니다. 게임을 재시작하세요."));
             return;
         }
 
@@ -920,13 +920,13 @@ internal class ConnectInterface {
 
         if (!TryGetFreePort(IPAddress.Any, _modSettings.HostPort, out var port) &&
             !TryGetFreePort(IPAddress.Any, 0, out port)) {
-            SetFeedbackText(ErrorColor, "Could not start hosting. Restart the game and try again.");
+            SetFeedbackText(ErrorColor, CoopText.Pick("Could not start hosting. Restart the game and try again.", "방을 만들 수 없습니다. 게임을 재시작하세요."));
             return;
         }
 
         _busy = true;
         _routerRequest = new object();
-        SetFeedbackText(Color.white, "Asking your router to let your friends in...", false);
+        SetFeedbackText(Color.white, CoopText.Pick("Asking your router to let your friends in...", "공유기에 연결을 요청하는 중…"), false);
         MonoBehaviourUtil.Instance.StartCoroutine(OpenRouterPortRoutine(username, port, _routerRequest));
     }
 
@@ -970,7 +970,7 @@ internal class ConnectInterface {
         }
 
         var (routerPort, error) = task.Exception != null
-            ? (null, "Could not start hosting. Restart the game and try again.")
+            ? (null, CoopText.Pick("Could not start hosting. Restart the game and try again.", "방을 만들 수 없습니다. 게임을 재시작하세요."))
             : task.Result;
         if (error != null) {
             SetFeedbackText(ErrorColor, error);
@@ -991,7 +991,7 @@ internal class ConnectInterface {
         HostRequested?.Invoke();
 
         if (!TryGetFreePort(IPAddress.Any, port, out _)) {
-            SetFeedbackText(ErrorColor, $"Port {port} is already in use by another program. Choose another one.");
+            SetFeedbackText(ErrorColor, CoopText.Pick($"Port {port} is already in use by another program. Choose another one.", $"포트 {port}을 사용 중입니다. 다른 포트를 선택하세요."));
             return;
         }
 
@@ -1025,13 +1025,13 @@ internal class ConnectInterface {
         }
 
         if (!JoinCode.TryDecode(code, out var steamId, out var pin)) {
-            SetFeedbackText(ErrorColor, "That code is not right. Check for typos, or copy and paste it.");
+            SetFeedbackText(ErrorColor, CoopText.Pick("That code is not right. Check for typos, or copy and paste it.", "참가 코드가 올바르지 않습니다. 코드를 확인하세요."));
             return;
         }
 
         if (!_hasSteam) {
             SetFeedbackText(
-                ErrorColor, "That code only works with the Steam version of the game.\nThe host has to choose \"People without Steam too\"."
+                ErrorColor, CoopText.Pick("That code only works with the Steam version of the game.\nThe host has to choose \"People without Steam too\".", "Steam 전용 코드입니다. 호스트가 Steam 없이 참가할 수 있게 설정해야 합니다.")
             );
             return;
         }
@@ -1054,7 +1054,7 @@ internal class ConnectInterface {
         }
 
         if (steamId == SteamP2P.LocalSteamId) {
-            SetFeedbackText(ErrorColor, "That is your own code. Send it to a friend so they can join you.");
+            SetFeedbackText(ErrorColor, CoopText.Pick("That is your own code. Send it to a friend so they can join you.", "내 참가 코드입니다. 친구에게 전달하세요."));
             return;
         }
 
@@ -1064,7 +1064,7 @@ internal class ConnectInterface {
     private void OnJoinAddressPressed() {
         var address = _addressInput.GetInput()?.Trim();
         if (string.IsNullOrEmpty(address)) {
-            SetFeedbackText(ErrorColor, "Enter the IP address of the host.");
+            SetFeedbackText(ErrorColor, CoopText.Pick("Enter the IP address of the host.", "호스트의 IP 주소를 입력하세요."));
             return;
         }
 
@@ -1126,7 +1126,7 @@ internal class ConnectInterface {
     /// </summary>
     private void ShowFriends(List<(ulong LobbyId, string Name)> friends) {
         _friendsText.SetText(
-            friends.Count > 0 ? "Choose a friend to join" :
+            friends.Count > 0 ? CoopText.Pick("Choose a friend to join", "합류할 친구를 선택하세요") :
             !SteamP2P.TryInitialize(out _) ? ConnectTexts.SteamUnavailable :
             !SteamP2P.IsOnline() ? ConnectTexts.SteamOffline :
             ConnectTexts.NoFriends
@@ -1181,12 +1181,12 @@ internal class ConnectInterface {
         }
 
         if (_busy || _currentJoin != null || IsWaitingForRetry) {
-            SetFeedbackText(Color.white, "One moment, then try again.");
+            SetFeedbackText(Color.white, CoopText.Pick("One moment, then try again.", "잠시 후 다시 시도하세요."));
             return false;
         }
 
         if (username.Length == 0) {
-            SetFeedbackText(ErrorColor, "Go back and enter your name first.");
+            SetFeedbackText(ErrorColor, CoopText.Pick("Go back and enter your name first.", "뒤로 가서 이름을 먼저 입력하세요."));
             return false;
         }
 
@@ -1199,7 +1199,7 @@ internal class ConnectInterface {
             return true;
         }
 
-        SetFeedbackText(ErrorColor, "Enter a port between 1 and 65535.");
+        SetFeedbackText(ErrorColor, CoopText.Pick("Enter a port between 1 and 65535.", "1~65535 사이의 포트를 입력하세요."));
         return false;
     }
 

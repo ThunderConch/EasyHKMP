@@ -543,7 +543,7 @@ internal class SkinManager {
         _arrivalSkin.SetSkin(LocalSkin?.Files);
 
         // There is none in the main menu. The skin is applied when they enter the world
-        if (HeroController.instance == null) {
+        if (HeroController.SilentInstance == null) {
             return;
         }
 

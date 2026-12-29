@@ -83,6 +83,7 @@ public class GameManager : MonoBehaviour {
 }
 public class HeroController : MonoBehaviour {
     public static HeroController instance;
+    public static HeroController SilentInstance => instance;
     public HeroController cState=>this;
     public bool onGround=true,dead,controlReqlinquished,hazardDeath,hazardRespawning,transitioning,facingRight;
     public int damage;
@@ -131,6 +132,7 @@ namespace On.HutongGames.PlayMaker {
         public static event Action<orig_Update,global::HutongGames.PlayMaker.Fsm> Update;
     }
 }
+namespace Hkmp.Ui { static class CoopText { public static string Pick(string en,string ko)=>en; } }
 namespace Hkmp.Util { static class SceneUtil { public static bool IsNonGameplayScene(string s)=>false; } }
 namespace Hkmp.Game.Client.Entity { static class BossHealth { public static bool IsBossObject(GameObject obj)=>true; } }
 namespace Hkmp.Api.Client {

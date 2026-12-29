@@ -47,7 +47,7 @@ internal class SkinButton : Component.Component {
         _knight = SkinPickerView.AddGraphic<RawImage>(GameObject, new Rect(Width / 2f, KnightBottom, 0f, 0f));
         _knight.rectTransform.pivot = new Vector2(0.5f, 0f);
 
-        SkinPickerView.AddText(GameObject, new Rect(6f, 8f, Width - 12f, 30f), 22).text = "Change skin";
+        SkinPickerView.AddText(GameObject, new Rect(6f, 8f, Width - 12f, 30f), 22).text = CoopText.Pick("Change skin", "스킨 변경");
 
         _problemBox = SkinPickerView.AddGraphic<Image>(
             GameObject, new Rect(0f, -PanelStyle.Spacing - ProblemHeight, Width, ProblemHeight)

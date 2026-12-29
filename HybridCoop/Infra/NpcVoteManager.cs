@@ -1,3 +1,4 @@
+using CoopText = Hkmp.Ui.CoopText;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -30,11 +31,11 @@ namespace EasyHKMP.HybridCoop.Infra
 
         private static readonly Dictionary<string, string> Choices = new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            [NailsmithKill] = "대못 제작자의 요청을 들어줍니다.",
-            [NailsmithSpare] = "대못 제작자를 살려줍니다.",
-            [GrimmBanish] = "그림 극단을 추방합니다.",
-            [GrimmRitual] = "그림 극단의 의식을 계속합니다.",
-            [ZoteDeepnest] = "깊은둥지에서 조트를 구합니다."
+            [NailsmithKill] = CoopText.Pick("Grant the Nailsmith's request.", "대못 제작자의 요청을 들어줍니다."),
+            [NailsmithSpare] = CoopText.Pick("Spare the Nailsmith.", "대못 제작자를 살려줍니다."),
+            [GrimmBanish] = CoopText.Pick("Banish the Grimm Troupe.", "그림 극단을 추방합니다."),
+            [GrimmRitual] = CoopText.Pick("Continue the Grimm Troupe ritual.", "그림 극단의 의식을 계속합니다."),
+            [ZoteDeepnest] = CoopText.Pick("Rescue Zote in Deepnest.", "깊은둥지에서 조트를 구합니다.")
         };
 
         private sealed class Vote

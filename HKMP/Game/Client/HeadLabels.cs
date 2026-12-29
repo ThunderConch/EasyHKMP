@@ -22,7 +22,7 @@ internal class HeadLabels {
     /// <summary>
     /// The space between two stacked players.
     /// </summary>
-    private const float Gap = 0.1f;
+    private const float Gap = 0.22f;
 
     /// <summary>
     /// How fast a stack moves to its place, in units per second.
@@ -87,7 +87,7 @@ internal class HeadLabels {
 
         var isHidden = HudVisibility.IsSlidOut();
         foreach (var stack in _stacks) {
-            stack.Measure(_renderers, !isHidden);
+            stack.Measure(_renderers, !isHidden && !EasyHKMP.HybridCoop.Core.CloakSoul.IsPassenger(stack.Root));
         }
 
         Others.RemoveAll(label => !label);
@@ -114,20 +114,23 @@ internal class HeadLabels {
                 continue;
             }
 
+            // Start with the remaining lift so higher stacks also avoid a descending name.
+            stack.Target = Mathf.Max(0f, stack.Lift - Speed * Time.unscaledDeltaTime);
             for (var moved = true; moved;) {
                 moved = false;
                 for (var j = 0; j < i; j++) {
                     var other = _stacks[j];
                     if (other.HasBounds && stack.Left < other.Right && other.Left < stack.Right &&
-                        stack.Bottom + stack.Target < other.Top + other.Target &&
-                        other.Bottom + other.Target < stack.Top + stack.Target) {
+                        stack.Bottom + stack.Target < other.Top + other.Target + Gap - 0.001f &&
+                        other.Bottom + other.Target < stack.Top + stack.Target + Gap - 0.001f) {
                         stack.Target = other.Top + other.Target + Gap - stack.Bottom;
                         moved = true;
                     }
                 }
             }
 
-            var lift = Mathf.MoveTowards(stack.Lift, stack.Target, Speed * Time.unscaledDeltaTime);
+            // Raise immediately to prevent overlap. Only ease the return to normal height.
+            var lift = stack.Target;
             _lifts[stack.Root] = lift;
             foreach (var item in stack.Items) {
                 if (!_origins.TryGetValue(item, out var origin)) {

@@ -1,3 +1,4 @@
+using CoopText = Hkmp.Ui.CoopText;
 // Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
 using System;
 using System.Collections.Generic;
@@ -754,7 +755,7 @@ internal class ClientManager : IClientManager {
 
         if (result.Reason == ConnectionFailedReason.InvalidAddons) {
             // Inform the user of the correct addons that the server needs
-            UiManager.InternalChatBox.AddMessage("Server requires the following addons:");
+            UiManager.InternalChatBox.AddMessage(CoopText.Pick("Server requires the following addons:", "서버에 필요한 추가 모드"));
 
             // Keep track of addons that the client has that the server does not, by removing all addons
             // that the server reports to have
@@ -784,7 +785,7 @@ internal class ClientManager : IClientManager {
 
             // If the client has additional addons that the server does not, we list these as well
             if (clientAddonData.Count > 0) {
-                UiManager.InternalChatBox.AddMessage("Incompatible client addons:");
+                UiManager.InternalChatBox.AddMessage(CoopText.Pick("Incompatible client addons:", "호환되지 않는 추가 모드"));
 
                 foreach (var addonData in clientAddonData) {
                     UiManager.InternalChatBox.AddMessage($"  {addonData.Identifier} v{addonData.Version}");
@@ -861,7 +862,7 @@ internal class ClientManager : IClientManager {
             } else {
                 // This was not an auto-connect and saves are not shared, so we need to prompt the user
                 // with a local save file that they want to use
-                UiManager.InternalChatBox.AddMessage("Everyone plays on their own file. Choose the one you want to use.");
+                UiManager.InternalChatBox.AddMessage(CoopText.Pick("Everyone plays on their own file. Choose the one you want to use.", "개별 저장을 사용합니다. 사용할 프로필을 선택하세요."));
                 _uiManager.OpenSaveSlotSelection(saveSelected => {
                     // If this callback executes, but we have not selected a save (by pressing the back button on the
                     // save selection screen, we need to disconnect from the server again, because we are not entering
@@ -883,7 +884,7 @@ internal class ClientManager : IClientManager {
         SkinClient.UseChosenSkin();
         
         // Add the username to the player if we are in-game already
-        if (HeroController.instance && HeroController.instance.gameObject) {
+        if (HeroController.SilentInstance && HeroController.instance.gameObject) {
             _playerManager.AddNameToPlayer(
                 HeroController.instance.gameObject,
                 _username,
@@ -921,16 +922,16 @@ internal class ClientManager : IClientManager {
         Logger.Info($"Received ServerClientDisconnect, reason: {disconnect.Reason}");
 
         var message = disconnect.Reason switch {
-            DisconnectReason.Banned => "You are banned from the server",
-            DisconnectReason.Kicked => "You are kicked from the server",
-            DisconnectReason.Shutdown => "You are disconnected from the server (server is shutting down)",
+            DisconnectReason.Banned => CoopText.Pick("You are banned from the server", "이 방에 참가할 수 없습니다."),
+            DisconnectReason.Kicked => CoopText.Pick("You are kicked from the server", "호스트가 내보냈습니다."),
+            DisconnectReason.Shutdown => CoopText.Pick("You are disconnected from the server (server is shutting down)", "호스트가 방을 닫았습니다."),
             _ => null
         };
 
         if (_uiManager.IsSelectingSaveSlot || _uiManager.IsInHybridLobby) {
             // Disconnect without sending the server that we disconnect, because the server knows that already
             InternalDisconnect();
-            _uiManager.ReturnToMultiplayerMenuFromSaveSelection(message ?? "You are disconnected from the server");
+            _uiManager.ReturnToMultiplayerMenuFromSaveSelection(message ?? CoopText.Pick("You are disconnected from the server", "연결이 종료되었습니다."));
             return;
         }
 
@@ -954,7 +955,7 @@ internal class ClientManager : IClientManager {
         var playerData = new ClientPlayerData(playerConnect.Id, playerConnect.Username);
         _playerData[playerConnect.Id] = playerData;
 
-        UiManager.InternalChatBox.AddMessage($"Player '{playerConnect.Username}' connected to the server");
+        UiManager.InternalChatBox.AddMessage(CoopText.Pick($"Player '{playerConnect.Username}' connected to the server", $"{playerConnect.Username} 님이 참가했습니다."));
 
         try {
             PlayerConnectEvent?.Invoke(playerData);
@@ -992,9 +993,9 @@ internal class ClientManager : IClientManager {
         SkinClient.OnOthersChanged();
 
         if (playerDisconnect.TimedOut) {
-            UiManager.InternalChatBox.AddMessage($"Player '{username}' timed out");
+            UiManager.InternalChatBox.AddMessage(CoopText.Pick($"Player '{username}' timed out", $"{username} 님의 연결 시간이 초과되었습니다."));
         } else {
-            UiManager.InternalChatBox.AddMessage($"Player '{username}' disconnected from the server");
+            UiManager.InternalChatBox.AddMessage(CoopText.Pick($"Player '{username}' disconnected from the server", $"{username} 님이 나갔습니다."));
         }
 
         try {
@@ -1274,7 +1275,7 @@ internal class ClientManager : IClientManager {
         if (_serverSettings.IsPvpEnabled != newServerSettings.IsPvpEnabled) {
             pvpChanged = true;
 
-            var message = $"PvP is now {(newServerSettings.IsPvpEnabled ? "enabled" : "disabled")}";
+            var message = CoopText.Korean ? $"대전 · {(newServerSettings.IsPvpEnabled ? "켜기" : "끄기")}" : $"PvP is now {(newServerSettings.IsPvpEnabled ? "enabled" : "disabled")}";
 
             UiManager.InternalChatBox.AddMessage(message);
             Logger.Info(message);
@@ -1285,7 +1286,7 @@ internal class ClientManager : IClientManager {
             bodyDamageChanged = true;
 
             var message =
-                $"Body damage is now {(newServerSettings.IsBodyDamageEnabled ? "enabled" : "disabled")}";
+                CoopText.Korean ? $"접촉 피해 · {(newServerSettings.IsBodyDamageEnabled ? "켜기" : "끄기")}" : $"Body damage is now {(newServerSettings.IsBodyDamageEnabled ? "enabled" : "disabled")}";
 
             UiManager.InternalChatBox.AddMessage(message);
             Logger.Info(message);
@@ -1296,7 +1297,7 @@ internal class ClientManager : IClientManager {
             alwaysShowMapChanged = true;
 
             var message =
-                $"Map icons are now{(newServerSettings.AlwaysShowMapIcons ? "" : " not")} always visible";
+                CoopText.Korean ? $"지도에 모두 표시 · {(newServerSettings.AlwaysShowMapIcons ? "켜기" : "끄기")}" : $"Map icons are now{(newServerSettings.AlwaysShowMapIcons ? "" : " not")} always visible";
 
             UiManager.InternalChatBox.AddMessage(message);
             Logger.Info(message);
@@ -1308,7 +1309,7 @@ internal class ClientManager : IClientManager {
             onlyCompassChanged = true;
 
             var message =
-                $"Map icons are {(newServerSettings.OnlyBroadcastMapIconWithWaywardCompass ? "now only" : "not")} broadcast when wearing the Wayward Compass charm";
+                CoopText.Korean ? $"나침반 착용자 표시 · {(newServerSettings.OnlyBroadcastMapIconWithWaywardCompass ? "켜기" : "끄기")}" : $"Map icons are {(newServerSettings.OnlyBroadcastMapIconWithWaywardCompass ? "now only" : "not")} broadcast when wearing the Wayward Compass charm";
 
             UiManager.InternalChatBox.AddMessage(message);
             Logger.Info(message);
@@ -1318,7 +1319,7 @@ internal class ClientManager : IClientManager {
         if (_serverSettings.DisplayNames != newServerSettings.DisplayNames) {
             displayNamesChanged = true;
 
-            var message = $"Names are {(newServerSettings.DisplayNames ? "now" : "no longer")} displayed";
+            var message = CoopText.Korean ? $"이름 표시 · {(newServerSettings.DisplayNames ? "켜기" : "끄기")}" : $"Names are {(newServerSettings.DisplayNames ? "now" : "no longer")} displayed";
 
             UiManager.InternalChatBox.AddMessage(message);
             Logger.Info(message);
@@ -1328,7 +1329,7 @@ internal class ClientManager : IClientManager {
         if (_serverSettings.TeamsEnabled != newServerSettings.TeamsEnabled) {
             teamsChanged = true;
 
-            var message = $"Teams are {(newServerSettings.TeamsEnabled ? "now" : "no longer")} enabled";
+            var message = CoopText.Korean ? $"팀 · {(newServerSettings.TeamsEnabled ? "켜기" : "끄기")}" : $"Teams are {(newServerSettings.TeamsEnabled ? "now" : "no longer")} enabled";
 
             UiManager.InternalChatBox.AddMessage(message);
             Logger.Info(message);
@@ -1338,7 +1339,7 @@ internal class ClientManager : IClientManager {
         if (_serverSettings.AllowSkins != newServerSettings.AllowSkins) {
             allowSkinsChanged = true;
 
-            var message = $"Skins are {(newServerSettings.AllowSkins ? "now" : "no longer")} enabled";
+            var message = CoopText.Korean ? $"스킨 · {(newServerSettings.AllowSkins ? "켜기" : "끄기")}" : $"Skins are {(newServerSettings.AllowSkins ? "now" : "no longer")} enabled";
 
             UiManager.InternalChatBox.AddMessage(message);
             Logger.Info(message);
@@ -1346,8 +1347,8 @@ internal class ClientManager : IClientManager {
 
         if (_serverSettings.IsGeoShared != newServerSettings.IsGeoShared) {
             var message = newServerSettings.IsGeoShared
-                ? "Geo is now shared: everyone uses the same Geo"
-                : "Geo is no longer shared: everyone has their own Geo again";
+                ? CoopText.Pick("Geo is now shared: everyone uses the same Geo", "지오 공유를 켰습니다.")
+                : CoopText.Pick("Geo is no longer shared: everyone has their own Geo again", "지오를 각자 관리합니다.");
 
             UiManager.InternalChatBox.AddMessage(message);
             Logger.Info(message);
@@ -1355,8 +1356,8 @@ internal class ClientManager : IClientManager {
 
         if (_serverSettings.KeepGeoOnDeath != newServerSettings.KeepGeoOnDeath && newServerSettings.IsGeoShared) {
             var message = newServerSettings.KeepGeoOnDeath
-                ? "No Geo is lost when someone dies"
-                : "When someone dies, the shared Geo goes in their shade";
+                ? CoopText.Pick("No Geo is lost when someone dies", "사망 시 지오를 잃지 않습니다.")
+                : CoopText.Pick("When someone dies, the shared Geo goes in their shade", "사망 시 공유 지오가 그림자에 남습니다.");
 
             UiManager.InternalChatBox.AddMessage(message);
             Logger.Info(message);
@@ -1364,8 +1365,8 @@ internal class ClientManager : IClientManager {
 
         if (_serverSettings.AreItemsShared != newServerSettings.AreItemsShared && _shareSaves) {
             var message = newServerSettings.AreItemsShared
-                ? "Items are now shared: when one player finds something, everyone gets it"
-                : "Items are no longer shared: everyone finds their own again";
+                ? CoopText.Pick("Items are now shared: when one player finds something, everyone gets it", "동료가 얻은 아이템을 함께 받습니다.")
+                : CoopText.Pick("Items are no longer shared: everyone finds their own again", "각자 아이템을 획득합니다.");
 
             UiManager.InternalChatBox.AddMessage(message);
             Logger.Info(message);
@@ -1378,36 +1379,36 @@ internal class ClientManager : IClientManager {
             var added = newKinds.Except(oldKinds).Select(GetRuleName).ToList();
             var removed = oldKinds.Except(newKinds).Select(GetRuleName).ToList();
             if (added.Count + removed.Count > 0) {
-                var message = "Shared items:" +
-                              (added.Count > 0 ? " now also " + string.Join(", ", added) + "." : "") +
-                              (removed.Count > 0 ? " No longer " + string.Join(", ", removed) + "." : "");
+                var message = CoopText.Pick("Shared items:", "공유 아이템") +
+                              (added.Count > 0 ? CoopText.Pick(" now also ", " · 추가 ") + string.Join(", ", added) + "." : "") +
+                              (removed.Count > 0 ? CoopText.Pick(" No longer ", " · 해제 ") + string.Join(", ", removed) + "." : "");
 
                 UiManager.InternalChatBox.AddMessage(message);
                 Logger.Info(message);
             }
 
             string GetRuleName(string kind) =>
-                typeof(ServerSettings).GetProperty(kind)?.GetCustomAttribute<ModMenuSettingAttribute>()?.Name ?? kind;
+                CoopText.Rule(typeof(ServerSettings).GetProperty(kind)?.GetCustomAttribute<ModMenuSettingAttribute>()?.Name ?? kind);
         }
 
         if (_serverSettings.IsEssenceShared != newServerSettings.IsEssenceShared && _shareSaves) {
             var message = newServerSettings.IsEssenceShared
-                ? "Essence is now shared: everyone gets what one player collects"
-                : "Essence is no longer shared: everyone collects their own again";
+                ? CoopText.Pick("Essence is now shared: everyone gets what one player collects", "동료가 모은 정수를 함께 받습니다.")
+                : CoopText.Pick("Essence is no longer shared: everyone collects their own again", "각자 정수를 모읍니다.");
 
             UiManager.InternalChatBox.AddMessage(message);
             Logger.Info(message);
         }
 
         if (_serverSettings.ShowHealth != newServerSettings.ShowHealth) {
-            var message = $"The health of other players is {(newServerSettings.ShowHealth ? "now" : "no longer")} shown";
+            var message = CoopText.Korean ? $"동료 체력 표시 · {(newServerSettings.ShowHealth ? "켜기" : "끄기")}" : $"The health of other players is {(newServerSettings.ShowHealth ? "now" : "no longer")} shown";
 
             UiManager.InternalChatBox.AddMessage(message);
             Logger.Info(message);
         }
 
         if (_serverSettings.AllowEmotes != newServerSettings.AllowEmotes) {
-            var message = $"Emotes are now {(newServerSettings.AllowEmotes ? "on" : "off")}";
+            var message = CoopText.Korean ? $"감정 표현 · {(newServerSettings.AllowEmotes ? "켜기" : "끄기")}" : $"Emotes are now {(newServerSettings.AllowEmotes ? "on" : "off")}";
 
             UiManager.InternalChatBox.AddMessage(message);
             Logger.Info(message);
@@ -1579,7 +1580,7 @@ internal class ClientManager : IClientManager {
         ushort animationClipId = 0;
 
         // If we do have a HeroController instance, use its values
-        if (HeroController.instance) {
+        if (HeroController.SilentInstance) {
             var transform = HeroController.instance.transform;
             var transformPos = transform.position;
 
@@ -1670,7 +1671,7 @@ internal class ClientManager : IClientManager {
 
         Logger.Info("Connection to server timed out, moving to main menu");
 
-        const string message = "You are disconnected from the server (server timed out)";
+        string message = CoopText.Pick("You are disconnected from the server (server timed out)", "서버 응답 시간이 초과되어 연결이 종료됐습니다.");
         if (_uiManager.IsSelectingSaveSlot || _uiManager.IsInHybridLobby) {
             Disconnect();
             _uiManager.ReturnToMultiplayerMenuFromSaveSelection(message);

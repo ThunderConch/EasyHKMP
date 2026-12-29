@@ -162,7 +162,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
         private bool CanTransition()
         {
             var game = GameManager.instance;
-            var hero = HeroController.instance;
+            var hero = HeroController.SilentInstance;
             return game && hero && PlayerData.instance != null && !_downed.IsDowned && !hero.cState.dead &&
                 !hero.cState.transitioning && game.gameState == GameState.PLAYING && !game.IsInSceneTransition &&
                 game.inputHandler != null && game.inputHandler.acceptingInput;

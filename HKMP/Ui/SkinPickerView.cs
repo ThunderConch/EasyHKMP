@@ -68,7 +68,7 @@ internal class SkinPickerView : Component.Component {
 
         var header = AddText(GameObject, new Rect(PanelStyle.Padding, Height - 62f, innerWidth, 42f), UiManager.HeaderFontSize);
         header.font = UiFonts.MenuFont;
-        header.text = "Choose Your Skin";
+        header.text = CoopText.Pick("Choose Your Skin", "스킨 선택");
         AddLine(Height - PanelStyle.HeaderHeight);
 
         _wheelBox = AddGraphic<Image>(
@@ -89,7 +89,7 @@ internal class SkinPickerView : Component.Component {
         var caption = AddText(
             GameObject, new Rect(PanelStyle.Padding, SlotBottom + SlotHeight - 2f, innerWidth, 28f), 20
         );
-        caption.text = "Skin presets";
+        caption.text = CoopText.Pick("Skin presets", "스킨 프리셋");
         caption.color = PanelStyle.ExplanationColor;
         caption.alignment = TextAnchor.MiddleLeft;
 
@@ -224,7 +224,7 @@ internal class SkinPickerView : Component.Component {
         var text = _slotNames[index];
         if (name == null || isMissing) {
             text.font = UiFonts.UIFontRegular;
-            text.text = name == null ? "Empty" : $"Deleted: {(name.Length > 40 ? name.Substring(0, 39) + "…" : name)}";
+            text.text = name == null ? CoopText.Pick("Empty", "비어 있음") : $"{CoopText.Pick("Deleted", "삭제됨")} · {(name.Length > 40 ? name.Substring(0, 39) + "…" : name)}";
         } else {
             SetName(text, name);
         }
@@ -235,7 +235,7 @@ internal class SkinPickerView : Component.Component {
     /// <summary>
     /// Show the option for opening the picker.
     /// </summary>
-    public void SetOption(bool isOn) => _option.text = $"Open when I join:  {(isOn ? "On" : "Off")}";
+    public void SetOption(bool isOn) => _option.text = CoopText.Korean ? $"참가 시 열기  {(isOn ? "켜기" : "끄기")}" : $"Open when I join:  {(isOn ? "On" : "Off")}";
 
     /// <summary>
     /// Show a message, or nothing if it is null.

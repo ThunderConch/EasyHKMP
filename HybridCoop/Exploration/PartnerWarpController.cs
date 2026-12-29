@@ -1,3 +1,4 @@
+using CoopText = Hkmp.Ui.CoopText;
 using System;
 using System.IO;
 using EasyHKMP.HybridCoop.Core;
@@ -58,9 +59,9 @@ namespace EasyHKMP.HybridCoop.Exploration
             if (_phase == WarpPhase.Loading)
             {
                 if (Time.unscaledTime >= _deadline)
-                    Cancel("워프가 완료되지 않았습니다.");
+                    Cancel(CoopText.Pick("Warp failed.", "워프가 완료되지 않았습니다."));
             }
-            else if (_transport.IsConnected && HeroController.instance)
+            else if (_transport.IsConnected && HeroController.SilentInstance)
             {
                 UpdateChannel();
             }
@@ -75,14 +76,14 @@ namespace EasyHKMP.HybridCoop.Exploration
         private void UpdateChannel()
         {
             var game = GameManager.UnsafeInstance;
-            bool canWarp = CanWarp(game, HeroController.instance, false);
+            bool canWarp = CanWarp(game, HeroController.SilentInstance, false);
             bool held = Input.GetKey(_config.WarpKey);
             if (_phase != WarpPhase.Idle)
             {
                 if (!held || !canWarp || UnitySceneManager.GetActiveScene().handle != _originScene
                     || HasCancelInput(game.inputHandler?.inputActions))
                 {
-                    Cancel("워프가 취소되었습니다.");
+                    Cancel(CoopText.Pick("Warp cancelled.", "워프가 취소되었습니다."));
                     return;
                 }
 
@@ -97,7 +98,7 @@ namespace EasyHKMP.HybridCoop.Exploration
                 }
                 else
                 {
-                    Cancel("파트너의 응답이 없어 워프가 취소되었습니다.");
+                    Cancel(CoopText.Pick("Partner did not respond.", "파트너의 응답이 없어 워프가 취소되었습니다."));
                 }
                 return;
             }
@@ -106,7 +107,7 @@ namespace EasyHKMP.HybridCoop.Exploration
                 return;
             if (PlayerData.instance == null || PlayerData.instance.MPCharge < WarpSoulCost)
             {
-                Notify("영혼이 부족합니다 (필요: 33).");
+                Notify(CoopText.Pick("Not enough SOUL (33 required).", "영혼이 부족합니다 (필요: 33)."));
                 return;
             }
 
@@ -128,7 +129,7 @@ namespace EasyHKMP.HybridCoop.Exploration
         {
             if (_phase is WarpPhase.AwaitingStart or WarpPhase.Channeling or WarpPhase.AwaitingConfirm
                 && (damage > 0 || hazard > (int)HazardType.NON_HAZARD))
-                Cancel("피격으로 인해 워프가 취소되었습니다.");
+                Cancel(CoopText.Pick("Damage interrupted the warp.", "피격으로 인해 워프가 취소되었습니다."));
             orig(self, source, side, damage, hazard);
         }
 
@@ -149,7 +150,7 @@ namespace EasyHKMP.HybridCoop.Exploration
 
         private void SendSafetyResponse(WarpPacketType type, uint request)
         {
-            var hero = HeroController.instance;
+            var hero = HeroController.SilentInstance;
             bool safe = CanWarp(GameManager.UnsafeInstance, hero, true);
             Send(type, writer =>
             {
@@ -165,7 +166,7 @@ namespace EasyHKMP.HybridCoop.Exploration
 
         private void PublishPosition()
         {
-            var hero = HeroController.instance;
+            var hero = HeroController.SilentInstance;
             var game = GameManager.UnsafeInstance;
             if (!hero || !game || game.IsInSceneTransition || !game.IsGameplayScene())
                 return;
@@ -236,7 +237,7 @@ namespace EasyHKMP.HybridCoop.Exploration
                 return;
             if (!reader.ReadBoolean())
             {
-                Cancel("파트너가 안전 지대에 있지 않습니다.");
+                Cancel(CoopText.Pick("Your partner is not safe.", "파트너가 안전 지대에 있지 않습니다."));
                 return;
             }
 
@@ -245,11 +246,11 @@ namespace EasyHKMP.HybridCoop.Exploration
             var game = GameManager.UnsafeInstance;
             if (buffer.Position != buffer.Length || scene.Length is 0 or > 80 || !ValidWorldPoint(position)
                 || !Application.CanStreamedLevelBeLoaded(scene) || Hkmp.Util.SceneUtil.IsNonGameplayScene(scene)
-                || !Input.GetKey(_config.WarpKey) || !CanWarp(game, HeroController.instance, false)
+                || !Input.GetKey(_config.WarpKey) || !CanWarp(game, HeroController.SilentInstance, false)
                 || UnitySceneManager.GetActiveScene().handle != _originScene
                 || HasCancelInput(game.inputHandler?.inputActions) || Time.unscaledTime >= _deadline)
             {
-                Cancel("워프가 취소되었습니다.");
+                Cancel(CoopText.Pick("Warp cancelled.", "워프가 취소되었습니다."));
                 return;
             }
 
@@ -283,10 +284,10 @@ namespace EasyHKMP.HybridCoop.Exploration
 
         private void ExecuteWarp(GameManager game, string scene, Vector2 position)
         {
-            var hero = HeroController.instance;
+            var hero = HeroController.SilentInstance;
             if (!hero || PlayerData.instance == null || PlayerData.instance.MPCharge < WarpSoulCost)
             {
-                Cancel("영혼이 부족합니다 (필요: 33).");
+                Cancel(CoopText.Pick("Not enough SOUL (33 required).", "영혼이 부족합니다 (필요: 33)."));
                 return;
             }
 
@@ -316,7 +317,7 @@ namespace EasyHKMP.HybridCoop.Exploration
             catch (Exception e)
             {
                 Modding.Logger.LogWarn("[HybridCoop] Partner warp transition failed: " + e.Message);
-                Cancel("워프가 완료되지 않았습니다.");
+                Cancel(CoopText.Pick("Warp failed.", "워프가 완료되지 않았습니다."));
             }
         }
 
@@ -335,7 +336,7 @@ namespace EasyHKMP.HybridCoop.Exploration
             if (_phase != WarpPhase.Loading || UnitySceneManager.GetActiveScene().name != _destScene)
                 return;
 
-            var hero = HeroController.instance;
+            var hero = HeroController.SilentInstance;
             if (hero && PlayerData.instance?.MPCharge >= WarpSoulCost)
             {
                 PlaceHero(hero, _destPosition);
@@ -410,7 +411,7 @@ namespace EasyHKMP.HybridCoop.Exploration
             {
                 float progress = _phase == WarpPhase.Channeling ? Mathf.Clamp01(1 - (_deadline - Time.unscaledTime) / ChannelDuration) : 1;
                 GUI.Box(new Rect(Screen.width / 2f - 100f, Screen.height - 90f, 200f, 32f),
-                    $"파트너에게 워프 중... {(int)(100 * progress)}%");
+                    CoopText.Pick($"Warping to partner... {(int)(100 * progress)}%", $"동료에게 워프 중… {(int)(100 * progress)}%"));
             }
             else if (Time.unscaledTime < _toastDeadline)
             {

@@ -4,7 +4,6 @@ using Hkmp.Ui.Resources;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
-using Object = UnityEngine.Object;
 
 namespace Hkmp.Ui.Component;
 
@@ -142,7 +141,6 @@ internal class ButtonComponent : Component, IButtonComponent, IFocusable {
 
         // Set the transform parent to the ButtonComponent gameObject
         textObject.transform.SetParent(GameObject.transform, false);
-        Object.DontDestroyOnLoad(textObject);
 
         var eventTrigger = GameObject.AddComponent<EventTrigger>();
         _isMouseDown = false;

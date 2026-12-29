@@ -1,3 +1,4 @@
+using CoopText = Hkmp.Ui.CoopText;
 // Part of Easy HKMP (2026-12), licensed under LGPL-2.1 like HKMP. See FORK_CHANGES.md.
 using System;
 using System.Collections.Generic;
@@ -80,7 +81,7 @@ internal class SkinMenu {
     /// </summary>
     /// <param name="returnMenu">The page to return to.</param>
     public void Create(MenuScreen returnMenu) {
-        var builder = MenuUtils.CreateMenuBuilderWithBackButton("Skins", returnMenu, out _);
+        var builder = MenuUtils.CreateMenuBuilderWithBackButton(CoopText.Pick("Skins", "스킨"), returnMenu, out _);
 
         builder.AddContent(
             RegularGridLayout.CreateVerticalLayout(150f),
@@ -89,7 +90,7 @@ internal class SkinMenu {
                     "SkinOption",
                     new HorizontalOptionConfig {
                         Options = GetOptions(),
-                        Label = "Skin",
+                        Label = CoopText.Pick("Skin", "스킨"),
                         // Wait a moment, so the skins on the way to the one that the player wants are not sent
                         ApplySetting = (_, i) => _skinClient.Choose(
                             i == 0 ? null : _skinManager.Skins.ElementAtOrDefault(i - 1),
@@ -98,7 +99,7 @@ internal class SkinMenu {
                         RefreshSetting = (s, _) => s.optionList.SetOptionTo(GetIndex()),
                         CancelAction = _ => UIManager.instance.UIGoToDynamicMenu(returnMenu),
                         Description = new DescriptionInfo {
-                            Text = "Works alone too, and friends see it without having it"
+                            Text = CoopText.Pick("Works alone too, and friends see it without having it", "싱글에서도 적용되며 스킨이 없는 동료에게도 보입니다")
                         }
                     },
                     out _skinOption
@@ -106,31 +107,31 @@ internal class SkinMenu {
 
                 AddButton(
                     "OpenSkinPicker",
-                    "Open Skin Picker",
-                    "Shows your skins on the knight, while you are in a world",
+                    CoopText.Pick("Open Skin Picker", "스킨 선택 열기"),
+                    CoopText.Pick("Shows your skins on the knight, while you are in a world", "플레이 중 기사에게 스킨을 입혀 봅니다"),
                     _skinPicker.OpenFromPauseMenu
                 );
                 c.AddHorizontalOption(
                     "OpenSkinPickerOption",
                     new HorizontalOptionConfig {
-                        Options = ["Off", "On"],
-                        Label = "Open When I Join",
+                        Options = [CoopText.Pick("Off", "끄기"), CoopText.Pick("On", "켜기")],
+                        Label = CoopText.Pick("Open When I Join", "참가할 때 열기"),
                         ApplySetting = (_, i) => _modSettings.OpenSkinPicker = i == 1,
                         RefreshSetting = (s, _) => s.optionList.SetOptionTo(_modSettings.OpenSkinPicker ? 1 : 0),
                         CancelAction = _ => UIManager.instance.UIGoToDynamicMenu(returnMenu),
                         Description = new DescriptionInfo {
-                            Text = "Shows the skin picker when you enter a world with friends"
+                            Text = CoopText.Pick("Shows the skin picker when you enter a world with friends", "동료와 함께 입장할 때 스킨 선택 화면을 엽니다")
                         }
                     },
                     out _openOption
                 );
                 AddButton(
                     "OpenSkinsFolder",
-                    "Open Skins Folder",
-                    "Put a skin in there, as a zip file or a folder with its Knight.png",
+                    CoopText.Pick("Open Skins Folder", "스킨 폴더 열기"),
+                    CoopText.Pick("Put a skin in there, as a zip file or a folder with its Knight.png", "스킨 ZIP 파일이나 Knight.png가 든 폴더를 넣으세요"),
                     SkinLoader.OpenFolder
                 );
-                _reloadButton = AddButton("ReloadSkins", "Reload Skins", "", () => {
+                _reloadButton = AddButton("ReloadSkins", CoopText.Pick("Reload Skins", "스킨 다시 불러오기"), "", () => {
                     _skinManager.Reload();
                     Update();
                 });
@@ -186,7 +187,7 @@ internal class SkinMenu {
     /// <summary>
     /// Get the values of the option.
     /// </summary>
-    private string[] GetOptions() => new[] { "Default" }.Concat(_skinManager.Skins.Select(skin => skin.Name)).ToArray();
+    private string[] GetOptions() => new[] { CoopText.Pick("Default", "기본") }.Concat(_skinManager.Skins.Select(skin => skin.Name)).ToArray();
 
     /// <summary>
     /// Get the value of the option for the chosen skin.
@@ -199,9 +200,9 @@ internal class SkinMenu {
     private string GetSummary() {
         var count = _skinManager.Skins.Count(skin => !skin.Files.IsBuiltIn);
         var text = count switch {
-            0 => "No skins in your folder yet",
-            1 => "1 skin in your folder",
-            _ => $"{count} skins in your folder"
+            0 => CoopText.Pick("No skins in your folder yet", "폴더에 스킨이 없습니다"),
+            1 => CoopText.Pick("1 skin in your folder", "폴더에 스킨 1개"),
+            _ => CoopText.Pick($"{count} skins in your folder", $"폴더에 스킨 {count}개")
         };
 
         // There is not much room, so the rest is in the log

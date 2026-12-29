@@ -70,8 +70,21 @@ internal class HkmpMod : Mod, IGlobalSettings<ModSettings>, ILocalSettings<ModSa
         return Version.String;
     }
 
+    // The API activates an asset-only scene without a hero or its light during preload.
+    private static void OnPreloadActivation(On.GameManager.orig_LevelActivated orig, GameManager game,
+        UnityEngine.SceneManagement.Scene from, UnityEngine.SceneManagement.Scene to) {
+        if (to.name == "Quit_To_Menu" && !HeroController.SilentInstance &&
+            !GameObject.FindGameObjectWithTag("HeroLightMain") && game.IsGameplayScene()) {
+            Debug.Log($"[HKMP] Asset preload without gameplay startup: {to.name}");
+            return;
+        }
+        orig(game, from, to);
+    }
+
     /// <inheritdoc />
     public override List<(string, string)> GetPreloadNames() {
+        On.GameManager.LevelActivated -= OnPreloadActivation;
+        On.GameManager.LevelActivated += OnPreloadActivation;
         return [
             ("GG_Sly", "Battle Scene/Sly Boss/Cyclone Tink"),
             ("GG_Sly", "Battle Scene/Sly Boss/S1")
@@ -80,6 +93,7 @@ internal class HkmpMod : Mod, IGlobalSettings<ModSettings>, ILocalSettings<ModSa
 
     /// <inheritdoc />
     public override void Initialize(Dictionary<string, Dictionary<string, GameObject>> preloadedObjects) {
+        On.GameManager.LevelActivated -= OnPreloadActivation;
         PreloadedObjects = preloadedObjects;
         
         // Add the logger that logs to the ModLog

@@ -379,11 +379,11 @@ internal class UiManager : IUiManager {
 
         ModHooks.LanguageGetHook += (key, sheet, orig) => {
             if (key == "StartMultiplayerBtn" && sheet == "MainMenu") {
-                return "Start Multiplayer";
+                return CoopText.Pick("Start Multiplayer", "멀티플레이 시작");
             }
             
             if (key == "MODAL_PROGRESS" && sheet == "MainMenu" && _netClient.IsConnected) {
-                return "You will be disconnected";
+                return CoopText.Pick("You will be disconnected", "연결이 종료됩니다");
             }
 
             return orig;
@@ -430,7 +430,7 @@ internal class UiManager : IUiManager {
                     Logger.Error($"Could not open HybridCoop lobby:\n{e}");
                     LeaveHybridLobby();
                     RequestServerStopHostEvent?.Invoke();
-                    _connectInterface.ShowError("코옵 방을 만들 수 없습니다.");
+                    _connectInterface.ShowError(CoopText.Pick("Unable to host a co-op game.", "코옵 방을 만들 수 없습니다."));
                 }
                 return;
             }
@@ -447,7 +447,7 @@ internal class UiManager : IUiManager {
                 } catch (Exception e) {
                     // The game loads the save already, so without this the player would think that friends can join
                     Logger.Error($"Could not start hosting:\n{e}");
-                    InternalChatBox.AddMessage("Could not start hosting, so nobody can join. Quit to the menu and host again.");
+                    InternalChatBox.AddMessage(CoopText.Pick("Could not start hosting, so nobody can join. Quit to the menu and host again.", "방을 만들 수 없습니다. 메인 메뉴에서 다시 시도하세요."));
                     CoopHost.Current?.Stop();
                     return;
                 }
@@ -903,7 +903,7 @@ internal class UiManager : IUiManager {
                 return;
             }
 
-            _waitingChatText = "Quit to the main menu to join your friend.";
+            _waitingChatText = CoopText.Pick("Quit to the main menu to join your friend.", "친구와 합류하려면 메인 메뉴로 돌아가세요.");
         }
 
         if (!_isWaitingForMenu) {
@@ -1049,7 +1049,7 @@ internal class UiManager : IUiManager {
     }
 
     private void SetCoopProfileTitle() {
-        const string title = "HybridCoop 프로필 선택";
+        string title = CoopText.Pick("HybridCoop profiles", "HybridCoop 프로필 선택");
         var group = UM.saveProfileTitle;
         if (!group) return;
 
@@ -1115,10 +1115,10 @@ internal class UiManager : IUiManager {
         }
 
         if (isInternet) {
-            InternalChatBox.AddMessage("You are hosting! Pause the game to copy your join code. Your IP address is in it,");
-            InternalChatBox.AddMessage("so only give it to friends. If Windows asks about the firewall, press Allow.");
+            InternalChatBox.AddMessage(CoopText.Pick("You are hosting! Pause the game to copy your join code. Your IP address is in it,", "방을 만들었습니다. 일시 정지 메뉴에서 복사한 참가 코드에 IP 주소가 포함되므로"));
+            InternalChatBox.AddMessage(CoopText.Pick("so only give it to friends. If Windows asks about the firewall, press Allow.", "친구에게만 공유하세요."));
         } else if (joinCode != null) {
-            InternalChatBox.AddMessage("You are hosting! Pause the game to invite friends or copy your join code.");
+            InternalChatBox.AddMessage(CoopText.Pick("You are hosting! Pause the game to invite friends or copy your join code.", "방을 만들었습니다. 일시 정지 메뉴에서 친구를 초대하거나 참가 코드를 복사하세요."));
         }
     }
 

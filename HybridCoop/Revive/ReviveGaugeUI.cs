@@ -1,3 +1,4 @@
+using CoopText = Hkmp.Ui.CoopText;
 using UnityEngine;
 
 namespace EasyHKMP.HybridCoop.Revive
@@ -34,13 +35,13 @@ namespace EasyHKMP.HybridCoop.Revive
             if (downedCtrl != null && downedCtrl.IsDowned && HeroController.instance != null)
             {
                 DrawGaugeOver(cam, HeroController.instance.transform.position + Vector3.up * 1.8f,
-                    downedCtrl.RemainingHits, downedCtrl.MaxHitsForCurrentDown, "빈사 - 구출 대기");
+                    downedCtrl.RemainingHits, downedCtrl.MaxHitsForCurrentDown, CoopText.Pick("Downed · Waiting for rescue", "빈사 - 구출 대기"));
             }
 
             if (_partnerDowned && _remotePartnerTransform != null)
             {
                 DrawGaugeOver(cam, _remotePartnerTransform.position + Vector3.up * 1.8f,
-                    _partnerRemainingHits, _partnerMaxHits, "대못으로 타격해 부활!");
+                    _partnerRemainingHits, _partnerMaxHits, CoopText.Pick("Strike with your nail to revive!", "대못으로 타격해 부활!"));
             }
         }
 
@@ -53,7 +54,7 @@ namespace EasyHKMP.HybridCoop.Revive
             float guiX = screenPos.x - 60f;
             float guiY = Screen.height - screenPos.y - 30f;
 
-            GUI.Box(new Rect(guiX, guiY, 120f, 36f), $"{label}\n[{remaining} / {maxHits} 타]");
+            GUI.Box(new Rect(guiX, guiY, 120f, 36f), $"{label}\n[{remaining} / {maxHits} {CoopText.Pick("hits", "타")}]");
         }
     }
 }

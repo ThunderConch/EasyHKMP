@@ -69,7 +69,7 @@ internal class SkinPicker {
     /// </summary>
     private const float MaxReleaseTime = 0.5f;
 
-    private const string SkinsOffText = "The host turned skins off.";
+    private static string SkinsOffText => CoopText.Pick("The host turned skins off.", "호스트가 스킨을 껐습니다.");
 
     private readonly NetClient _netClient;
     private readonly SkinManager _skinManager;
@@ -374,7 +374,7 @@ internal class SkinPicker {
     /// </summary>
     private static bool HasControl() {
         var gameManager = GameManager.instance;
-        var hero = HeroController.instance;
+        var hero = HeroController.SilentInstance;
 
         return gameManager && hero && UIManager.instance &&
                gameManager.gameState == GameState.PLAYING &&
@@ -407,12 +407,12 @@ internal class SkinPicker {
     /// </summary>
     /// <returns>The text for the player, or null if it can open.</returns>
     private static string GetProblem() {
-        var hero = HeroController.instance;
+        var hero = HeroController.SilentInstance;
         var isAtBench = PlayerData.instance.GetBool(nameof(PlayerData.atBench));
 
         if (UiManager.InternalChatBox.IsOpen || ChatBox.IsInventoryOpen() || ChatBox.IsGodHomeMenuOpen() ||
             !isAtBench && !hero.cState.onGround && !IsFloating(hero) || hero.cState.nailCharging) {
-            return "You can't change your skin right now.";
+            return CoopText.Pick("You can't change your skin right now.", "지금은 스킨을 변경할 수 없습니다.");
         }
 
         return GetLastingProblem();
@@ -428,7 +428,7 @@ internal class SkinPicker {
         // exit and no fight.
         var bossRoom = BossSceneController.Instance;
         if (bossRoom && !bossRoom.customExitPoint) {
-            return "You can't change your skin during a boss fight.";
+            return CoopText.Pick("You can't change your skin during a boss fight.", "보스전 중에는 스킨을 변경할 수 없습니다.");
         }
 
         var position = HeroController.instance.transform.position;
@@ -437,7 +437,7 @@ internal class SkinPicker {
             return enemy.hp > 0 && !enemy.isDead &&
                    Mathf.Abs(distance.x) < EnemyDistance.x && Mathf.Abs(distance.y) < EnemyDistance.y;
         });
-        return isEnemyNear ? "You can't change your skin while enemies are near." : null;
+        return isEnemyNear ? CoopText.Pick("You can't change your skin while enemies are near.", "적이 가까이 있으면 스킨을 변경할 수 없습니다.") : null;
     }
 
     private void OpenNow() {
@@ -460,9 +460,9 @@ internal class SkinPicker {
 
         var missingName = _modSettings.Skin != null && _skinClient.ChosenSkin == null ? _modSettings.Skin : null;
         if (missingName != null) {
-            _view.SetMessage($"'{missingName}' is no longer in your Skins folder.", true);
+            _view.SetMessage(CoopText.Pick($"'{missingName}' is no longer in your Skins folder.", $"스킨 폴더에서 {missingName}을 찾을 수 없습니다."), true);
         } else if (_skins.All(skin => skin == null || skin.Files.IsBuiltIn)) {
-            _view.SetMessage("Put more skins in your Skins folder to see them here.", false);
+            _view.SetMessage(CoopText.Pick("Put more skins in your Skins folder to see them here.", "스킨 폴더에 추가하면 여기에 표시됩니다."), false);
         } else {
             _view.SetMessage(null, false);
         }
@@ -712,7 +712,7 @@ internal class SkinPicker {
         _modSettings.OpenSkinPicker = !_modSettings.OpenSkinPicker;
         _view.SetOption(_modSettings.OpenSkinPicker);
         _view.SetMessage(
-            _modSettings.OpenSkinPicker ? null : "You can open it from the pause menu.", false
+            _modSettings.OpenSkinPicker ? null : CoopText.Pick("You can open it from the pause menu.", "일시 정지 메뉴에서 열 수 있습니다."), false
         );
     }
 
@@ -742,7 +742,7 @@ internal class SkinPicker {
             _skinClient.Choose(_skins[index]);
             Close();
         } else {
-            _view.SetMessage($"'{preset.Name}' is no longer in your Skins folder.", true);
+            _view.SetMessage(CoopText.Pick($"'{preset.Name}' is no longer in your Skins folder.", $"스킨 폴더에서 {preset.Name}을 찾을 수 없습니다."), true);
         }
     }
 
@@ -751,18 +751,18 @@ internal class SkinPicker {
     /// </summary>
     private void SavePreset() {
         _modSettings.SkinPresets[_slot] = new SkinPreset { Name = SelectedSkin?.Name, Hash = SelectedSkin?.Hash };
-        _view.SetMessage($"Saved '{GetName(SelectedSkin)}' as preset {_slot + 1}.", false);
+        _view.SetMessage(CoopText.Pick($"Saved '{GetName(SelectedSkin)}' as preset {_slot + 1}.", $"{_slot + 1}번 프리셋에 {GetName(SelectedSkin)} 저장 완료"), false);
         ShowPresets();
         ShowRow();
     }
 
-    private static string GetName(InstalledSkin skin) => skin?.Name ?? "Default";
+    private static string GetName(InstalledSkin skin) => skin?.Name ?? CoopText.Pick("Default", "기본");
 
     private void ShowPresets() {
         for (var i = 0; i < PresetCount; i++) {
             var preset = _modSettings.SkinPresets[i];
             var isFound = preset != null && TryFind(preset, out _);
-            _view.SetPreset(i, preset == null ? null : preset.Name ?? "Default", preset != null && !isFound);
+            _view.SetPreset(i, preset == null ? null : preset.Name ?? CoopText.Pick("Default", "기본"), preset != null && !isFound);
         }
     }
 
@@ -777,29 +777,29 @@ internal class SkinPicker {
         _hints = [];
         switch (_row) {
             case Row.Wheel:
-                _hints.Add((directions, "Choose", null));
-                _hints.Add((submit, "Use", OnSubmit));
-                _hints.Add(([actions.down], "Presets", () => {
+                _hints.Add((directions, CoopText.Pick("Choose", "선택"), null));
+                _hints.Add((submit, CoopText.Pick("Use", "적용"), OnSubmit));
+                _hints.Add(([actions.down], CoopText.Pick("Presets", "프리셋"), () => {
                     _row = Row.Presets;
                     ShowRow();
                 }));
                 break;
             case Row.Presets:
-                _hints.Add((directions, "Choose", null));
+                _hints.Add((directions, CoopText.Pick("Choose", "선택"), null));
                 if (_modSettings.SkinPresets[_slot] == null) {
-                    _hints.Add((submit, "Save here", SavePreset));
+                    _hints.Add((submit, CoopText.Pick("Save here", "여기에 저장"), SavePreset));
                 } else {
-                    _hints.Add((submit, "Use", UsePreset));
-                    _hints.Add(([actions.dreamNail], "Replace", SavePreset));
+                    _hints.Add((submit, CoopText.Pick("Use", "적용"), UsePreset));
+                    _hints.Add(([actions.dreamNail], CoopText.Pick("Replace", "덮어쓰기"), SavePreset));
                 }
 
                 break;
             case Row.Option:
-                _hints.Add((submit, "Change", ChangeOption));
+                _hints.Add((submit, CoopText.Pick("Change", "변경"), ChangeOption));
                 break;
         }
 
-        _hints.Add(([actions.menuCancel], "Close", Close));
+        _hints.Add(([actions.menuCancel], CoopText.Pick("Close", "닫기"), Close));
 
         _isShownForController = _input.IsController;
         _view.SetHints(_hints.Select(hint => (hint.Actions, hint.Text)).ToList(), _isShownForController);
@@ -864,11 +864,11 @@ internal class SkinPicker {
             }
         }
 
-        var details = $"{GetIndex(_position) + 1} of {count}";
+        var details = $"{GetIndex(_position) + 1} / {count}";
         if (isSelectedFailed) {
             details += "  -  its Knight.png can't be read";
         } else if (selectedSkin == _skinClient.ChosenSkin) {
-            details += "  -  you wear this one";
+            details += CoopText.Pick("  -  you wear this one", "  ·  사용 중");
         }
 
         _view.SetSkin(GetName(selectedSkin), details);

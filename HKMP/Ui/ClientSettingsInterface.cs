@@ -56,7 +56,7 @@ internal class ClientSettingsInterface {
             settingsGroup,
             new Vector2(x, y),
             new Vector2(240f, ButtonComponent.DefaultHeight),
-            "Settings",
+            CoopText.Pick("Settings", "설정"),
             UiManager.HeaderFontSize,
             alignment: TextAnchor.MiddleLeft
         );
@@ -80,7 +80,7 @@ internal class ClientSettingsInterface {
         var skinSetting = new SettingsEntryInterface(
             settingsGroup,
             new Vector2(x, y),
-            "Player skin ID",
+            CoopText.Pick("Player skin ID", "스킨 번호"),
             typeof(byte),
             0,
             0,
@@ -99,7 +99,7 @@ internal class ClientSettingsInterface {
         new SettingsEntryInterface(
             settingsGroup,
             new Vector2(x, y),
-            "Display ping",
+            CoopText.Pick("Display ping", "지연 시간 표시"),
             typeof(bool),
             false,
             modSettings.DisplayPing,
@@ -117,13 +117,13 @@ internal class ClientSettingsInterface {
         var teamRadioButton = new RadioButtonBoxComponent(
             settingsGroup,
             new Vector2(x, y),
-            "Team selection",
+            CoopText.Pick("Team selection", "팀 선택"),
             new[] {
-                "None",
-                "Moss",
-                "Hive",
-                "Grimm",
-                "Lifeblood",
+                CoopText.Rule("None"),
+                CoopText.Rule("Moss"),
+                CoopText.Rule("Hive"),
+                CoopText.Rule("Grimm"),
+                CoopText.Rule("Lifeblood"),
             },
             0
         );

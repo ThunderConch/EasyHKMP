@@ -5,7 +5,6 @@ using Hkmp.Ui.Resources;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
-using Object = UnityEngine.Object;
 
 namespace Hkmp.Ui.Component;
 
@@ -142,7 +141,6 @@ internal class InputComponent : Component, IInputComponent, IFocusable {
 
         // Set the transform parent to the InputComponent gameObject
         placeholder.transform.SetParent(GameObject.transform, false);
-        Object.DontDestroyOnLoad(placeholder);
 
         var textObject = new GameObject();
         textObject.AddComponent<RectTransform>().sizeDelta = size - new Vector2(TextMargin * 2f, 0f);
@@ -155,8 +153,6 @@ internal class InputComponent : Component, IInputComponent, IFocusable {
 
         // Set the transform parent to the InputComponent gameObject
         textObject.transform.SetParent(GameObject.transform, false);
-
-        Object.DontDestroyOnLoad(textObject);
 
         // Create the actual inputField component
         InputField = GameObject.AddComponent<TextField>();

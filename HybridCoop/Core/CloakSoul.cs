@@ -4,6 +4,10 @@ namespace EasyHKMP.HybridCoop.Core;
 
 // Keep the actual hero, physics and network transforms intact. Only the visual copy shrinks.
 internal sealed class CloakSoul : MonoBehaviour {
+    private static CloakSoul _active;
+    internal static bool IsPassenger(Transform root) =>
+        _active && _active._rider && (_active._rider == root || _active._rider.parent == root);
+
     private const float Duration = 0.5f;
     private readonly SpriteRenderer[] _trail = new SpriteRenderer[14];
     private Transform _carrier, _rider;
@@ -51,6 +55,7 @@ internal sealed class CloakSoul : MonoBehaviour {
             dot.sortingOrder = _body.sortingOrder + 4;
             _trail[i] = dot;
         }
+        _active = this;
         _body.forceRenderingOff = true;
         _start = Time.unscaledTime - (animate ? 0f : Duration);
         LateUpdate();
@@ -117,6 +122,7 @@ internal sealed class CloakSoul : MonoBehaviour {
     }
 
     internal void Stop() {
+        if (_active == this) _active = null;
         enabled = false;
         if (_body) _body.forceRenderingOff = _wasHidden;
         _body = null;
@@ -125,6 +131,7 @@ internal sealed class CloakSoul : MonoBehaviour {
     }
 
     private void OnDestroy() {
+        if (_active == this) _active = null;
         if (_body) _body.forceRenderingOff = _wasHidden;
         if (_root) Destroy(_root);
         if (_mesh) Destroy(_mesh);
