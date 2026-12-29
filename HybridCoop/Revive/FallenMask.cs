@@ -133,6 +133,7 @@ internal sealed class FallenMask : MonoBehaviour {
         float age = Time.time - _start;
         if (_rising && age >= 0.60f && !_revealed) {
             _revealed = true;
+            Core.HybridCoopManager.Instance?.ReviveUI?.Release();
             _body.forceRenderingOff = _wasHidden;
             _pivot.gameObject.SetActive(false);
             if (_cloak) _cloak.gameObject.SetActive(false);

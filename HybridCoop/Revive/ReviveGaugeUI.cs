@@ -13,13 +13,16 @@ namespace EasyHKMP.HybridCoop.Revive
         private FallenMask _local, _remote;
         private MaskRattle _rattle;
 
+        private void Awake() => _rattle = gameObject.AddComponent<MaskRattle>();
+        internal void Fracture() => _rattle.Fracture();
+        internal void Release() => _rattle.Release();
+
         internal bool Covers(Transform root) =>
             (_local && _local.Covers(root)) || (_remote && _remote.Covers(root));
 
         internal void Rattle(bool partner, bool last)
         {
-            if (!_rattle) _rattle = gameObject.AddComponent<MaskRattle>();
-            _rattle.Play();
+            _rattle.Strike(last);
             var pose = partner ? _remote : _local;
             if (pose) pose.Knock(last);
         }

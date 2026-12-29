@@ -133,6 +133,7 @@ namespace EasyHKMP.HybridCoop.Revive
             RemainingHits = MaxHitsForCurrentDown = Math.Min(DownCount * 3, MaximumHits);
             self.CancelSuperDash();
             SendLocalState(ReviveEventType.EnteredDowned);
+            HybridCoopManager.Instance?.ReviveUI?.Fracture();
             CheckPartyWipe();
             return EmptyCoroutine();
         }
@@ -163,6 +164,7 @@ namespace EasyHKMP.HybridCoop.Revive
                         packet.Episode <= PartnerDownEpisode || packet.DownCount == 0 ||
                         packet.RemainingHits != Math.Min(packet.DownCount * 3, MaximumHits)) return;
 
+                    HybridCoopManager.Instance?.ReviveUI?.Fracture();
                     PartnerDownEpisode = packet.Episode;
                     PartnerDownScene = packet.Scene;
                     _soulGranted = 0;
