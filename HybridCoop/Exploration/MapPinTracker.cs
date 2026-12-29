@@ -12,7 +12,7 @@ namespace EasyHKMP.HybridCoop.Exploration
         private GameMap _map;
         private GameMap _projectionMap;
         private readonly Dictionary<string, Transform> _rooms = new(StringComparer.Ordinal);
-        private SpriteRenderer _partnerPin;
+        private SpriteRenderer _partnerPin, _echo;
         private SpriteRenderer _shadePin;
         private Vector2? _partnerMapPosition;
         private Vector2? _shadeMapPosition;
@@ -140,6 +140,17 @@ namespace EasyHKMP.HybridCoop.Exploration
                 _shadePin = CreatePin(_map.shadeMarker, "HybridCoop Partner Shade", new Color(0.85f, 0.55f, 1f));
 
             PlacePin(_partnerPin, _partnerMapPosition);
+            bool echo = HybridCoopManager.Instance?.PartnerWarp?.EchoVisible == true;
+            if (echo && !_echo && _partnerPin)
+            {
+                _echo = CreatePin(_map.compassIcon, "HybridCoop Bench Echo", new Color(0.65f, 1f, 1f, 0.48f));
+                if (_echo) _echo.sortingOrder = _partnerPin.sortingOrder - 1;
+            }
+            if (_echo)
+            {
+                _echo.transform.localScale = _map.compassIcon.transform.localScale * (1.6f + 0.32f * Mathf.Sin(Time.unscaledTime * 5f));
+                PlacePin(_echo, echo ? _partnerMapPosition : null);
+            }
             PlacePin(_shadePin, _shadeMapPosition);
         }
 
@@ -185,6 +196,8 @@ namespace EasyHKMP.HybridCoop.Exploration
 
         private void DestroyPins()
         {
+            if (_echo) Destroy(_echo.gameObject);
+            _echo = null;
             if (_partnerPin) Destroy(_partnerPin.gameObject);
             if (_shadePin) Destroy(_shadePin.gameObject);
             _partnerPin = null;

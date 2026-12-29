@@ -2,6 +2,27 @@
 using System;
 using EasyHKMP.HybridCoop.Core;
 
+using EasyHKMP.HybridCoop.Exploration;
+
+var firstSeat = new BenchVisit { Scene = "White_Palace_01", Marker = "RestBench", X = 17, Y = 9 };
+var otherSeat = new BenchVisit { Scene = firstSeat.Scene, Marker = firstSeat.Marker, X = 38, Y = 9 };
+var visits = new HashSet<string> { firstSeat.Key };
+var session = new BenchSession();
+Check(!session.Matches(null, 0), "standing on safe ground cannot enable a warp");
+session.Observe(firstSeat.Key);
+uint startSit = session.Generation;
+session.Observe(firstSeat.Key);
+Check(visits.Contains(session.Key) && session.Matches(firstSeat.Key, startSit), "continuous rest on the visited palace bench");
+session.Observe(otherSeat.Key);
+Check(!visits.Contains(session.Key) && !session.Matches(firstSeat.Key, startSit), "even identically named benches in one room are distinct");
+session.Observe(firstSeat.Key);
+startSit = session.Generation;
+session.Observe(null);
+session.Observe(firstSeat.Key);
+Check(!session.Matches(firstSeat.Key, startSit), "standing up and sitting back down invalidates the channel");
+firstSeat.Scene = "Town";
+Check(!visits.Contains(firstSeat.Key), "same marker in another scene is not a visit");
+
 var (host, guest) = Peer.Pair();
 var hostRouter = new HybridPacketRouter(host);
 var guestRouter = new HybridPacketRouter(guest);

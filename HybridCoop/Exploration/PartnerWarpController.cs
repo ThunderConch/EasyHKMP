@@ -56,6 +56,7 @@ namespace EasyHKMP.HybridCoop.Exploration
             if (_transport == null)
                 return;
 
+            ObserveBench();
             if (_phase == WarpPhase.Loading)
             {
                 if (Time.unscaledTime >= _deadline)
@@ -80,6 +81,11 @@ namespace EasyHKMP.HybridCoop.Exploration
             bool held = Input.GetKey(_config.WarpKey);
             if (_phase != WarpPhase.Idle)
             {
+                if (_locked == null || Destination() != _locked || _remoteGeneration != _lockedGeneration)
+                {
+                    Cancel(null);
+                    return;
+                }
                 if (!held || !canWarp || UnitySceneManager.GetActiveScene().handle != _originScene
                     || HasCancelInput(game.inputHandler?.inputActions))
                 {
@@ -103,7 +109,7 @@ namespace EasyHKMP.HybridCoop.Exploration
                 return;
             }
 
-            if (!Input.GetKeyDown(_config.WarpKey) || !canWarp)
+            if (!Input.GetKeyDown(_config.WarpKey) || !canWarp || Destination() == null)
                 return;
             if (PlayerData.instance == null || PlayerData.instance.MPCharge < WarpSoulCost)
             {
@@ -111,6 +117,8 @@ namespace EasyHKMP.HybridCoop.Exploration
                 return;
             }
 
+            _locked = Destination();
+            _lockedGeneration = _remoteGeneration;
             unchecked { _requestId++; }
             _originScene = UnitySceneManager.GetActiveScene().handle;
             _phase = WarpPhase.AwaitingStart;
@@ -146,21 +154,100 @@ namespace EasyHKMP.HybridCoop.Exploration
                 && (!requireGrounded || state.onGround);
         }
 
-        private void SendQuery(WarpPacketType type) => Send(type, writer => writer.Write(_requestId));
+        private readonly BenchSession _seat = new();
+        private PlayMakerFSM _bench;
+        private int _awakeScene = -1;
+        private string _remoteKey;
+        private uint _remoteGeneration, _lockedGeneration;
+        private float _seenAt;
+        private BenchVisit _locked;
+        private float _nextSearch;
 
-        private void SendSafetyResponse(WarpPacketType type, uint request)
+        private BenchVisit Destination()
         {
+            var saves = HybridCoopManager.Instance?.SaveManager;
+            if (saves == null || !saves.HasLoadedSlot || string.IsNullOrEmpty(_remoteKey)
+                || Time.unscaledTime - _seenAt > 1.5f) return null;
+            return saves.Benches.TryGetValue(_remoteKey, out var visit) ? visit : null;
+        }
+
+        internal bool EchoVisible => Destination() != null;
+
+        private void ObserveBench()
+        {
+            var game = GameManager.UnsafeInstance;
             var hero = HeroController.SilentInstance;
-            bool safe = CanWarp(GameManager.UnsafeInstance, hero, true);
+            var saves = HybridCoopManager.Instance?.SaveManager;
+            var data = PlayerData.instance;
+            var scene = UnitySceneManager.GetActiveScene();
+            if (!hero || !game || game.IsInSceneTransition || data == null || saves?.HasLoadedSlot != true
+                || hero.cState.dead || hero.cState.hazardDeath || hero.cState.hazardRespawning)
+            {
+                _awakeScene = -1;
+                ClearSeat();
+                return;
+            }
+            if (!data.atBench)
+            {
+                if (game.gameState == GameState.PLAYING && !hero.controlReqlinquished) _awakeScene = scene.handle;
+                ClearSeat();
+                return;
+            }
+            if (data.respawnScene != scene.name || string.IsNullOrEmpty(data.respawnMarkerName)
+                || BossArenaDetector.IsReviveRuleScene())
+            {
+                ClearSeat();
+                return;
+            }
+            bool Matches(PlayMakerFSM f) => f && f.isActiveAndEnabled && f.gameObject.scene.handle == scene.handle
+                && f.FsmName == "Bench Control" && f.name == data.respawnMarkerName
+                && ((Vector2)(f.transform.position - hero.transform.position)).sqrMagnitude < 4f;
+            if (!Matches(_bench))
+            {
+                _seat.Observe(null);
+                _bench = null;
+                if (Time.unscaledTime < _nextSearch) return;
+                _nextSearch = Time.unscaledTime + 0.25f;
+                foreach (var candidate in FindObjectsOfType<PlayMakerFSM>())
+                    if (Matches(candidate)) { _bench = candidate; break; }
+            }
+            if (!_bench || _bench.ActiveStateName is "Get Off" or "Get Up" or "Get Right" or "Get Left" or "Regain Control")
+            {
+                _seat.Observe(null);
+                return;
+            }
+            if (_seat.Key != null) return;
+            var point = _bench.transform.position;
+            var visit = new BenchVisit { Scene = scene.name, Marker = _bench.name, X = point.x, Y = point.y };
+            if (!visit.Valid) return;
+            string key = visit.Key;
+            _seat.Observe(key);
+            // Loading into a seated pose must not unlock a previously unknown bench.
+            if (_awakeScene == scene.handle) saves.RecordBench(visit);
+        }
+
+        private void ClearSeat()
+        {
+            _bench = null;
+            _seat.Observe(null);
+        }
+
+        private void SendQuery(WarpPacketType type) => Send(type, writer =>
+        {
+            writer.Write(_requestId);
+            writer.Write(_locked.Key);
+            writer.Write(_lockedGeneration);
+        });
+
+        private void SendSafetyResponse(WarpPacketType type, uint request, string key, uint generation)
+        {
+            ObserveBench();
+            bool safe = _seat.Matches(key, generation) && !GameManager.UnsafeInstance.isPaused;
             Send(type, writer =>
             {
                 writer.Write(request);
                 writer.Write(safe);
-                if (safe)
-                {
-                    writer.Write(UnitySceneManager.GetActiveScene().name);
-                    WritePosition(writer, hero.transform.position);
-                }
+                writer.Write(generation);
             });
         }
 
@@ -186,6 +273,8 @@ namespace EasyHKMP.HybridCoop.Exploration
                 writer.Write(mapPosition.HasValue);
                 if (mapPosition.HasValue)
                     WritePosition(writer, mapPosition.Value);
+                writer.Write(_seat.Key ?? "");
+                writer.Write(_seat.Generation);
             }, false);
 
             var data = PlayerData.instance;
@@ -225,9 +314,12 @@ namespace EasyHKMP.HybridCoop.Exploration
             uint request = reader.ReadUInt32();
             if (type is WarpPacketType.SafetyQuery or WarpPacketType.ConfirmQuery)
             {
-                if (buffer.Position == buffer.Length)
+                if (buffer.Position == buffer.Length) return;
+                string key = reader.ReadString();
+                uint generation = reader.ReadUInt32();
+                if (buffer.Position == buffer.Length && key.Length <= 256)
                     SendSafetyResponse(type == WarpPacketType.SafetyQuery ? WarpPacketType.SafetyResponse
-                        : WarpPacketType.ConfirmResponse, request);
+                        : WarpPacketType.ConfirmResponse, request, key, generation);
                 return;
             }
 
@@ -235,14 +327,15 @@ namespace EasyHKMP.HybridCoop.Exploration
             bool finish = type == WarpPacketType.ConfirmResponse && _phase == WarpPhase.AwaitingConfirm;
             if (request != _requestId || (!start && !finish))
                 return;
-            if (!reader.ReadBoolean())
+            if (!reader.ReadBoolean() || reader.ReadUInt32() != _lockedGeneration ||
+                _locked == null || Destination() != _locked || _remoteGeneration != _lockedGeneration)
             {
-                Cancel(CoopText.Pick("Your partner is not safe.", "파트너가 안전 지대에 있지 않습니다."));
+                Cancel(null);
                 return;
             }
 
-            string scene = reader.ReadString();
-            Vector2 position = ReadPosition(reader);
+            string scene = _locked.Scene;
+            var position = new Vector2(_locked.X, _locked.Y + 0.95f);
             var game = GameManager.UnsafeInstance;
             if (buffer.Position != buffer.Length || scene.Length is 0 or > 80 || !ValidWorldPoint(position)
                 || !Application.CanStreamedLevelBeLoaded(scene) || Hkmp.Util.SceneUtil.IsNonGameplayScene(scene)
@@ -271,13 +364,26 @@ namespace EasyHKMP.HybridCoop.Exploration
             Vector2 position = ReadPosition(reader);
             bool grounded = type == WarpPacketType.PartnerPosition && reader.ReadBoolean();
             Vector2? projected = reader.ReadBoolean() ? ReadPosition(reader) : (Vector2?)null;
+            string bench = null;
+            uint generation = 0;
+            if (type == WarpPacketType.PartnerPosition && reader.BaseStream.Position < reader.BaseStream.Length)
+            {
+                bench = reader.ReadString();
+                generation = reader.ReadUInt32();
+                if (bench.Length > 256) return;
+            }
             if (reader.BaseStream.Position != reader.BaseStream.Length || scene.Length is 0 or > 80
                 || !ValidWorldPoint(position) || (projected.HasValue && !ValidMapPoint(projected.Value)))
                 return;
 
             var map = HybridCoopManager.Instance?.MapPins;
             if (type == WarpPacketType.PartnerPosition)
+            {
+                _remoteKey = bench;
+                _remoteGeneration = generation;
+                _seenAt = Time.unscaledTime;
                 map?.UpdatePartnerTransform(scene, position, grounded, projected);
+            }
             else
                 map?.UpdatePartnerShade(scene, position, projected);
         }
@@ -347,6 +453,17 @@ namespace EasyHKMP.HybridCoop.Exploration
 
         private static void PlaceHero(HeroController hero, Vector2 position)
         {
+            // Stay on the same platform. Keep the bench center if neither side is clear.
+            foreach (int side in new[] { 1, -1 })
+            {
+                Vector2 nearby = position + Vector2.right * (side * 1.85f);
+                if (Physics2D.Linecast(position, nearby, 1 << 8).collider ||
+                    !Revive.DownedController.TryGroundedPosition(hero, nearby, 1.65f, out var safe) ||
+                    Mathf.Abs(safe.y - position.y) > 0.5f ||
+                    Physics2D.OverlapBox(safe, new Vector2(0.8f, 1.6f), 0f, 1 << 8)) continue;
+                position = safe;
+                break;
+            }
             hero.transform.position = new Vector3(position.x, position.y, hero.transform.position.z);
             if (hero.TryGetComponent<Rigidbody2D>(out var body))
             {
@@ -384,6 +501,7 @@ namespace EasyHKMP.HybridCoop.Exploration
         {
             if (_phase != WarpPhase.Loading)
                 Cancel(null);
+            _remoteKey = null;
             _lastShadeScene = null;
             _nextPosition = 0f;
         }
@@ -392,6 +510,7 @@ namespace EasyHKMP.HybridCoop.Exploration
         {
             if (_destGame)
                 _destGame.OnFinishedEnteringScene -= OnFinishedEntering;
+            _locked = null;
             _destGame = null;
             _destScene = null;
             _phase = WarpPhase.Idle;
@@ -411,7 +530,7 @@ namespace EasyHKMP.HybridCoop.Exploration
             {
                 float progress = _phase == WarpPhase.Channeling ? Mathf.Clamp01(1 - (_deadline - Time.unscaledTime) / ChannelDuration) : 1;
                 Hkmp.Ui.CoopHud.Box(new Rect(Screen.width / 2f - 100f, Screen.height - 90f * Hkmp.Ui.CoopHud.Scale, 200f, 32f),
-                    CoopText.Pick($"Warping to partner... {(int)(100 * progress)}%", $"동료에게 워프 중… {(int)(100 * progress)}%"));
+                    CoopText.Pick($"Joining at bench... {(int)(100 * progress)}%", $"벤치 합류 중… {(int)(100 * progress)}%"));
             }
             else if (Time.unscaledTime < _toastDeadline)
             {

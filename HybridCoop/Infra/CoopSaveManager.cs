@@ -20,6 +20,7 @@ namespace EasyHKMP.HybridCoop.Infra
     public sealed class PlayerIndividualSaveData
     {
         public string SteamId;
+        public List<BenchVisit> Benches = new();
         public int Geo;
         public string RespawnScene;
         public string RespawnMarker;
@@ -66,6 +67,8 @@ namespace EasyHKMP.HybridCoop.Infra
         private bool _selectingDedicatedProfile;
         private bool _playingDedicatedProfile;
         private Hook _modSettingsPathHook;
+
+        internal readonly Dictionary<string, BenchVisit> Benches = new(StringComparer.Ordinal);
 
         internal bool HasLoadedSlot => _protectedSlot > 0;
         internal bool UsesDedicatedProfiles => _selectingDedicatedProfile || _playingDedicatedProfile;
@@ -117,6 +120,7 @@ namespace EasyHKMP.HybridCoop.Infra
         internal void PrepareNewProfile(int slotId)
         {
             if (!_selectingDedicatedProfile || slotId <= 0) return;
+            Benches.Clear();
             _protectedSlot = slotId;
             _snapshot = new HybridCoopSaveFile { SlotId = slotId };
             _resumePosition = null;
@@ -295,6 +299,7 @@ namespace EasyHKMP.HybridCoop.Infra
             _selectingDedicatedProfile = false;
             _playingDedicatedProfile = false;
             _protectVanillaSave = false;
+            Benches.Clear();
             _protectedSlot = 0;
             _snapshot = null;
             _resumePosition = null;
@@ -338,6 +343,14 @@ namespace EasyHKMP.HybridCoop.Infra
             bool written = SaveSnapshot(slotId, false);
             if (callback != null)
                 MonoBehaviourUtil.Instance.StartCoroutine(CompleteSave(callback, written));
+        }
+
+        internal void RecordBench(BenchVisit visit)
+        {
+            if (!HasLoadedSlot || Benches.ContainsKey(visit.Key)) return;
+            Benches.Add(visit.Key, visit);
+            // The native bench save can complete before PlayerData.atBench becomes true.
+            SaveSnapshot(_protectedSlot, UsesDedicatedProfiles);
         }
 
         private bool SaveSnapshot(int slotId, bool dedicated)
@@ -387,6 +400,8 @@ namespace EasyHKMP.HybridCoop.Infra
                 save.Players.Add(individual);
             }
 
+
+            individual.Benches = new List<BenchVisit>(Benches.Values);
             individual.Geo = player.geo;
             individual.RespawnScene = player.respawnScene;
             individual.RespawnMarker = player.respawnMarkerName;
@@ -428,6 +443,7 @@ namespace EasyHKMP.HybridCoop.Infra
             if (slotId <= 0 || _protectedSlot == slotId || player == null)
                 return;
 
+            Benches.Clear();
             _protectedSlot = slotId;
             try
             {
@@ -447,6 +463,9 @@ namespace EasyHKMP.HybridCoop.Infra
                 if (individual == null)
                     return;
 
+                if (individual.Benches != null)
+                    foreach (var bench in individual.Benches)
+                        if (bench != null && bench.Valid) Benches[bench.Key] = bench;
                 _resumePosition = individual;
                 if (UsesDedicatedProfiles) return;
                 player.geo = individual.Geo;
