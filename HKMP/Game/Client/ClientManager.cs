@@ -1515,7 +1515,7 @@ internal class ClientManager : IClientManager {
         _sceneHostDetermined = false;
 
         // If the old scene is a gameplay scene, we need to notify the server that we left
-        if (!SceneUtil.IsNonGameplayScene(oldScene.name) && oldScene.name == _lastScene) {
+        if (!string.IsNullOrEmpty(oldScene.name) && oldScene.name == _lastScene && !SceneUtil.IsNonGameplayScene(oldScene.name)) {
             Logger.Debug("Left scene, sending to server");
             _netClient.UpdateManager.SetLeftScene(oldScene.name, lastVisit);
         }

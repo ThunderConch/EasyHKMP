@@ -86,6 +86,8 @@ class Gameplay {
         check(g.hero.controlReqlinquished && h.coop.drops==0,"airborne dismount waits");
         h.hero.onGround=true;h.Tick();g.Tick();
         check(!g.hero.controlReqlinquished && g.hero.gameObject.body.simulated && h.coop.drops==1 && g.coop.drops==1,"landing releases rider with both effects");
+        check(Math.Abs(g.hero.transform.position.x - 0.83f) < 0.01f && g.hero.transform.position.y == 0,
+            "rider lands beside the carrier at the measured tutorial floor depth");
         Mount();h.Tick(KeyCode.G);g.Tick();
         check(g.coop.drops==2 && !g.hero.controlReqlinquished,"carrier can dismount too");
         Mount();h.hero.hazardDeath=true;h.Tick();h.hero.hazardDeath=false;

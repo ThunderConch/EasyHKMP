@@ -172,9 +172,8 @@ internal sealed class EasyHKMPTransportAdapter : IHybridTransport {
             _sender = api.NetClient.GetNetworkSender<AddonPacketId>(this);
             var receiver = api.NetClient.GetNetworkReceiver<AddonPacketId>(this, CreatePacket);
             receiver.RegisterPacketHandler<SessionData>(AddonPacketId.Session, adapter.SetSession);
-            receiver.RegisterPacketHandler<PacketDataCollection<ReliableMessageData>>(AddonPacketId.Reliable, data => {
-                foreach (ReliableMessageData message in data.DataInstances) adapter.DispatchIncoming(message);
-            });
+            // PacketManager unpacks the collection before dispatching individual messages.
+            receiver.RegisterPacketHandler<ReliableMessageData>(AddonPacketId.Reliable, adapter.DispatchIncoming);
             receiver.RegisterPacketHandler<MessageData>(AddonPacketId.Unreliable, adapter.DispatchIncoming);
         }
 
@@ -210,7 +209,7 @@ internal sealed class EasyHKMPTransportAdapter : IHybridTransport {
             _sender = _netServer.GetNetworkSender<AddonPacketId>(this);
             var receiver = _netServer.GetNetworkReceiver<AddonPacketId>(this, CreatePacket);
             receiver.RegisterPacketHandler(AddonPacketId.RequestSession, ReplyToSessionRequest);
-            receiver.RegisterPacketHandler<PacketDataCollection<ReliableMessageData>>(AddonPacketId.Reliable, RelayReliable);
+            receiver.RegisterPacketHandler<ReliableMessageData>(AddonPacketId.Reliable, RelayReliable);
             receiver.RegisterPacketHandler<MessageData>(AddonPacketId.Unreliable, RelayUnreliable);
         }
 
@@ -237,14 +236,11 @@ internal sealed class EasyHKMPTransportAdapter : IHybridTransport {
                 new SessionData { PartnerId = sender.Id, IsHost = serverManager.IsHostKey(partner.AuthKey) }, partner.Id);
         }
 
-        private void RelayReliable(ushort senderId, PacketDataCollection<ReliableMessageData> data) {
-            if (!TryGetPair(senderId, out _, out var partner)) return;
+        private void RelayReliable(ushort senderId, ReliableMessageData message) {
+            if (!IsHybridPacket(message.Type) || !TryGetPair(senderId, out _, out var partner)) return;
 
-            foreach (ReliableMessageData message in data.DataInstances) {
-                if (!IsHybridPacket(message.Type)) continue;
-                message.SenderId = senderId;
-                _sender.SendCollectionData(AddonPacketId.Reliable, message, partner.Id);
-            }
+            message.SenderId = senderId;
+            _sender.SendCollectionData(AddonPacketId.Reliable, message, partner.Id);
         }
 
         private void RelayUnreliable(ushort senderId, MessageData message) {

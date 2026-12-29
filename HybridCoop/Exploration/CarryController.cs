@@ -16,7 +16,6 @@ internal sealed class CarryController : MonoBehaviour {
     private const float MountRange = 2.6f;
     private const float DamageDelay = 12f;
     private const float DamageInterval = 5f;
-    private const string RidingPose = "Sit Lean";
 
     private enum State { Idle, Offering, Offered, Accepting, Carrying, Riding }
     private enum Event : byte { Offer, Accept, Mount, Cancel, RequestDrop, Drop, FollowGate, Hazard }
@@ -38,9 +37,6 @@ internal sealed class CarryController : MonoBehaviour {
     private Rigidbody2D _riderBody;
     private bool _riderWasSimulated;
     private bool _lockedControl;
-    private Transform _remoteRider;
-    private Vector3 _remoteRiderPosition;
-    private Vector3 _remoteRiderScale;
 
     private IClientPlayer Partner => _transport.IsConnected
         ? _transport.ClientManager.GetPlayer(_transport.PartnerPlayerId) : null;
@@ -101,6 +97,8 @@ internal sealed class CarryController : MonoBehaviour {
                     Cancel();
                     return false;
                 }
+                if (_state == State.Riding) _coop.Effects.Carry(Partner.PlayerObject, hero.gameObject, false);
+                else _coop.Effects.Carry(hero.gameObject, Partner.PlayerObject, false);
             } else {
                 if (Time.unscaledTime > _deadline) Cancel();
                 return false;
@@ -145,15 +143,14 @@ internal sealed class CarryController : MonoBehaviour {
 
         if ((_recoveringHazard || _dropRequested) && hero.cState.onGround) {
             Vector2 near = _recoveringHazard ? hero.transform.position : BackOf(hero.transform, false);
-            if (!DownedController.TryGroundedPosition(hero, near + Vector2.up * 0.4f, 1.1f, out var safe) &&
-                !DownedController.TryGroundedPosition(hero, hero.transform.position, 0.9f, out safe)) {
+            if (!DownedController.TryGroundedPosition(hero, near + Vector2.up * 0.4f, 2.1f, out var safe) &&
+                !DownedController.TryGroundedPosition(hero, hero.transform.position, 1.7f, out safe)) {
                 return;
             }
 
             bool hazard = _recoveringHazard;
             Send(hazard ? Event.Hazard : Event.Drop, point: safe);
-            _coop.Effects.Carry(hero.gameObject, false);
-            ResetCarry();
+            ResetCarry(true, safe);
             return;
         }
 
@@ -177,21 +174,6 @@ internal sealed class CarryController : MonoBehaviour {
                 if (faceRight) _rider.FaceRight();
                 else _rider.FaceLeft();
             }
-            HoldPose(_rider.gameObject);
-        } else if (_state == State.Carrying) {
-            if (_remoteRider != partner.PlayerObject.transform) {
-                RestoreRemoteRider();
-                _remoteRider = partner.PlayerObject.transform;
-                _remoteRiderPosition = _remoteRider.localPosition;
-                _remoteRiderScale = _remoteRider.localScale;
-            }
-
-            var carrier = HeroController.instance.transform;
-            MoveRider(_remoteRider, carrier);
-            var scale = _remoteRider.localScale;
-            scale.x = Mathf.Abs(scale.x) * Mathf.Sign(carrier.lossyScale.x);
-            _remoteRider.localScale = scale;
-            HoldPose(partner.PlayerObject);
         }
     }
 
@@ -203,14 +185,6 @@ internal sealed class CarryController : MonoBehaviour {
     private static Vector2 BackOf(Transform carrier, bool onBack) {
         float side = Mathf.Sign(carrier.lossyScale.x);
         return (Vector2)carrier.position + new Vector2(side * (onBack ? 0.48f : 0.83f), onBack ? 0.75f : 0f);
-    }
-
-    private static void HoldPose(GameObject rider) {
-        if (!rider.TryGetComponent<tk2dSpriteAnimator>(out var animator)) return;
-        var clip = animator.GetClipByName(RidingPose);
-        if (clip?.frames is not { Length: > 0 } frames) return;
-        var frame = frames[frames.Length - 1];
-        animator.SetSprite(frame.spriteCollection, frame.spriteId);
     }
 
     private bool LockRider(HeroController hero) {
@@ -231,14 +205,6 @@ internal sealed class CarryController : MonoBehaviour {
         _rider = null;
         _riderBody = null;
         _lockedControl = false;
-    }
-
-    private void RestoreRemoteRider() {
-        if (_remoteRider) {
-            _remoteRider.localPosition = _remoteRiderPosition;
-            _remoteRider.localScale = _remoteRiderScale;
-        }
-        _remoteRider = null;
     }
 
     private void OnBeginSceneTransition(On.GameManager.orig_BeginSceneTransition orig, GameManager game,
@@ -271,11 +237,12 @@ internal sealed class CarryController : MonoBehaviour {
     }
 
     private void WaitForDestination(string destination) {
+        _coop.Effects.StopSoul();
         _destination = destination;
         _deadline = Time.unscaledTime + TransitionTimeout;
         _partnerMissingSince = -1f;
         UnlockRider();
-        RestoreRemoteRider();
+
     }
 
     private IEnumerator OnDieFromHazard(On.HeroController.orig_DieFromHazard orig, HeroController hero,
@@ -334,7 +301,7 @@ internal sealed class CarryController : MonoBehaviour {
                 _carrySeconds = 0f;
                 _nextDamage = DamageDelay;
                 Send(Event.Mount);
-                _coop.Effects.Carry(hero.gameObject, true);
+                _coop.Effects.Carry(hero.gameObject, Partner?.PlayerObject, true);
                 break;
             case Event.Mount when _state == State.Accepting && reader.BaseStream.Position == payload.Length:
                 if (!CanPlay(game, hero) || !LockRider(hero)) {
@@ -342,7 +309,7 @@ internal sealed class CarryController : MonoBehaviour {
                     break;
                 }
                 _state = State.Riding;
-                _coop.Effects.Carry(Partner?.PlayerObject, true);
+                _coop.Effects.Carry(Partner?.PlayerObject, hero.gameObject, true);
                 break;
             case Event.RequestDrop when _state == State.Carrying && reader.BaseStream.Position == payload.Length:
                 _dropRequested = true;
@@ -375,12 +342,10 @@ internal sealed class CarryController : MonoBehaviour {
             return;
         }
 
-        var carrier = Partner?.PlayerObject;
-        ResetCarry();
+        ResetCarry(true, point);
         if (hazard) hero.TakeDamage(gameObject, CollisionSide.other, 1, 0);
-        if (!hero.cState.dead && DownedController.TryGroundedPosition(hero, point + Vector2.up * 0.3f, 1.2f, out var safe))
+        if (!hero.cState.dead && DownedController.TryGroundedPosition(hero, point + Vector2.up * 0.3f, 2.1f, out var safe))
             DownedController.PlaceHero(hero, safe);
-        _coop.Effects.Carry(carrier, false);
     }
 
     private void Cancel() {
@@ -388,9 +353,13 @@ internal sealed class CarryController : MonoBehaviour {
         ResetCarry();
     }
 
-    private void ResetCarry() {
+    private void ResetCarry(bool release = false, Vector2 point = default) {
+        if (_state is State.Riding or State.Carrying && _coop != null && _coop.Effects != null) {
+            if (release) _coop.Effects.ReleaseSoul(point);
+            else _coop.Effects.StopSoul();
+        }
         UnlockRider();
-        RestoreRemoteRider();
+
         _state = State.Idle;
         _scene = null;
         _destination = null;

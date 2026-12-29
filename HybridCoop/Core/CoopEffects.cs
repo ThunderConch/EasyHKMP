@@ -6,13 +6,23 @@ using UnityEngine;
 namespace EasyHKMP.HybridCoop.Core;
 
 internal sealed class CoopEffects : MonoBehaviour {
-    private Sprite _carry;
+    private CloakSoul _soul;
     private Sprite _summon;
 
-    internal void Carry(GameObject carrier, bool mounting) {
-        if (!_carry) _carry = Load("carry-puff", new Rect(250f, 145f, 1290f, 490f),
-            new Vector2(0.48f, 0.04f), 2.8f);
-        Play(_carry, carrier, new Vector3(0f, 0.25f, 0f), 0.28f, mounting ? 0.6f : 0.8f, 1.15f, 0.68f);
+    internal void Carry(GameObject carrier, GameObject rider, bool animate) {
+        StopSoul();
+        if (!carrier || !rider) return;
+        _soul = gameObject.AddComponent<CloakSoul>();
+        _soul.Begin(carrier, rider, animate);
+    }
+
+    internal void ReleaseSoul(Vector2 point) {
+        if (_soul) _soul.Release(point);
+    }
+
+    internal void StopSoul() {
+        if (_soul) _soul.Stop();
+        _soul = null;
     }
 
     internal void BossArrival(GameObject arrivingHero) {
@@ -73,7 +83,7 @@ internal sealed class CoopEffects : MonoBehaviour {
     }
 
     private void OnDestroy() {
-        DestroySprite(_carry);
+        StopSoul();
         DestroySprite(_summon);
     }
 

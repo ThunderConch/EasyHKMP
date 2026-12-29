@@ -146,7 +146,9 @@ namespace EasyHKMP.HybridCoop.Core {
         public Revive.DownedController Downed=new();
         public HybridCoopManager Effects=>this;
         public int mounts,drops,arrivals;
-        public void Carry(GameObject obj,bool up){ if(up) mounts++; else drops++; }
+        public void Carry(GameObject carrier,GameObject rider,bool animate){ if(animate) mounts++; }
+        public void ReleaseSoul(Vector2 point)=>drops++;
+        public void StopSoul(){}
         public void BossArrival(GameObject obj)=>arrivals++;
     }
     public static class BossArenaDetector {
@@ -159,7 +161,10 @@ namespace EasyHKMP.HybridCoop.Revive {
     public class DownedController {
         public bool IsDowned,IsPartnerDowned;
         public static bool TryGroundedPosition(HeroController hero,Vector2 p,float r,out Vector2 safe){
-            safe=new(p.x,0);return true;
+            // Tutorial_01 has a flat floor 1.408 units below the grounded hero pivot.
+            const float floor = -1.408f;
+            safe = new(p.x, 0);
+            return p.y >= floor && p.y - floor <= r;
         }
         public static void PlaceHero(HeroController h,Vector2 p)=>h.transform.position=p;
     }
