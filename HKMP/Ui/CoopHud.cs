@@ -22,6 +22,21 @@ internal static class CoopHud {
     internal static void Label(string text) =>
         GUILayout.Label(text, Style(ref _label, GUI.skin.label, TextAnchor.MiddleLeft));
 
+    private static GUIStyle _whisper;
+
+    internal static void Whisper(string hint, float age) {
+        var style = Style(ref _whisper, GUI.skin.label, TextAnchor.MiddleCenter);
+        float alpha = age < 0f ? 0.9f : Mathf.SmoothStep(0f, 1f, Mathf.Min(age * 4f, (2f - age) * 2f));
+        var rect = new Rect(0, Screen.height * 0.8f, Screen.width, 36f * Scale);
+        var old = GUI.color;
+        GUI.color = new Color(0f, 0f, 0f, alpha);
+        GUI.Label(rect, hint, style);
+        rect.y -= 1.6f * Scale;
+        GUI.color = new Color(0.9f, 0.97f, 1f, alpha);
+        GUI.Label(rect, hint, style);
+        GUI.color = old;
+    }
+
     internal static void Box(Rect anchor, string text) {
         var style = Style(ref _box, GUI.skin.box, TextAnchor.MiddleCenter);
         var content = new GUIContent(text);

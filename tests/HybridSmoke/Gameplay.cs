@@ -80,7 +80,9 @@ class Gameplay {
         check(h.coop.mounts==1 && g.coop.mounts==1 && g.hero.controlReqlinquished &&
             !g.hero.gameObject.body.simulated && g.hero.transform.position.y==0.75f,"G offer, accept, rider lock, offset and mount effects");
         h.Tick(dt:11);check(h.hero.damage==0,"no early damage");
+        check(h.coop.pressure <= 1f && h.coop.bursts == 0, "pressure rises before damage");
         h.Tick(dt:1);h.Tick(dt:5);g.Tick(dt:17);
+        check(h.coop.bursts == 2 && g.coop.bursts == 2, "both peers show both timed bursts");
         check(h.hero.damage==2 && g.hero.damage==0,"only carrier takes damage at 12 and 17 seconds");
         h.hero.onGround=false;g.Tick(KeyCode.G);h.Tick();g.Tick();
         check(g.hero.controlReqlinquished && h.coop.drops==0,"airborne dismount waits");

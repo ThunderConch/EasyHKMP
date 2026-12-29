@@ -19,7 +19,7 @@ internal sealed class CarryController : MonoBehaviour {
     private const float DamageInterval = 5f;
 
     private enum State { Idle, Offering, Offered, Accepting, Carrying, Riding }
-    private enum Event : byte { Offer, Accept, Mount, Cancel, RequestDrop, Drop, FollowGate, Hazard }
+    private enum Event : byte { Offer, Accept, Mount, Cancel, RequestDrop, Drop, FollowGate, Hazard, Warning, Burst }
 
     private HybridCoopManager _coop;
     private EasyHKMPTransportAdapter _transport;
@@ -32,6 +32,8 @@ internal sealed class CarryController : MonoBehaviour {
     private float _partnerMissingSince = -1f;
     private float _carrySeconds;
     private float _nextDamage;
+    private bool _warningSent;
+    private float _mountedAt;
     private bool _dropRequested;
     private bool _recoveringHazard;
     private HeroController _rider;
@@ -86,7 +88,12 @@ internal sealed class CarryController : MonoBehaviour {
             }
         }
 
+        if (_state is State.Offering or State.Offered or State.Accepting)
+            _coop.Effects.Invite(hero.gameObject, Partner?.PlayerObject);
         if (_state == State.Carrying) UpdateCarrier(hero);
+        else if (_state == State.Riding) _carrySeconds += Time.deltaTime;
+        if (_state is State.Carrying or State.Riding)
+            _coop.Effects.Pressure(_nextDamage - _carrySeconds, _state == State.Carrying);
     }
 
     private bool UpdateConnection(GameManager game, HeroController hero, string scene) {
@@ -158,7 +165,13 @@ internal sealed class CarryController : MonoBehaviour {
         _carrySeconds += Time.deltaTime;
         if (_carrySeconds >= _nextDamage) {
             _nextDamage += DamageInterval;
+            _warningSent = false;
+            Send(Event.Burst);
+            _coop.Effects.Burst();
             hero.TakeDamage(gameObject, CollisionSide.other, 1, 0);
+        } else if (!_warningSent && _nextDamage - _carrySeconds <= 3.5f) {
+            _warningSent = true;
+            Send(Event.Warning);
         }
     }
 
@@ -261,6 +274,8 @@ internal sealed class CarryController : MonoBehaviour {
         if (kind == Event.FollowGate) {
             writer.Write(destination);
             writer.Write(gate);
+        } else if (kind == Event.Warning) {
+            writer.Write(_nextDamage - _carrySeconds);
         } else if (kind is Event.Drop or Event.Hazard) {
             writer.Write(point.x);
             writer.Write(point.y);
@@ -299,6 +314,8 @@ internal sealed class CarryController : MonoBehaviour {
                     break;
                 }
                 _state = State.Carrying;
+                _mountedAt = Time.unscaledTime;
+                _warningSent = false;
                 _carrySeconds = 0f;
                 _nextDamage = DamageDelay;
                 Send(Event.Mount);
@@ -310,7 +327,19 @@ internal sealed class CarryController : MonoBehaviour {
                     break;
                 }
                 _state = State.Riding;
+                _mountedAt = Time.unscaledTime;
+                _carrySeconds = 0f;
+                _nextDamage = DamageDelay;
                 _coop.Effects.Carry(Partner?.PlayerObject, hero.gameObject, true);
+                break;
+            // Only the carrier decides damage. These events align the remote animation.
+            case Event.Warning when _state == State.Riding && payload.Length - reader.BaseStream.Position == sizeof(float):
+                float left = reader.ReadSingle();
+                if (left > 0f && left <= 3.5f) _nextDamage = _carrySeconds + left;
+                break;
+            case Event.Burst when _state == State.Riding && reader.BaseStream.Position == payload.Length:
+                _nextDamage = _carrySeconds + DamageInterval;
+                _coop.Effects.Burst();
                 break;
             case Event.RequestDrop when _state == State.Carrying && reader.BaseStream.Position == payload.Length:
                 _dropRequested = true;
@@ -355,6 +384,7 @@ internal sealed class CarryController : MonoBehaviour {
     }
 
     private void ResetCarry(bool release = false, Vector2 point = default) {
+        if (_state is State.Offering or State.Offered or State.Accepting) _coop?.Effects?.EndInvite();
         if (_state is State.Riding or State.Carrying && _coop != null && _coop.Effects != null) {
             if (release) _coop.Effects.ReleaseSoul(point);
             else _coop.Effects.StopSoul();
@@ -371,14 +401,15 @@ internal sealed class CarryController : MonoBehaviour {
 
     private void OnGUI() {
         if (_destination != null || !CanPlay(GameManager.instance, HeroController.SilentInstance)) return;
-        string message = _state switch {
-            State.Offering => CoopText.Pick("Carry request sent", "동행 요청을 보냈습니다"),
-            State.Offered => CoopText.Pick("Carry request · G to accept", "동행 요청 · G로 수락"),
-            State.Carrying or State.Riding => _dropRequested ? CoopText.Pick("Dismounting on safe ground", "안전한 발판에서 내립니다") : CoopText.Pick("Carrying · G to dismount", "동행 중 · G로 내리기"),
+        float age = Time.unscaledTime - _mountedAt;
+        string hint = _state switch {
+            State.Offered => CoopText.Pick("G   ·   Join", "G   ·   동행"),
+            State.Carrying or State.Riding when _dropRequested => CoopText.Pick("On landing", "착지 후"),
+            State.Carrying or State.Riding when age > 1f && age < 3f => CoopText.Pick("G   ·   Release", "G   ·   내리기"),
             _ => null
         };
-        if (message != null)
-            Hkmp.Ui.CoopHud.Box(new Rect((Screen.width - 240f) * 0.5f, Screen.height * 0.82f, 240f, 28f), message);
+        if (hint != null) Hkmp.Ui.CoopHud.Whisper(hint,
+            _state is State.Riding or State.Carrying && !_dropRequested ? age - 1f : -1f);
     }
 
     private void OnPartnerDisconnected(ushort _) => ResetCarry();

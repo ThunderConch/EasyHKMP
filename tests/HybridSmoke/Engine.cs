@@ -131,7 +131,7 @@ namespace On.HutongGames.PlayMaker {
         public static event Action<orig_Update,global::HutongGames.PlayMaker.Fsm> Update;
     }
 }
-namespace Hkmp.Ui { static class CoopHud { public static void Box(UnityEngine.Rect r,string message){} } static class CoopText { public static string Pick(string en,string ko)=>en; } }
+namespace Hkmp.Ui { static class CoopHud { public static void Whisper(string hint,float age){} } static class CoopText { public static string Pick(string en,string ko)=>en; } }
 namespace Hkmp.Util { static class SceneUtil { public static bool IsNonGameplayScene(string s)=>false; } }
 namespace Hkmp.Game.Client.Entity { static class BossHealth { public static bool IsBossObject(GameObject obj)=>true; } }
 namespace Hkmp.Api.Client {
@@ -146,9 +146,14 @@ namespace EasyHKMP.HybridCoop.Core {
         public HybridPacketRouter Router;
         public Revive.DownedController Downed=new();
         public HybridCoopManager Effects=>this;
-        public int mounts,drops,arrivals;
+        public int mounts,drops,arrivals,bursts;
+        public float pressure;
+        public void Pressure(float left,bool local)=>pressure=left;
+        public void Burst()=>bursts++;
         public void Carry(GameObject carrier,GameObject rider,bool animate){ if(animate) mounts++; }
         public void ReleaseSoul(Vector2 point)=>drops++;
+        public void Invite(GameObject from,GameObject to){}
+        public void EndInvite(){}
         public void StopSoul(){}
         public void BossArrival(GameObject obj)=>arrivals++;
     }

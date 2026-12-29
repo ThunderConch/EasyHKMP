@@ -8,8 +8,14 @@ internal sealed class CloakSoul : MonoBehaviour {
     internal static bool IsPassenger(Transform root) =>
         _active && _active._rider && (_active._rider == root || _active._rider.parent == root);
 
-    private const float Duration = 0.5f;
-    private readonly SpriteRenderer[] _trail = new SpriteRenderer[14];
+    private const float Duration = 0.94f;
+    private SoulFlare _flare;
+    private AudioSource _audio;
+    private AudioClip _thud, _crack;
+    private Transform _health;
+    private Vector3 _before, _applied, _tail;
+    private bool _shaking, _local;
+    private float _left = 12f, _burst = 2f, _beat, _phase, _side;
     private Transform _carrier, _rider;
     private Renderer _body;
     private bool _wasHidden;
@@ -17,7 +23,7 @@ internal sealed class CloakSoul : MonoBehaviour {
     private MeshRenderer _ghost;
     private Mesh _mesh;
     private Color32[] _colors;
-    private Sprite _spark;
+
     private Vector3 _origin, _scale;
     private float _start;
     private bool _leaving;
@@ -46,14 +52,18 @@ internal sealed class CloakSoul : MonoBehaviour {
         _scale = _rider.lossyScale;
         copy.transform.rotation = _rider.rotation;
         _origin = _rider.position;
-        _spark = MakeSpark();
-        for (int i = 0; i < _trail.Length; i++) {
-            var dot = new GameObject("Wisp").AddComponent<SpriteRenderer>();
-            dot.transform.SetParent(_root.transform, false);
-            dot.sprite = _spark;
-            dot.sortingLayerID = _body.sortingLayerID;
-            dot.sortingOrder = _body.sortingOrder + 4;
-            _trail[i] = dot;
+        _flare = new SoulFlare(_root, _body);
+        _side = Mathf.Sign(_carrier.lossyScale.x);
+        _tail = _carrier.position + new Vector3(_side * 0.98f, 0.1f, -0.1f);
+        var hero = HeroController.SilentInstance;
+        var source = hero ? hero.GetComponent<AudioSource>() : null;
+        if (source && source.outputAudioMixerGroup) {
+            _audio = _root.AddComponent<AudioSource>();
+            _audio.outputAudioMixerGroup = source.outputAudioMixerGroup;
+            _audio.spatialBlend = 0f;
+            _thud = Sound(false);
+            _crack = Sound(true);
+            if (animate) _audio.PlayOneShot(_crack, 0.35f);
         }
         _active = this;
         _body.forceRenderingOff = true;
@@ -61,27 +71,68 @@ internal sealed class CloakSoul : MonoBehaviour {
         LateUpdate();
     }
 
-    private static Sprite MakeSpark() {
-        const int size = 64;
-        var texture = new Texture2D(size, size, TextureFormat.RGBA32, false);
-        var pixels = new Color32[size * size];
-        for (int i = 0; i < pixels.Length; i++) {
-            float x = (i % size - 31.5f) / 32f, y = (i / size - 31.5f) / 32f;
-            float radius = x * x + y * y;
-            float core = Mathf.Exp(-36f * radius);
-            float halo = Mathf.Exp(-5f * radius);
-            pixels[i] = new Color(0.43f + core, 0.85f + core, 1f, Mathf.Clamp01(1.7f * core + 0.46f * halo));
+    private static AudioClip Sound(bool burst) {
+        const int rate = 24000;
+        var samples = new float[burst ? 12000 : 6000];
+        var noise = new System.Random(77);
+        float low = 0;
+        for (int i = 0; i < samples.Length; i++) {
+            float t = i / (float)rate;
+            float f = burst ? 205f : 95f;
+            float wave = Mathf.Sin(6.283f * (48f * t + (f - 48f) * (1f - Mathf.Exp(-24f * t)) / 24f));
+            low += 0.34f * ((float)noise.NextDouble() * 2f - 1f - low);
+            samples[i] = Mathf.Min(t * 500f, 1f) * (wave * 0.68f + low * (burst ? 0.64f : 0.07f)) *
+                Mathf.Exp(-t * (burst ? 12f : 26f));
         }
-        texture.SetPixels32(pixels);
-        texture.Apply(false, true);
-        return Sprite.Create(texture, new Rect(0, 0, size, size), Vector2.one * 0.5f, size);
+        var clip = AudioClip.Create("Cloak pulse", samples.Length, 1, rate, false);
+        // Select the array overload without binding the newer Unity Span API on net472.
+        typeof(AudioClip).GetMethod("SetData", new[] { typeof(float[]), typeof(int) })?
+            .Invoke(clip, new object[] { samples, 0 });
+        return clip;
     }
+
+    internal void Pressure(float left, bool local) {
+        _left = Mathf.Max(0, left);
+        _local = local;
+        if (left > 3.5f || _leaving) return;
+        float p = Mathf.Clamp01(1f - left / 3.5f);
+        // Integrate the accelerating pulse against the carrier clock, independent of frame rate.
+        float phase = 0.99f + 3.5f * (1.3f * p + 1.1f * p * p * p);
+        if ((int)phase > (int)_phase) {
+            _beat = 1f;
+            if (_audio) _audio.PlayOneShot(_thud, 0.32f + 0.42f * p);
+        }
+        _phase = phase;
+        if (local && !_health && GameCameras.instance && GameCameras.instance.hudCanvas)
+            _health = GameCameras.instance.hudCanvas.transform.Find("Health");
+    }
+
+    internal void Burst() {
+        _burst = 0f;
+        _phase = _beat = 0f;
+        if (_audio) _audio.PlayOneShot(_crack, 0.85f);
+    }
+
+    private void RestoreMasks() {
+        if (_shaking && _health && _health.localPosition == _applied) _health.localPosition = _before;
+        _shaking = false;
+    }
+
+    private void Update() => RestoreMasks();
 
     internal void Release(Vector2 point) {
         if (!_root || !_rider || !_carrier) { Stop(); return; }
+        RestoreMasks();
         _leaving = true;
+        _beat = 0f;
+        _left = 12f;
+        _side = Mathf.Sign(_carrier.lossyScale.x);
         _origin = new Vector3(point.x, point.y, _rider.position.z);
         _start = Time.unscaledTime;
+        if (_audio) {
+            _audio.Stop();
+            _audio.PlayOneShot(_crack, 0.28f);
+        }
     }
 
     private void LateUpdate() {
@@ -89,40 +140,41 @@ internal sealed class CloakSoul : MonoBehaviour {
             !_carrier.gameObject.activeInHierarchy) { Stop(); return; }
         float t = Mathf.Clamp01((Time.unscaledTime - _start) / Duration);
         if (_leaving && t >= 1f) { Stop(); return; }
-        float side = Mathf.Sign(_carrier.lossyScale.x);
-        var cloak = _carrier.position + new Vector3(side * 0.44f, -0.54f, -0.05f);
-        float fade = Mathf.SmoothStep(0f, 1f, (_leaving ? t - 0.45f : 0.55f - t) / 0.55f);
+        float dt = Time.deltaTime;
+        float clock = Time.time;
+        float danger = Mathf.Clamp01(1f - _left / 3.5f);
+        _beat = Mathf.Max(0, _beat - dt * (4.8f + danger * 2.5f));
+        _burst += dt / 0.48f;
+        if (_local && _health && _beat > 0 && dt > 0) {
+            _before = _health.localPosition;
+            _applied = _before + new Vector3(Mathf.Sin(clock * 104f), Mathf.Cos(clock * 83f), 0) *
+                ((0.045f + 0.105f * danger) * _beat);
+            _health.localPosition = _applied;
+            _shaking = true;
+        }
+        if (!_leaving && t >= 1f) _side = Mathf.Sign(_carrier.lossyScale.x);
+        var cloak = _carrier.position + new Vector3(_side * 0.36f, -0.46f, -0.1f);
+        var target = _carrier.position + new Vector3(_side * 1.05f, 0.1f + Mathf.Sin(clock * 3.8f) * 0.13f, -0.1f);
+        _tail = Vector3.MoveTowards(Vector3.Lerp(_tail, target, 1f - Mathf.Exp(-12f * dt)), target, dt * 1.8f);
+        if ((_tail - target).sqrMagnitude > 9f) _tail = target;
+        if (_leaving) _origin = _rider.position;
+        float fade = _leaving ? Mathf.SmoothStep(0, 1, (t - 0.51f) / 0.46f) : 1f - Mathf.SmoothStep(0, 1, t / 0.41f);
         _ghost.enabled = fade > 0.001f;
         if (_ghost.enabled) {
-            _ghost.transform.position = _origin + Vector3.up * (0.42f * (1f - fade));
-            _ghost.transform.localScale = _scale * (0.25f + 0.75f * fade);
+            _ghost.transform.position = _origin + Vector3.up * (0.6f * (1f - fade));
+            _ghost.transform.localScale = Vector3.Scale(_scale, new Vector3(fade, 0.45f + fade * 0.55f, 1));
             for (int i = 0; i < _colors.Length; i++)
-                _colors[i] = new Color(0.7f + fade * 0.3f, 1f, 1f, fade);
+                _colors[i] = new Color(fade * fade, fade, 1f, fade);
             _mesh.colors32 = _colors;
         }
-        for (int i = 0; i < _trail.Length; i++) {
-            var dot = _trail[i];
-            float lag = i / (float)_trail.Length;
-            float u = Mathf.Clamp01(t * 1.45f - lag * 0.45f);
-            float path = _leaving ? 1f - u : u;
-            float arc = Mathf.Sin(path * Mathf.PI);
-            Vector3 pos = Vector3.Lerp(_origin, cloak, path);
-            pos.x += side * arc * (0.62f + 0.12f * Mathf.Sin(i * 3f));
-            pos.y += arc * (1.24f + 0.14f * Mathf.Cos(i * 2f));
-            pos.z = cloak.z;
-            float pulse = Mathf.Sin(Time.unscaledTime * 4f);
-            float size = i == 0 ? 0.82f + pulse * 0.08f : 0.38f * (1f - lag);
-            float opacity = i == 0 ? 1f - fade : arc * (1f - lag);
-            if (!_leaving && t >= 1f) pos.y += pulse * 0.045f;
-            dot.enabled = opacity > 0.01f;
-            dot.transform.position = pos;
-            dot.transform.localScale = Vector3.one * size;
-            dot.color = new Color(1f, 1f, 1f, opacity);
-        }
+        float emerge = _leaving ? 1f : Mathf.SmoothStep(0, 1, (t - 0.76f) / 0.24f);
+        _flare.Draw(_origin + Vector3.up * 0.48f, Vector3.Lerp(cloak, _tail, emerge), t, _leaving,
+            clock, danger, _beat, _burst, _side);
     }
 
     internal void Stop() {
         if (_active == this) _active = null;
+        RestoreMasks();
         enabled = false;
         if (_body) _body.forceRenderingOff = _wasHidden;
         _body = null;
@@ -135,9 +187,9 @@ internal sealed class CloakSoul : MonoBehaviour {
         if (_body) _body.forceRenderingOff = _wasHidden;
         if (_root) Destroy(_root);
         if (_mesh) Destroy(_mesh);
-        if (_spark) {
-            Destroy(_spark.texture);
-            Destroy(_spark);
-        }
+        RestoreMasks();
+        _flare?.Dispose();
+        if (_thud) Destroy(_thud);
+        if (_crack) Destroy(_crack);
     }
 }
