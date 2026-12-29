@@ -13,8 +13,9 @@ internal sealed class FallenMask : MonoBehaviour {
     private float _hit = -1f;
 
     internal static void Sync(ref FallenMask pose, Transform target, bool down) {
-        bool visible = down && target && target.gameObject.activeInHierarchy;
-        if (pose && (!visible || pose._target != target)) {
+        bool finishing = pose && pose._rising && !down && Time.time - pose._start < 1.25f;
+        bool visible = (down || finishing) && target && target.gameObject.activeInHierarchy;
+        if (pose && (!visible || pose._target != target || (down && pose._rising))) {
             pose.gameObject.SetActive(false);
             Destroy(pose.gameObject);
             pose = null;
@@ -53,6 +54,12 @@ internal sealed class FallenMask : MonoBehaviour {
                 break;
             }
         }
+        _pieces = new ShellPieces(mask);
+        var light = new GameObject("Fracture light");
+        light.transform.SetParent(transform, false);
+        _flare = new Core.SoulFlare(light, body);
+        light.GetComponent<MeshRenderer>().sortingOrder = body.sortingOrder + 11;
+        _start = Time.time;
         _body = body;
         _wasHidden = body.forceRenderingOff;
         body.forceRenderingOff = true;
@@ -90,6 +97,7 @@ internal sealed class FallenMask : MonoBehaviour {
             }
         }
         var cloth = new GameObject("Fallen cloak").AddComponent<MeshRenderer>();
+        _cloak = cloth.transform;
         cloth.transform.SetParent(transform, false);
         cloth.transform.localPosition = new Vector3(0.18f - center.x, -1.42f - sprite.bounds.min.y, 0);
         _folds = new Mesh { name = "Cloak folds" };
@@ -105,24 +113,59 @@ internal sealed class FallenMask : MonoBehaviour {
         cloth.sortingOrder = body.sortingOrder + 8;
     }
 
-    internal void Knock() => _hit = Time.time;
+    private ShellPieces _pieces;
+    private Core.SoulFlare _flare;
+    private float _start;
+    private bool _rising, _revealed;
+    private Transform _cloak;
+
+    internal void Knock(bool last) {
+        _hit = Time.time;
+        if (last) {
+            _rising = true;
+            _start = _hit;
+        }
+    }
 
     private void Draw() {
         if (!_body) return;
         transform.position = _target.position + Vector3.back * 0.25f;
+        float age = Time.time - _start;
+        if (_rising && age >= 0.60f && !_revealed) {
+            _revealed = true;
+            _body.forceRenderingOff = _wasHidden;
+            _pivot.gameObject.SetActive(false);
+            if (_cloak) _cloak.gameObject.SetActive(false);
+        }
         float t = Time.time - _hit;
         float shake = Clamp01(1f - t / 0.34f);
         float wobble = shake * Sin(t * 72f);
-        _pivot.localRotation = Quaternion.Euler(0,0,-58 + wobble * 24);
-        _pivot.localPosition = new Vector3(0.25f + wobble * 0.15f,
-            -0.72f + shake * Abs(Sin(t * 38f)) * 0.42f, -0.05f);
+        float progress = Clamp01(age / (_rising ? 0.53f : 0.64f));
+        float lift = SmoothStep(0, 1, _rising ? progress : 1-progress);
+        float arc = Sin(PI*progress);
+        _pivot.localRotation = Quaternion.Euler(0,0,-58*(1-lift) + wobble*24);
+        _pivot.localPosition = new Vector3(0.25f*(1-lift) + wobble*0.15f,
+            -0.72f + 1.08f*lift + 0.63f*arc + shake*Abs(Sin(t*38f))*0.42f, -0.05f);
+        if (_cloak) _cloak.localScale = Vector3.one * (1-lift);
+        if (progress < 1 || !_settled) {
+            _pieces.Move(progress >= 1 ? 0 : arc * (_rising ? 1 : 0.77f), arc * (_rising ? 70 : -42));
+            _settled = progress >= 1;
+        }
+        if (_rising || age <= 0.7f || !_cleared) {
+            _flare.Fracture(_rising, age, _pivot.localPosition);
+            _cleared = age > 0.7f;
+        }
     }
 
+    private bool _settled, _cleared;
+
     private void OnDestroy() {
+        _pieces?.Dispose();
+        _flare?.Dispose();
         if (_folds) Destroy(_folds);
     }
 
     private void OnDisable() {
-        if (_body) _body.forceRenderingOff = _wasHidden;
+        if (_body && !_revealed) _body.forceRenderingOff = _wasHidden;
     }
 }

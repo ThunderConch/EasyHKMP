@@ -16,12 +16,12 @@ namespace EasyHKMP.HybridCoop.Revive
         internal bool Covers(Transform root) =>
             (_local && _local.Covers(root)) || (_remote && _remote.Covers(root));
 
-        internal void Rattle(bool partner)
+        internal void Rattle(bool partner, bool last)
         {
             if (!_rattle) _rattle = gameObject.AddComponent<MaskRattle>();
             _rattle.Play();
             var pose = partner ? _remote : _local;
-            if (pose) pose.Knock();
+            if (pose) pose.Knock(last);
         }
 
         private void LateUpdate()
