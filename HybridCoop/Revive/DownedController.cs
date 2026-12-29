@@ -1,0 +1,493 @@
+using System;
+using System.Collections;
+using EasyHKMP.HybridCoop.Core;
+using Hkmp.Api.Client;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnitySceneManager = UnityEngine.SceneManagement.SceneManager;
+
+namespace EasyHKMP.HybridCoop.Revive
+{
+    public class DownedController : MonoBehaviour
+    {
+        private const int TerrainMask = 1 << 8;
+        private const int MaximumHits = 12;
+        private const int SoulPerAcceptedHit = 4;
+        private const int SoulCap = 20;
+        private const float DownedSpeed = 0.2f;
+        private const float ReviveProtection = 2f;
+
+        public bool IsDowned { get; private set; }
+        public bool IsPartnerDowned { get; private set; }
+        public int DownCount { get; private set; }
+        public int RemainingHits { get; private set; }
+        public int MaxHitsForCurrentDown { get; private set; }
+        public int PartnerDownCount { get; private set; }
+        public int PartnerRemainingHits { get; private set; }
+        internal uint PartnerDownEpisode { get; private set; }
+        internal string PartnerDownScene { get; private set; }
+        internal uint LocalDownEpisode => _episode;
+
+        public event Action<ushort, bool, int, int> OnPartnerDownStateChanged;
+        public event Action OnPartyWipeTriggered;
+
+        private IHybridTransport _transport;
+        private HybridPacketRouter _router;
+        private string _downedScene;
+        private uint _episode;
+        private int _standardDownCount;
+        private int _pantheonDownCount;
+        private int _soulGranted;
+        private float _protectedUntil;
+        private float _nextSafetySample;
+        private float _lastRegularBossAlive = float.NegativeInfinity;
+        private Vector2? _lastSafePosition;
+        private bool _runningHazardRespawn;
+        private bool _encounterEnded;
+        private bool _allowVanillaDeath;
+        private bool _wasAtSpaBench;
+
+        public void Initialize(IHybridTransport transport, HybridPacketRouter router)
+        {
+            _transport = transport;
+            _router = router;
+            _router.RegisterHandler(HybridPacketId.ReviveState, Receive);
+
+            On.HeroController.Die += OnHeroDie;
+            On.HeroController.TakeDamage += OnHeroTakeDamage;
+            On.HeroController.Move += OnMove;
+            On.HeroController.CanAttack += CanAttack;
+            On.HeroController.CanDash += CanDash;
+            On.HeroController.CanBackDash += CanBackDash;
+            On.HeroController.CanSuperDash += CanSuperDash;
+            On.HeroController.CanJump += CanJump;
+            On.HeroController.CanDoubleJump += CanDoubleJump;
+            On.HeroController.CanInfiniteAirJump += CanInfiniteAirJump;
+            On.HeroController.CanWallJump += CanWallJump;
+            On.HeroController.CanNailArt += CanNailArt;
+            On.HeroController.CanNailCharge += CanNailCharge;
+            On.HeroController.CanDreamNail += CanDreamNail;
+            On.HeroController.CanDreamGate += CanDreamGate;
+            On.HeroController.CanCast += CanCast;
+            On.HeroController.CanFocus += CanFocus;
+            On.PlayerData.TakeHealth += OnTakeHealth;
+            On.BossSceneController.EndBossScene += OnBossSceneCompleted;
+            UnitySceneManager.activeSceneChanged += OnSceneChanged;
+            _transport.OnPartnerDisconnected += OnPartnerDisconnected;
+            if (_transport is EasyHKMPTransportAdapter adapter)
+                adapter.ClientManager.PlayerLeaveSceneEvent += OnPartnerLeftScene;
+        }
+
+        private bool CanAttack(On.HeroController.orig_CanAttack orig, HeroController self) => !IsDowned && orig(self);
+        private bool CanDash(On.HeroController.orig_CanDash orig, HeroController self) => !IsDowned && orig(self);
+        private bool CanBackDash(On.HeroController.orig_CanBackDash orig, HeroController self) => !IsDowned && orig(self);
+        private bool CanSuperDash(On.HeroController.orig_CanSuperDash orig, HeroController self) => !IsDowned && orig(self);
+        private bool CanJump(On.HeroController.orig_CanJump orig, HeroController self) => !IsDowned && orig(self);
+        private bool CanDoubleJump(On.HeroController.orig_CanDoubleJump orig, HeroController self) => !IsDowned && orig(self);
+        private bool CanInfiniteAirJump(On.HeroController.orig_CanInfiniteAirJump orig, HeroController self) => !IsDowned && orig(self);
+        private bool CanWallJump(On.HeroController.orig_CanWallJump orig, HeroController self) => !IsDowned && orig(self);
+        private bool CanNailArt(On.HeroController.orig_CanNailArt orig, HeroController self) => !IsDowned && orig(self);
+        private bool CanNailCharge(On.HeroController.orig_CanNailCharge orig, HeroController self) => !IsDowned && orig(self);
+        private bool CanDreamNail(On.HeroController.orig_CanDreamNail orig, HeroController self) => !IsDowned && orig(self);
+        private bool CanDreamGate(On.HeroController.orig_CanDreamGate orig, HeroController self) => !IsDowned && orig(self);
+        private bool CanCast(On.HeroController.orig_CanCast orig, HeroController self) => !IsDowned && orig(self);
+        private bool CanFocus(On.HeroController.orig_CanFocus orig, HeroController self) => !IsDowned && orig(self);
+
+        private bool IsProtected => IsDowned || Time.unscaledTime < _protectedUntil;
+
+        private void OnMove(On.HeroController.orig_Move orig, HeroController self, float direction) =>
+            orig(self, IsDowned ? direction * DownedSpeed : direction);
+
+        private void OnTakeHealth(On.PlayerData.orig_TakeHealth orig, PlayerData self, int amount)
+        {
+            if (self != PlayerData.instance || !IsProtected) orig(self, amount);
+        }
+
+        private void OnHeroTakeDamage(On.HeroController.orig_TakeDamage orig, HeroController self,
+            GameObject source, GlobalEnums.CollisionSide side, int amount, int hazardType)
+        {
+            if (!IsProtected) orig(self, source, side, amount, hazardType);
+
+            // Hazard 1 is normal enemy damage. Hazards 2–5 are spikes, acid, lava and pits.
+            if (IsProtected && amount > 0 && hazardType is >= 2 and <= 5)
+                RecoverFromHazard(self);
+        }
+
+        private IEnumerator OnHeroDie(On.HeroController.orig_Die orig, HeroController self)
+        {
+            if (_allowVanillaDeath) return orig(self);
+            if (IsProtected) return EmptyCoroutine();
+            if (_encounterEnded || !HasPartnerInScene()) return orig(self);
+
+            EncounterType encounter = BossArenaDetector.DetectCurrentEncounter();
+            if (encounter == EncounterType.Field) return orig(self);
+
+            IsDowned = true;
+            _episode++;
+            _downedScene = UnitySceneManager.GetActiveScene().name;
+            if (encounter == EncounterType.Pantheon)
+                DownCount = _pantheonDownCount = Math.Min(_pantheonDownCount + 1, byte.MaxValue);
+            else
+                DownCount = _standardDownCount = Math.Min(_standardDownCount + 1, byte.MaxValue);
+
+            RemainingHits = MaxHitsForCurrentDown = Math.Min(DownCount * 3, MaximumHits);
+            self.CancelSuperDash();
+            SendLocalState(ReviveEventType.EnteredDowned);
+            CheckPartyWipe();
+            return EmptyCoroutine();
+        }
+
+        private static IEnumerator EmptyCoroutine() { yield break; }
+
+        private bool HasPartnerInScene()
+        {
+            if (!_transport.IsConnected) return false;
+            if (_transport is not EasyHKMPTransportAdapter adapter) return true;
+
+            return adapter.ClientManager.GetPlayer(_transport.PartnerPlayerId)?.IsInLocalScene == true ||
+                HybridCoopManager.Instance?.BossSummon?.HasActiveEncounter == true;
+        }
+
+        private void Receive(ushort sender, byte[] payload)
+        {
+            if (!_transport.IsConnected || sender != _transport.PartnerPlayerId) return;
+
+            var packet = ReviveStatePacket.Deserialize(payload);
+            string scene = UnitySceneManager.GetActiveScene().name;
+            if (packet.Scene != scene) return;
+
+            switch (packet.EventType)
+            {
+                case ReviveEventType.EnteredDowned:
+                    if (packet.TargetPlayerId != sender || !BossArenaDetector.IsReviveRuleScene() || _encounterEnded ||
+                        packet.Episode <= PartnerDownEpisode || packet.DownCount == 0 ||
+                        packet.RemainingHits != Math.Min(packet.DownCount * 3, MaximumHits)) return;
+
+                    PartnerDownEpisode = packet.Episode;
+                    PartnerDownScene = packet.Scene;
+                    _soulGranted = 0;
+                    SetPartnerState(sender, true, packet.DownCount, packet.RemainingHits);
+                    CheckPartyWipe();
+                    break;
+
+                case ReviveEventType.ReviveHit:
+                    if (packet.TargetPlayerId != _transport.LocalPlayerId || !IsDowned || IsPartnerDowned ||
+                        packet.Episode != _episode || !HeroController.instance) return;
+
+                    if (--RemainingHits == 0) Revive(HeroController.instance);
+                    else SendLocalState(ReviveEventType.DownedProgress);
+                    break;
+
+                case ReviveEventType.DownedProgress:
+                case ReviveEventType.Revived:
+                    if (packet.TargetPlayerId != sender || !IsPartnerDowned || packet.Episode != PartnerDownEpisode ||
+                        packet.DownCount != PartnerDownCount || packet.RemainingHits > PartnerRemainingHits ||
+                        (packet.EventType == ReviveEventType.DownedProgress) != (packet.RemainingHits > 0)) return;
+
+                    int acceptedHits = PartnerRemainingHits - packet.RemainingHits;
+                    if (acceptedHits > 0 && !IsDowned && HeroController.instance)
+                    {
+                        int grant = Math.Min(acceptedHits * SoulPerAcceptedHit, SoulCap - _soulGranted);
+                        if (grant > 0)
+                        {
+                            _soulGranted += grant;
+                            HeroController.instance.AddMPCharge(grant);
+                        }
+                    }
+                    SetPartnerState(sender, packet.RemainingHits > 0, packet.DownCount, packet.RemainingHits);
+                    break;
+
+                case ReviveEventType.PartyWipe:
+                    if (!_transport.IsHost && IsDowned && packet.TargetPlayerId == _transport.LocalPlayerId && packet.Episode == _episode)
+                        ExecutePartyWipe();
+                    break;
+
+                case ReviveEventType.ResetDownCount:
+                    if (packet.TargetPlayerId == sender && BossArenaDetector.IsPantheonSpaScene(scene))
+                        ResetPantheonCount();
+                    break;
+            }
+        }
+
+        private void SetPartnerState(ushort sender, bool downed, int count, int remaining)
+        {
+            IsPartnerDowned = downed;
+            PartnerDownCount = count;
+            PartnerRemainingHits = remaining;
+            OnPartnerDownStateChanged?.Invoke(sender, downed, count, remaining);
+        }
+
+        private void SendLocalState(ReviveEventType type)
+        {
+            Send(new ReviveStatePacket
+            {
+                TargetPlayerId = _transport.LocalPlayerId,
+                EventType = type,
+                Episode = _episode,
+                Scene = _downedScene,
+                DownCount = (byte)DownCount,
+                RemainingHits = (byte)RemainingHits
+            });
+        }
+
+        private void Send(ReviveStatePacket packet) => _router.SendReliable(HybridPacketId.ReviveState, packet.Serialize());
+
+        private void Revive(HeroController hero)
+        {
+            IsDowned = false;
+            _protectedUntil = Time.unscaledTime + ReviveProtection;
+            hero.MaxHealth();
+            SendLocalState(ReviveEventType.Revived);
+        }
+
+        private void CheckPartyWipe()
+        {
+            if (!_transport.IsHost || !IsDowned || !IsPartnerDowned) return;
+
+            Send(new ReviveStatePacket
+            {
+                TargetPlayerId = _transport.PartnerPlayerId,
+                EventType = ReviveEventType.PartyWipe,
+                Episode = PartnerDownEpisode,
+                Scene = _downedScene
+            });
+            ExecutePartyWipe();
+        }
+
+        private void ExecutePartyWipe()
+        {
+            IsDowned = false;
+            _protectedUntil = 0;
+            SetPartnerState(_transport.PartnerPlayerId, false, 0, 0);
+            ResetStandardCount();
+            _encounterEnded = true;
+            OnPartyWipeTriggered?.Invoke();
+
+            if (HybridCoopManager.Instance?.BossSummon?.PreparePartyWipe() == true || !HeroController.instance) return;
+
+            // The native coroutine is private. Unity resolves its name on the local HeroController.
+            _allowVanillaDeath = true;
+            try { HeroController.instance.StartCoroutine("Die"); }
+            finally { _allowVanillaDeath = false; }
+        }
+
+        public void ForceClearDownedState()
+        {
+            if (IsDowned && HeroController.instance && PlayerData.instance?.health <= 0)
+                HeroController.instance.AddHealth(1);
+
+            IsDowned = false;
+            _protectedUntil = 0;
+            RemainingHits = 0;
+            MaxHitsForCurrentDown = 0;
+            if (IsPartnerDowned) SetPartnerState(_transport.PartnerPlayerId, false, 0, 0);
+        }
+
+        private void ResetStandardCount()
+        {
+            _standardDownCount = 0;
+            if (!BossArenaDetector.IsPantheonScene()) DownCount = 0;
+        }
+
+        private void ResetPantheonCount()
+        {
+            _pantheonDownCount = 0;
+            DownCount = 0;
+        }
+
+        private void CheckSpaBench(Scene scene)
+        {
+            bool seated = BossArenaDetector.IsPantheonSpaScene(scene.name) && PlayerData.instance?.atBench == true;
+            if (seated && !_wasAtSpaBench)
+            {
+                ResetPantheonCount();
+                Send(new ReviveStatePacket
+                {
+                    TargetPlayerId = _transport.LocalPlayerId,
+                    EventType = ReviveEventType.ResetDownCount,
+                    Scene = scene.name
+                });
+            }
+            _wasAtSpaBench = seated;
+        }
+
+        private void OnBossSceneCompleted(On.BossSceneController.orig_EndBossScene orig, BossSceneController self)
+        {
+            if (_transport.IsConnected) EndEncounter();
+            orig(self);
+        }
+
+        private void EndEncounter()
+        {
+            ForceClearDownedState();
+            _encounterEnded = true;
+            ResetStandardCount();
+            var summon = HybridCoopManager.Instance?.BossSummon;
+            if (summon?.HasActiveEncounter == true) summon.CancelPendingRequest("Boss encounter ended.");
+        }
+
+        private void OnSceneChanged(Scene previous, Scene next)
+        {
+            ForceClearDownedState();
+            ResetStandardCount();
+            _encounterEnded = false;
+            _lastSafePosition = null;
+            _lastRegularBossAlive = float.NegativeInfinity;
+            _nextSafetySample = 0;
+            _wasAtSpaBench = false;
+        }
+
+        private void OnPartnerLeftScene(IClientPlayer player)
+        {
+            if (_transport.IsConnected && player?.Id == _transport.PartnerPlayerId) ForceClearDownedState();
+        }
+
+        private void OnPartnerDisconnected(ushort partner)
+        {
+            if (IsPartnerDowned) SetPartnerState(partner, false, 0, 0);
+            ForceClearDownedState();
+            _standardDownCount = _pantheonDownCount = DownCount = 0;
+            PartnerDownEpisode = 0;
+            PartnerDownScene = null;
+        }
+
+        private void Update()
+        {
+            var hero = HeroController.instance;
+            if (!_transport.IsConnected || !hero) return;
+
+            if (IsDowned && !HasPartnerInScene()) ForceClearDownedState();
+
+            float now = Time.unscaledTime;
+            if (now < _nextSafetySample) return;
+            _nextSafetySample = now + 0.2f;
+
+            Scene scene = UnitySceneManager.GetActiveScene();
+            CheckSpaBench(scene);
+            if (BossArenaDetector.DetectCurrentEncounter() is EncounterType.NormalBoss or EncounterType.DreamBoss)
+            {
+                if (BossArenaDetector.HasLiveRegularBoss(scene)) _lastRegularBossAlive = now;
+            }
+
+            if (!_encounterEnded && now - _lastRegularBossAlive >= 2.5f && !float.IsNegativeInfinity(_lastRegularBossAlive))
+                EndEncounter();
+
+            if (hero.cState.onGround && !hero.cState.hazardDeath && !hero.cState.transitioning &&
+                TryGroundedPosition(hero, hero.transform.position, 1.5f, out Vector2 safe)) _lastSafePosition = safe;
+            else if (IsDowned && hero.transform.position.y < -30f) RecoverFromHazard(hero);
+        }
+
+        private void RecoverFromHazard(HeroController hero)
+        {
+            if (_runningHazardRespawn || hero.cState.hazardRespawning || hero.cState.transitioning) return;
+
+            var map = HybridCoopManager.Instance?.MapPins;
+            if (BossArenaDetector.IsAscendingArena() && !IsPartnerDowned && map?.PartnerScene == UnitySceneManager.GetActiveScene().name &&
+                map.LastKnownPartnerGroundPos is Vector3 partner && TryGroundedPosition(hero, partner, 1.5f, out Vector2 safePartner))
+            {
+                PlaceHero(hero, safePartner);
+                return;
+            }
+
+            Vector2 current = hero.transform.position;
+            Vector2? closest = _lastSafePosition is Vector2 last && TryGroundedPosition(hero, last, 1.5f, out Vector2 stillSafe)
+                ? stillSafe : (Vector2?)null;
+            float distance = closest.HasValue ? (closest.Value - current).sqrMagnitude : float.PositiveInfinity;
+
+            // A nearby platform can be safer and closer than the last checkpoint marker.
+            for (int offset = -6; offset <= 6; offset++)
+            {
+                Vector2 probe = current + new Vector2(offset * 0.65f, 2.5f);
+                if (TryGroundedPosition(hero, probe, 4f, out Vector2 safe)) Consider(safe);
+            }
+
+#if GAME_12620
+            var markers = FindObjectsByType<HazardRespawnMarker>(FindObjectsSortMode.None);
+#else
+            var markers = FindObjectsOfType<HazardRespawnMarker>();
+#endif
+            foreach (var marker in markers)
+            {
+                if (TryGroundedPosition(hero, marker.transform.position, 10f, out Vector2 safe)) Consider(safe);
+            }
+
+            if (closest.HasValue) PlaceHero(hero, closest.Value);
+            else StartCoroutine(RunHazardRespawn(hero));
+
+            void Consider(Vector2 safe)
+            {
+                float squaredDistance = (safe - current).sqrMagnitude;
+                if (squaredDistance >= distance) return;
+                distance = squaredDistance;
+                closest = safe;
+            }
+        }
+
+        private static bool TryGroundedPosition(HeroController hero, Vector2 origin, float depth, out Vector2 position)
+        {
+            position = default;
+            var hit = Physics2D.Raycast(origin + Vector2.up * 0.1f, Vector2.down, depth + 0.1f, TerrainMask);
+            if (!hit.collider || hit.normal.y < 0.45f || !hero.TryGetComponent<Collider2D>(out var body)) return false;
+
+            Bounds bounds = body.bounds;
+            float footOffset = hero.transform.position.y - bounds.min.y;
+            position = hit.point + Vector2.up * (footOffset + 0.05f);
+            Vector2 centerOffset = bounds.center - hero.transform.position;
+            foreach (var overlap in Physics2D.OverlapBoxAll(position + centerOffset, (Vector2)bounds.size * 0.95f, 0f))
+            {
+                var damage = overlap.GetComponentInParent<DamageHero>();
+                if (damage && damage.isActiveAndEnabled) return false;
+            }
+            return true;
+        }
+
+        private static void PlaceHero(HeroController hero, Vector2 position)
+        {
+            if (hero.TryGetComponent<Rigidbody2D>(out var body))
+            {
+                body.position = position;
+#if GAME_12620
+                body.linearVelocity = Vector2.zero;
+#else
+                body.velocity = Vector2.zero;
+#endif
+            }
+            hero.transform.position = new Vector3(position.x, position.y, hero.transform.position.z);
+            hero.ResetHardLandingTimer();
+        }
+
+        private IEnumerator RunHazardRespawn(HeroController hero)
+        {
+            _runningHazardRespawn = true;
+            try { yield return hero.HazardRespawn(); }
+            finally { _runningHazardRespawn = false; }
+        }
+
+        private void OnDestroy()
+        {
+            On.HeroController.Die -= OnHeroDie;
+            On.HeroController.TakeDamage -= OnHeroTakeDamage;
+            On.HeroController.Move -= OnMove;
+            On.HeroController.CanAttack -= CanAttack;
+            On.HeroController.CanDash -= CanDash;
+            On.HeroController.CanBackDash -= CanBackDash;
+            On.HeroController.CanSuperDash -= CanSuperDash;
+            On.HeroController.CanJump -= CanJump;
+            On.HeroController.CanDoubleJump -= CanDoubleJump;
+            On.HeroController.CanInfiniteAirJump -= CanInfiniteAirJump;
+            On.HeroController.CanWallJump -= CanWallJump;
+            On.HeroController.CanNailArt -= CanNailArt;
+            On.HeroController.CanNailCharge -= CanNailCharge;
+            On.HeroController.CanDreamNail -= CanDreamNail;
+            On.HeroController.CanDreamGate -= CanDreamGate;
+            On.HeroController.CanCast -= CanCast;
+            On.HeroController.CanFocus -= CanFocus;
+            On.PlayerData.TakeHealth -= OnTakeHealth;
+            On.BossSceneController.EndBossScene -= OnBossSceneCompleted;
+            UnitySceneManager.activeSceneChanged -= OnSceneChanged;
+            if (_transport != null) _transport.OnPartnerDisconnected -= OnPartnerDisconnected;
+            if (_transport is EasyHKMPTransportAdapter adapter)
+                adapter.ClientManager.PlayerLeaveSceneEvent -= OnPartnerLeftScene;
+        }
+    }
+}

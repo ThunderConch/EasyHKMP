@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
+using EasyHKMP.HybridCoop.Core;
 
 namespace Hkmp.Game.Client.Entity;
 
@@ -88,6 +89,8 @@ internal static class OwnBosses {
     /// </summary>
     public static bool IsOn { get; set; }
 
+    internal static bool IsHybrid { get; set; }
+
     /// <summary>
     /// Whether every player has all enemies for themselves, so nothing should notice other players.
     /// </summary>
@@ -124,6 +127,7 @@ internal static class OwnBosses {
         On.AlertRange.OnTriggerExit2D -= OnAlertExit;
 
         IsOn = false;
+        IsHybrid = false;
         IsEverythingOwn = false;
         IsInRoom = false;
         ClearAreas();
@@ -139,7 +143,7 @@ internal static class OwnBosses {
     /// are different objects, so they still reach for example levers.
     /// </summary>
     private static bool IsIgnored(MonoBehaviour area, Collider2D collider) {
-        if (!IsEverythingOwn && !(IsOn && IsInRoom) ||
+        if (!IsEverythingOwn && !IsHybrid && !(IsOn && IsInRoom) ||
             !collider || collider.name != PlayerManager.PlayerObjectPrefabName) {
             return false;
         }
@@ -192,27 +196,32 @@ internal static class OwnBosses {
     }
 
     /// <summary>
-    /// Whether an enemy, or something that belongs to it, only exists in the game of the local player although normal enemies
-    /// are shared. Always false for the other choices.
+    /// Whether an enemy or an object involved in combat is simulated separately on each player's machine.
     /// </summary>
     public static bool IsOwnBoss(GameObject gameObject) =>
         // Enemies that are called by a boss or arena look like normal enemies, but they are not registered. The few enemies
         // that are never registered are handled like with all enemies shared
-        IsOn && gameObject && (IsOwnKind(gameObject) ||
+        (IsOn || IsHybrid) && gameObject && (IsOwnKind(gameObject) ||
                                EntityRegistry.TryGetEntry(gameObject, out _) && !IsRegistered.Invoke(gameObject));
 
     /// <summary>
-    /// Whether an object is a boss or part of a fight, based on what and where it is.
+    /// Whether to keep an object local under the current enemy-sharing rules.
     /// </summary>
     /// <param name="gameObject">The object to check.</param>
     /// <param name="known">The results for objects that were checked before, to check many objects of a room.</param>
     public static bool IsOwnKind(GameObject gameObject, Dictionary<Transform, bool> known = null) {
-        if (!IsOn) {
-            return false;
-        }
+        if (IsHybrid) return !IsFightObject(gameObject, known);
+        return IsOn && IsFightObject(gameObject, known);
+    }
+
+    private static bool IsFightObject(GameObject gameObject, Dictionary<Transform, bool> known) {
 
         var sceneName = UnityEngine.SceneManagement.SceneManager.GetActiveScene().name;
-        if (OwnScenes.Any(sceneName.StartsWith) && !SharedScenes.Contains(sceneName)) {
+        bool isFightScene = IsHybrid
+            ? BossArenaDetector.IsDreamEncounter(sceneName) || BossArenaDetector.IsColosseumScene(sceneName) ||
+              sceneName.StartsWith("Room_Final_Boss", StringComparison.Ordinal)
+            : OwnScenes.Any(sceneName.StartsWith) && !SharedScenes.Contains(sceneName);
+        if (isFightScene) {
             return true;
         }
 
@@ -235,6 +244,7 @@ internal static class OwnBosses {
 
             isOwn = FightNames.Any(transform.name.StartsWith) ||
                     EntityRegistry.TryGetEntry(transform.gameObject, out var entry) && OwnTypes.Contains(entry.Type) ||
+                    IsHybrid && BossHealth.IsBossObject(transform.gameObject) ||
                     Check(transform.parent);
 
             if (known != null) {

@@ -17,7 +17,7 @@
             <Project>{f34118b2-515d-4c33-88e6-9cfef2ad5a15}</Project>
             <Name>HKMP</Name>
         </ProjectReference>
-        <Reference Include="Newtonsoft.Json, Version=11.0.0.0, Culture=neutral, PublicKeyToken=null">
+        <Reference Include="Newtonsoft.Json">
             <HintPath>$(References)\Newtonsoft.Json.dll</HintPath>
         </Reference>
     </ItemGroup>

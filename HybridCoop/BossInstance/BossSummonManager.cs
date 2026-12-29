@@ -1,0 +1,472 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using EasyHKMP.HybridCoop.Core;
+using EasyHKMP.HybridCoop.Revive;
+using GlobalEnums;
+using Hkmp.Game.Client.Entity;
+using HutongGames.PlayMaker;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnitySceneManager = UnityEngine.SceneManagement.SceneManager;
+
+namespace EasyHKMP.HybridCoop.BossInstance
+{
+    public enum BossInstanceEvent : byte
+    {
+        SummonRequest,
+        SummonAccept,
+        SummonDecline,
+        SceneReadyAck,
+        StartBossAI,
+        Cancel
+    }
+
+    public class BossSummonManager : MonoBehaviour
+    {
+        private const float SummonTimeoutSeconds = 15f;
+        private const float ReadyTimeoutSeconds = 10f;
+        private const float ReadyTimeScale = 0.0001f;
+        private const float GateRange = 4f;
+
+        // These encounters lack a common gameplay-scene prefix. Use the gate's actual destination and entry point.
+        private static readonly HashSet<string> OrdinaryBossDestinations = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "Crossroads_04", "Crossroads_08", "Crossroads_09", "Crossroads_10",
+            "Fungus1_04", "Fungus1_20_v02", "Fungus1_29", "Fungus1_35", "Fungus2_15", "Fungus2_32",
+            "Fungus3_23", "Fungus3_40", "Fungus3_archive_02", "Ruins1_23", "Ruins1_24", "Ruins1_31b",
+            "Ruins2_03", "Ruins2_11", "Waterways_05", "Waterways_12", "Deepnest_32", "Deepnest_40",
+            "Deepnest_East_10", "Deepnest_East_Hornet", "Mines_18", "Mines_32", "Hive_05", "Abyss_19",
+            "Cliffs_02", "RestingGrounds_02", "Grimm_Main_Tent", "Room_Final_Boss_Core"
+        };
+
+        private IHybridTransport _transport;
+        private HybridPacketRouter _router;
+        private BossSummonUI _ui;
+        private DownedController _downed;
+        private Summon _summon;
+        private int _nextRequestId;
+        private float? _previousTimeScale;
+        private Bench _originalBench;
+        private string _wipeScene;
+
+        internal bool HasActiveEncounter => _summon?.Phase == Phase.Fighting &&
+            UnitySceneManager.GetActiveScene().name == _summon.Scene;
+
+        private enum Phase
+        {
+            OutgoingOffer,
+            IncomingOffer,
+            WaitForHost,
+            Loading,
+            Ready,
+            Fighting
+        }
+
+        private sealed class Summon
+        {
+            public int Id;
+            public string Scene;
+            public string Gate;
+            public Bench RequesterBench;
+            public Phase Phase;
+            public float Deadline;
+        }
+
+        private sealed class Bench
+        {
+            public string Scene;
+            public string Marker;
+            public int Type;
+            public bool FacingRight;
+
+            public static Bench Capture(PlayerData player) => new Bench
+            {
+                Scene = player.respawnScene,
+                Marker = player.respawnMarkerName,
+                Type = player.respawnType,
+                FacingRight = player.respawnFacingRight
+            };
+
+            public void Apply(PlayerData player)
+            {
+                player.respawnScene = Scene;
+                player.respawnMarkerName = Marker;
+                player.respawnType = Type;
+                player.respawnFacingRight = FacingRight;
+            }
+        }
+
+        public void Initialize(IHybridTransport transport, HybridPacketRouter router,
+            BossSummonUI ui, DownedController downed)
+        {
+            _transport = transport;
+            _router = router;
+            _ui = ui;
+            _downed = downed;
+            _router.RegisterHandler(HybridPacketId.BossInstance, HandleBossInstancePacket);
+            UnitySceneManager.activeSceneChanged += OnSceneChanged;
+            On.BossSceneController.EndBossScene += OnBossEnded;
+            On.HutongGames.PlayMaker.Fsm.Update += OnBossFsmUpdate;
+        }
+
+        private void Update()
+        {
+            if (_originalBench != null && !_wipeScene.Equals(UnitySceneManager.GetActiveScene().name, StringComparison.Ordinal) &&
+                GameManager.instance && !GameManager.instance.IsInSceneTransition &&
+                HeroController.instance && !HeroController.instance.cState.transitioning)
+            {
+                RestoreBench();
+            }
+
+            var summon = _summon;
+            if (summon != null)
+            {
+                if (summon.Phase != Phase.Fighting && Time.realtimeSinceStartup >= summon.Deadline)
+                {
+                    SendEvent(BossInstanceEvent.Cancel, summon.Id);
+                    CancelPendingRequest("Boss summon timed out.");
+                    return;
+                }
+
+                if (summon.Phase == Phase.Loading)
+                    CheckLocalReady(summon);
+                return;
+            }
+
+            if (!_transport.IsConnected || !CanTransition() || !Input.GetKeyDown(KeyCode.B))
+                return;
+
+            Vector3 position = HeroController.instance.transform.position;
+            TransitionPoint nearest = null;
+            float distance = GateRange * GateRange;
+            foreach (var gate in TransitionPoint.TransitionPoints)
+            {
+                if (!gate || !gate.isActiveAndEnabled || !IsBossDestination(gate.targetScene))
+                    continue;
+                float candidateDistance = ((Vector2)(gate.transform.position - position)).sqrMagnitude;
+                if (candidateDistance >= distance)
+                    continue;
+                nearest = gate;
+                distance = candidateDistance;
+            }
+
+            if (nearest)
+                SendBossSummonRequest(nearest.targetScene, nearest.entryPoint);
+        }
+
+        private bool CanTransition()
+        {
+            var game = GameManager.instance;
+            var hero = HeroController.instance;
+            return game && hero && PlayerData.instance != null && !_downed.IsDowned && !hero.cState.dead &&
+                !hero.cState.transitioning && game.gameState == GameState.PLAYING && !game.IsInSceneTransition &&
+                game.inputHandler != null && game.inputHandler.acceptingInput;
+        }
+
+        private static bool IsBossDestination(string scene)
+        {
+            if (string.IsNullOrEmpty(scene)) return false;
+            if (BossArenaDetector.IsDreamEncounter(scene) || BossArenaDetector.IsColosseumScene(scene)) return true;
+            const string encounterSuffix = "_boss";
+            return OrdinaryBossDestinations.Contains(scene) ||
+                (scene.EndsWith(encounterSuffix, StringComparison.Ordinal) &&
+                    OrdinaryBossDestinations.Contains(scene.Substring(0, scene.Length - encounterSuffix.Length)));
+        }
+
+        private static bool IsValidDestination(string scene, string gate) =>
+            IsBossDestination(scene) && !string.IsNullOrEmpty(gate) && gate.Length <= 80 &&
+            Application.CanStreamedLevelBeLoaded(scene);
+
+        public void SendBossSummonRequest(string bossSceneName, string entryGateName)
+        {
+            if (!_transport.IsConnected || _summon != null || !CanTransition() ||
+                !IsValidDestination(bossSceneName, entryGateName))
+                return;
+
+            var summon = new Summon
+            {
+                Id = ++_nextRequestId,
+                Scene = bossSceneName,
+                Gate = entryGateName,
+                RequesterBench = Bench.Capture(PlayerData.instance),
+                Phase = Phase.OutgoingOffer,
+                Deadline = Time.realtimeSinceStartup + SummonTimeoutSeconds
+            };
+            _summon = summon;
+
+            using (var stream = new MemoryStream())
+            using (var writer = new BinaryWriter(stream))
+            {
+                writer.Write((byte)BossInstanceEvent.SummonRequest);
+                writer.Write(summon.Id);
+                writer.Write(summon.Scene);
+                writer.Write(summon.Gate);
+                writer.Write(summon.RequesterBench.Scene ?? string.Empty);
+                writer.Write(summon.RequesterBench.Marker ?? string.Empty);
+                writer.Write(summon.RequesterBench.Type);
+                writer.Write(summon.RequesterBench.FacingRight);
+                _router.SendReliable(HybridPacketId.BossInstance, stream.ToArray());
+            }
+        }
+
+        public void CancelPendingRequest(string reason)
+        {
+            if (_summon == null && !_previousTimeScale.HasValue)
+                return;
+            _summon = null;
+            _ui.Hide();
+            ReleaseReadinessPause();
+        }
+
+        private void HandleBossInstancePacket(ushort senderId, byte[] payload)
+        {
+            if (!_transport.IsConnected || senderId != _transport.PartnerPlayerId)
+                return;
+
+            using (var stream = new MemoryStream(payload))
+            using (var reader = new BinaryReader(stream))
+            {
+                var type = (BossInstanceEvent)reader.ReadByte();
+                int id = reader.ReadInt32();
+                if (type == BossInstanceEvent.SummonRequest)
+                {
+                    ReceiveOffer(reader, id);
+                    return;
+                }
+
+                var summon = _summon;
+                if (summon == null || summon.Id != id)
+                    return;
+
+                switch (type)
+                {
+                    case BossInstanceEvent.SummonAccept when summon.Phase == Phase.OutgoingOffer:
+                        StartSummon(summon);
+                        break;
+                    case BossInstanceEvent.SummonDecline when summon.Phase == Phase.OutgoingOffer:
+                    case BossInstanceEvent.Cancel when summon.Phase != Phase.Fighting:
+                        CancelPendingRequest("Partner cancelled boss summon.");
+                        break;
+                    case BossInstanceEvent.SceneReadyAck when !_transport.IsHost && summon.Phase == Phase.WaitForHost:
+                        EnterBossScene(summon);
+                        break;
+                    case BossInstanceEvent.SceneReadyAck when _transport.IsHost && summon.Phase == Phase.Ready:
+                        SendEvent(BossInstanceEvent.StartBossAI, summon.Id);
+                        BeginFight(summon);
+                        break;
+                    case BossInstanceEvent.StartBossAI when !_transport.IsHost && summon.Phase == Phase.Ready:
+                        BeginFight(summon);
+                        break;
+                }
+            }
+        }
+
+        private void ReceiveOffer(BinaryReader reader, int id)
+        {
+            string scene = reader.ReadString();
+            string gate = reader.ReadString();
+            var bench = new Bench
+            {
+                Scene = reader.ReadString(),
+                Marker = reader.ReadString(),
+                Type = reader.ReadInt32(),
+                FacingRight = reader.ReadBoolean()
+            };
+            if (!IsValidDestination(scene, gate) || !CanTransition() || BossArenaDetector.IsReviveRuleScene() ||
+                (_summon != null && (_summon.Phase != Phase.OutgoingOffer || _transport.IsHost)))
+            {
+                SendEvent(BossInstanceEvent.SummonDecline, id);
+                return;
+            }
+
+            var summon = new Summon
+            {
+                Id = id,
+                Scene = scene,
+                Gate = gate,
+                RequesterBench = bench,
+                Phase = Phase.IncomingOffer,
+                Deadline = Time.realtimeSinceStartup + SummonTimeoutSeconds
+            };
+            _summon = summon;
+            _ui.ShowRequest(scene, SummonTimeoutSeconds, () =>
+            {
+                if (_summon != summon || !CanTransition())
+                {
+                    DeclineOffer(summon);
+                    return;
+                }
+
+                SendEvent(BossInstanceEvent.SummonAccept, id);
+                StartSummon(summon);
+            }, () => DeclineOffer(summon));
+        }
+
+        private void DeclineOffer(Summon summon)
+        {
+            if (_summon != summon)
+                return;
+            SendEvent(BossInstanceEvent.SummonDecline, summon.Id);
+            CancelPendingRequest("Boss summon declined.");
+        }
+
+        private void StartSummon(Summon summon)
+        {
+            summon.Deadline = Time.realtimeSinceStartup + ReadyTimeoutSeconds;
+            if (_transport.IsHost)
+                EnterBossScene(summon);
+            else
+                summon.Phase = Phase.WaitForHost;
+        }
+
+        private void EnterBossScene(Summon summon)
+        {
+            if (!CanTransition())
+            {
+                SendEvent(BossInstanceEvent.Cancel, summon.Id);
+                CancelPendingRequest("Unable to enter the boss room.");
+                return;
+            }
+
+            summon.Phase = Phase.Loading;
+            summon.Deadline = Time.realtimeSinceStartup + ReadyTimeoutSeconds;
+            if (UnitySceneManager.GetActiveScene().name == summon.Scene)
+                return;
+            GameManager.instance.BeginSceneTransition(new GameManager.SceneLoadInfo
+            {
+                SceneName = summon.Scene,
+                EntryGateName = summon.Gate,
+                PreventCameraFadeOut = false,
+                WaitForSceneTransitionCameraFade = true
+            });
+        }
+
+        private void CheckLocalReady(Summon summon)
+        {
+            if (UnitySceneManager.GetActiveScene().name != summon.Scene || !CanTransition())
+                return;
+
+            // HKMP gives simulation ownership to the first player whose scene is registered on the server.
+            if (_transport.IsHost && _transport is EasyHKMPTransportAdapter adapter &&
+                adapter.SharesHkmpEnemies && !adapter.ClientManager.IsSceneHost)
+                return;
+
+            summon.Phase = Phase.Ready;
+            summon.Deadline = Time.realtimeSinceStartup + ReadyTimeoutSeconds;
+            if (Time.timeScale > ReadyTimeScale)
+            {
+                _previousTimeScale = Time.timeScale;
+                Time.timeScale = ReadyTimeScale;
+            }
+            SendEvent(BossInstanceEvent.SceneReadyAck, summon.Id);
+        }
+
+        private void BeginFight(Summon summon)
+        {
+            summon.Phase = Phase.Fighting;
+            ReleaseReadinessPause();
+        }
+
+        private void OnBossFsmUpdate(On.HutongGames.PlayMaker.Fsm.orig_Update orig, Fsm fsm)
+        {
+            var summon = _summon;
+            if (summon != null && (summon.Phase == Phase.Loading || summon.Phase == Phase.Ready))
+            {
+                var owner = fsm.GameObject;
+                if (owner && (owner.scene.name == summon.Scene ||
+                    owner.scene.name.StartsWith(summon.Scene + "_", StringComparison.Ordinal)) && BossHealth.IsBossObject(owner))
+                    return;
+            }
+            orig(fsm);
+        }
+
+        private void ReleaseReadinessPause()
+        {
+            if (_previousTimeScale.HasValue && Mathf.Abs(Time.timeScale - ReadyTimeScale) < 0.00001f)
+                Time.timeScale = _previousTimeScale.Value;
+            _previousTimeScale = null;
+        }
+
+        internal bool PreparePartyWipe()
+        {
+            string scene = UnitySceneManager.GetActiveScene().name;
+            var summon = _summon;
+            bool activeFight = HasActiveEncounter;
+            CancelPendingRequest("Party wipe.");
+            if (BossArenaDetector.IsDreamEncounter(scene) || BossArenaDetector.IsColosseumScene(scene))
+                return false; // The game's arena/dream death flow already exits these scenes without spawning a Shade.
+            if (!activeFight || PlayerData.instance == null)
+                return false;
+
+            Bench bench = summon.RequesterBench;
+            if (string.IsNullOrEmpty(bench.Scene) || string.IsNullOrEmpty(bench.Marker) ||
+                !Application.CanStreamedLevelBeLoaded(bench.Scene))
+                return false;
+
+            _originalBench = Bench.Capture(PlayerData.instance);
+            _wipeScene = scene;
+            bench.Apply(PlayerData.instance);
+            return false;
+        }
+
+        private void RestoreBench()
+        {
+            if (_originalBench != null && PlayerData.instance != null)
+                _originalBench.Apply(PlayerData.instance);
+            _originalBench = null;
+            _wipeScene = null;
+        }
+
+        internal void PreserveIndividualBench(Infra.PlayerIndividualSaveData save)
+        {
+            if (_originalBench == null)
+                return;
+            save.RespawnScene = _originalBench.Scene;
+            save.RespawnMarker = _originalBench.Marker;
+            save.RespawnType = _originalBench.Type;
+            save.RespawnFacingRight = _originalBench.FacingRight;
+        }
+
+        private void OnSceneChanged(Scene previous, Scene next)
+        {
+            var summon = _summon;
+            if (summon == null)
+                return;
+            if (summon.Phase == Phase.Fighting && next.name != summon.Scene)
+                CancelPendingRequest("Left the boss room.");
+            else if (summon.Phase == Phase.Ready && next.name != summon.Scene)
+            {
+                SendEvent(BossInstanceEvent.Cancel, summon.Id);
+                CancelPendingRequest("Left before the boss room was ready.");
+            }
+        }
+
+        private void OnBossEnded(On.BossSceneController.orig_EndBossScene orig, BossSceneController self)
+        {
+            orig(self);
+            if (HasActiveEncounter)
+                CancelPendingRequest("Boss encounter ended.");
+        }
+
+        private void SendEvent(BossInstanceEvent type, int id)
+        {
+            using (var stream = new MemoryStream())
+            using (var writer = new BinaryWriter(stream))
+            {
+                writer.Write((byte)type);
+                writer.Write(id);
+                _router.SendReliable(HybridPacketId.BossInstance, stream.ToArray());
+            }
+        }
+
+        private void OnDestroy()
+        {
+            UnitySceneManager.activeSceneChanged -= OnSceneChanged;
+            On.BossSceneController.EndBossScene -= OnBossEnded;
+            On.HutongGames.PlayMaker.Fsm.Update -= OnBossFsmUpdate;
+            ReleaseReadinessPause();
+            RestoreBench();
+        }
+    }
+}

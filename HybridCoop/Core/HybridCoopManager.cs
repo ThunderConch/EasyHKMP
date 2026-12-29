@@ -1,0 +1,118 @@
+using UnityEngine;
+using EasyHKMP.HybridCoop.Revive;
+using EasyHKMP.HybridCoop.Exploration;
+using EasyHKMP.HybridCoop.BossInstance;
+using EasyHKMP.HybridCoop.Infra;
+
+namespace EasyHKMP.HybridCoop.Core
+{
+    /// <summary>
+    /// HybridCoop 4개 파트 모듈의 수명 주기와 이벤트를 총괄하는 루트 매니저.
+    /// EasyHKMP 초기화 시 HybridCoopManager.Bootstrap(transportAdapter) 한 줄로 구동됩니다.
+    /// </summary>
+    public class HybridCoopManager : MonoBehaviour
+    {
+        public static HybridCoopManager Instance { get; private set; }
+
+        public IHybridTransport Transport { get; private set; }
+        public HybridPacketRouter Router { get; private set; }
+        public HostConfigSettings Config { get; private set; }
+        internal HostConfigMenu HostConfig { get; private set; }
+
+        // Part 1
+        public DownedController Downed { get; private set; }
+        public ReviveGaugeUI ReviveUI { get; private set; }
+
+        // Part 2
+        public ItemFlagSyncManager ItemSync { get; private set; }
+        public ShopSyncHooks ShopSync { get; private set; }
+        public PartnerWarpController PartnerWarp { get; private set; }
+        public MapPinTracker MapPins { get; private set; }
+
+        // Part 3
+        public BossSummonManager BossSummon { get; private set; }
+        public BossSummonUI BossSummonUI { get; private set; }
+        private HybridCoopGameBridge _bridge;
+
+        // Part 4
+        public CoopSaveManager SaveManager { get; private set; }
+        public NpcVoteManager NpcVote { get; private set; }
+        public NpcVoteToastUI NpcVoteUI { get; private set; }
+
+        public static HybridCoopManager Bootstrap(IHybridTransport transport, HostConfigSettings config = null)
+        {
+            if (Instance != null) return Instance;
+
+            var go = new GameObject("EasyHKMP_HybridCoopRoot");
+            DontDestroyOnLoad(go);
+            var mgr = go.AddComponent<HybridCoopManager>();
+            mgr.Initialize(transport, config ?? new HostConfigSettings());
+            return mgr;
+        }
+
+        private void Initialize(IHybridTransport transport, HostConfigSettings config)
+        {
+            Instance = this;
+            Transport = transport;
+            Config = config;
+            Router = new HybridPacketRouter(transport);
+
+            // Part 1: Revive
+            Downed = gameObject.AddComponent<DownedController>();
+            Downed.Initialize(Transport, Router);
+            ReviveUI = gameObject.AddComponent<ReviveGaugeUI>();
+
+            // Part 2: Exploration
+            ItemSync = new ItemFlagSyncManager(Transport, Router);
+            ShopSync = new ShopSyncHooks(Transport, Router, ItemSync);
+            PartnerWarp = gameObject.AddComponent<PartnerWarpController>();
+            PartnerWarp.Initialize(Transport, Router, Config);
+            MapPins = gameObject.AddComponent<MapPinTracker>();
+            MapPins.Initialize(Transport);
+
+            // Part 3: BossInstance
+            BossSummonUI = gameObject.AddComponent<BossSummonUI>();
+            BossSummon = gameObject.AddComponent<BossSummonManager>();
+            BossSummon.Initialize(Transport, Router, BossSummonUI, Downed);
+            HostConfig = gameObject.AddComponent<HostConfigMenu>();
+            HostConfig.Initialize(Transport, Router, Config);
+
+            // Part 4: Infra
+            SaveManager = new CoopSaveManager(Transport, ItemSync);
+            SaveManager.RegisterHooks();
+            NpcVoteUI = gameObject.AddComponent<NpcVoteToastUI>();
+            NpcVote = gameObject.AddComponent<NpcVoteManager>();
+            NpcVote.Initialize(Transport, Router, NpcVoteUI, Config);
+
+            if (transport is EasyHKMPTransportAdapter adapter)
+            {
+                _bridge = gameObject.AddComponent<HybridCoopGameBridge>();
+                _bridge.Initialize(this, adapter);
+            }
+
+            Transport.OnPartnerDisconnected += OnPartnerDisconnected;
+
+            Modding.Logger.Log("[HybridCoop] All 4 modules initialized successfully.");
+        }
+
+        private void OnPartnerDisconnected(ushort partnerId)
+        {
+            BossSummon?.CancelPendingRequest("파트너 연결이 끊어졌습니다.");
+            NpcVote?.CancelPendingVote("파트너 연결이 끊어졌습니다.");
+        }
+
+        private void OnDestroy()
+        {
+            if (Transport != null)
+                Transport.OnPartnerDisconnected -= OnPartnerDisconnected;
+
+            _bridge?.Dispose();
+            ItemSync?.Dispose();
+            ShopSync?.Dispose();
+            SaveManager?.Dispose();
+            Router?.Dispose();
+
+            if (Instance == this) Instance = null;
+        }
+    }
+}

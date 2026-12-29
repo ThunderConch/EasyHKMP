@@ -201,6 +201,8 @@ internal class ClientManager : IClientManager {
     /// </summary>
     public bool IsSceneHost => _entityManager.IsSceneHostDetermined && _entityManager.IsSceneHost;
 
+    internal bool IsHybridRoom { get; private set; }
+
     /// <summary>
     /// Whether we have already determined whether we are scene host or not for the entity system.
     /// </summary>
@@ -733,6 +735,8 @@ internal class ClientManager : IClientManager {
         DeregisterHooks();
         DeregisterPacketHandlers();
 
+        IsHybridRoom = false;
+
         try {
             DisconnectEvent?.Invoke();
         } catch (Exception e) {
@@ -812,6 +816,9 @@ internal class ClientManager : IClientManager {
     /// <param name="serverInfo">The server info received from the server.</param>
     private void OnClientConnect(ServerInfo serverInfo) {
         Logger.Info("Received server info from server");
+
+        IsHybridRoom = serverInfo.IsHybridRoom;
+        OwnBosses.IsHybrid = IsHybridRoom;
 
         // Update the locally stored server settings
         _serverSettings.SetAllProperties(serverInfo.ServerSettingsUpdate.ServerSettings);

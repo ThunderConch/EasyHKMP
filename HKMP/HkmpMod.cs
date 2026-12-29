@@ -157,6 +157,8 @@ internal class HkmpMod : Mod, IGlobalSettings<ModSettings>, ILocalSettings<ModSa
         );
         _modMenu.Initialize();
 
+        EasyHKMP.HybridCoop.EasyHKMPTransportAdapter.Install(_gameManager);
+
         if (SecondCopy.IsOn) {
             return;
         }

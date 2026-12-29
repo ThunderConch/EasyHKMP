@@ -23,6 +23,7 @@
 
     <ItemGroup>
         <InternalsVisibleTo Include="HkmpServer" />
+        <Compile Include="..\HybridCoop\**\*.cs" Link="HybridCoop\%(RecursiveDir)%(Filename)%(Extension)" />
     </ItemGroup>
 
     <ItemGroup>
@@ -98,6 +99,10 @@
             <HintPath>$(References)\UnityEngine.IMGUIModule.dll</HintPath>
             <Private>False</Private>
         </Reference>
+        <Reference Include="UnityEngine.JSONSerializeModule">
+            <HintPath>$(References)\UnityEngine.JSONSerializeModule.dll</HintPath>
+            <Private>False</Private>
+        </Reference>
         <Reference Include="UnityEngine.InputLegacyModule, Version=0.0.0.0, Culture=neutral, PublicKeyToken=null">
             <HintPath>$(References)\UnityEngine.InputLegacyModule.dll</HintPath>
             <Private>False</Private>
@@ -136,6 +141,10 @@
         </Reference>
         <Reference Include="TeamCherry.Localization">
             <HintPath>$(References)\TeamCherry.Localization.dll</HintPath>
+            <Private>False</Private>
+        </Reference>
+        <Reference Include="TeamCherry.SharedUtils">
+            <HintPath>$(References)\TeamCherry.SharedUtils.dll</HintPath>
             <Private>False</Private>
         </Reference>
         <Reference Include="com.rlabrecque.steamworks.net">

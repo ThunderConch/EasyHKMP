@@ -9,6 +9,7 @@ using UnityEngine;
 using Logger = Hkmp.Logging.Logger;
 using PlayMakerFsm = HutongGames.PlayMaker.Fsm;
 using ReflectionHelper = Modding.ReflectionHelper;
+using EasyHKMP.HybridCoop.Core;
 
 namespace Hkmp.Game.Client.Entity;
 
@@ -138,7 +139,8 @@ internal class EnemyTargeting {
         }
 
         var hadOtherPlayers = _otherPlayers.Count > 0;
-        _otherPlayers = _getOtherPlayers.Invoke().Where(player => player && player.activeInHierarchy).ToList();
+        _otherPlayers = _getOtherPlayers.Invoke().Where(player => player && player.activeInHierarchy &&
+            (!OwnBosses.IsHybrid || HybridCoopManager.Instance?.Downed?.IsPartnerDowned != true)).ToList();
 
         if (_otherPlayers.Count == 0 && !hadOtherPlayers) {
             return;
@@ -163,7 +165,8 @@ internal class EnemyTargeting {
                 _targets[entity] = target = new EntityTarget(enemy, hero);
             }
 
-            target.Update(GetTarget(enemy, target.Player, hero), hero);
+            var next = GetTarget(enemy, target.Player, hero);
+            if (next) target.Update(next, hero);
 
             // Enemies also notice other players that come close, while what the game noticed of our own player stays as it is
             target.FindMovedRanges();
@@ -306,8 +309,9 @@ internal class EnemyTargeting {
     private GameObject GetTarget(GameObject enemy, GameObject current, GameObject hero) {
         Vector2 position = enemy.transform.position;
 
-        var nearest = hero;
-        var nearestDistance = GetDistance(hero);
+        bool heroAvailable = !OwnBosses.IsHybrid || HybridCoopManager.Instance?.Downed?.IsDowned != true;
+        var nearest = heroAvailable ? hero : null;
+        var nearestDistance = heroAvailable ? GetDistance(hero) : float.PositiveInfinity;
         foreach (var player in _otherPlayers) {
             var distance = GetDistance(player);
             if (distance < nearestDistance) {
@@ -316,7 +320,7 @@ internal class EnemyTargeting {
             }
         }
 
-        var isCurrentHere = current && (current == hero || _otherPlayers.Contains(current));
+        var isCurrentHere = current && (heroAvailable && current == hero || _otherPlayers.Contains(current));
         return isCurrentHere && nearestDistance > GetDistance(current) * SwitchFactor ? current : nearest;
 
         float GetDistance(GameObject player) => Vector2.Distance(position, player.transform.position);
@@ -373,11 +377,7 @@ internal class EnemyTargeting {
             orig(self);
         }
 
-        if (_otherPlayers.Count == 0 || self.CanSeeHero) {
-            return;
-        }
-
-        if (OwnBosses.IsOn) {
+        if (OwnBosses.IsOn || OwnBosses.IsHybrid) {
             if (!_isOwnBoss.TryGetValue(self, out var isOwnBoss)) {
                 _isOwnBoss[self] = isOwnBoss = OwnBosses.IsOwnBoss(self.gameObject);
             }
@@ -385,6 +385,14 @@ internal class EnemyTargeting {
             if (isOwnBoss) {
                 return;
             }
+        }
+
+        if (OwnBosses.IsHybrid && HybridCoopManager.Instance?.Downed?.IsDowned == true) {
+            ReflectionHelper.SetField(self, "canSeeHero", false);
+        }
+
+        if (_otherPlayers.Count == 0 || self.CanSeeHero) {
+            return;
         }
 
         alertRanges ??= ReflectionHelper.GetField<LineOfSightDetector, AlertRange[]>(self, "alertRanges");

@@ -54,8 +54,9 @@ internal class RemoteNail : MonoBehaviour {
     /// Whether attacks of other players go through the given enemy, because it only exists in our game.
     /// </summary>
     private static bool IsIgnoredBy(GameObject enemy) =>
-        (IgnoreHits || OwnBosses.IsOn) && enemy && !ShadeSync.IsShade(enemy) &&
-        (IgnoreHits || OwnBosses.IsOwnBoss(enemy));
+        enemy && (OwnBosses.IsHybrid && (ShadeSync.IsShade(enemy) || OwnBosses.IsOwnBoss(enemy)) ||
+                  (IgnoreHits || OwnBosses.IsOn) && !ShadeSync.IsShade(enemy) &&
+                  (IgnoreHits || OwnBosses.IsOwnBoss(enemy)));
 
     /// <summary>
     /// Whether an attack of another player is hitting an enemy right now.

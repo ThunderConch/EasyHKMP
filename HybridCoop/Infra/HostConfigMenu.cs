@@ -1,0 +1,151 @@
+using System;
+using System.IO;
+using EasyHKMP.HybridCoop.Core;
+using Modding;
+using UnityEngine;
+
+namespace EasyHKMP.HybridCoop.Infra
+{
+    [Serializable]
+    public class HostConfigSettings
+    {
+        public float BossHpMultiplier = 1.8f;        // 1.0x ~ 3.0x
+        public float BossSoulGainMultiplier = 1.0f;  // 0.5x ~ 1.5x
+        public KeyCode WarpKey = KeyCode.V;          // 1.2초 홀드 파트너 워프
+        public KeyCode AcceptKey = KeyCode.Y;        // 합류 / NPC 투표 수락
+        public KeyCode DeclineKey = KeyCode.N;       // 합류 / NPC 투표 거절
+
+        public void Clamp()
+        {
+            if (float.IsNaN(BossHpMultiplier)) BossHpMultiplier = 1.8f;
+            if (float.IsNaN(BossSoulGainMultiplier)) BossSoulGainMultiplier = 1f;
+            BossHpMultiplier = Mathf.Clamp(BossHpMultiplier, 1.0f, 3.0f);
+            BossSoulGainMultiplier = Mathf.Clamp(BossSoulGainMultiplier, 0.5f, 1.5f);
+        }
+
+        internal void CopyFrom(HostConfigSettings saved)
+        {
+            BossHpMultiplier = saved.BossHpMultiplier;
+            BossSoulGainMultiplier = saved.BossSoulGainMultiplier;
+            WarpKey = saved.WarpKey;
+            AcceptKey = saved.AcceptKey;
+            DeclineKey = saved.DeclineKey;
+            Clamp();
+        }
+    }
+
+    internal sealed class HostConfigMenu : MonoBehaviour
+    {
+        private IHybridTransport _transport;
+        private HybridPacketRouter _router;
+        private HostConfigSettings _config;
+        private float _sentHp;
+        private float _sentSoul;
+        private float _remoteHp = 1.8f;
+        private float _remoteSoul = 1f;
+        private bool _visible;
+
+        internal float BossHpMultiplier => _transport.IsHost ? _config.BossHpMultiplier : _remoteHp;
+
+        internal void Initialize(IHybridTransport transport, HybridPacketRouter router, HostConfigSettings config)
+        {
+            _transport = transport;
+            _router = router;
+            _config = config;
+            _router.RegisterHandler(HybridPacketId.BossSettings, OnSettings);
+            _transport.OnPartnerDisconnected += OnPartnerDisconnected;
+            if (_transport is EasyHKMPTransportAdapter adapter)
+                adapter.OnPartnerConnected += OnPartnerConnected;
+            ModHooks.SoulGainHook += ScaleNailSoul;
+        }
+
+        private void Update()
+        {
+            if (!_transport.IsConnected || !_transport.IsHost || !GameManager.UnsafeInstance ||
+                !GameManager.UnsafeInstance.IsGameplayScene())
+            {
+                _visible = false;
+                return;
+            }
+
+            if (Input.GetKeyDown(KeyCode.F10)) _visible = !_visible;
+            if (_sentHp != _config.BossHpMultiplier || _sentSoul != _config.BossSoulGainMultiplier)
+                PublishSettings();
+        }
+
+        private void OnGUI()
+        {
+            if (!_visible) return;
+
+            GUILayout.BeginArea(new Rect(20, Mathf.Max(20, Screen.height - 166), 284, 146), GUI.skin.box);
+            GUILayout.Label("HybridCoop 호스트 설정 (F10)");
+            GUILayout.Label($"보스 체력 {_config.BossHpMultiplier:F1}배");
+            _config.BossHpMultiplier = Mathf.Round(GUILayout.HorizontalSlider(_config.BossHpMultiplier, 1f, 3f) * 10f) / 10f;
+            GUILayout.Label($"보스전 대못 소울 {_config.BossSoulGainMultiplier:F1}배");
+            _config.BossSoulGainMultiplier = Mathf.Round(GUILayout.HorizontalSlider(_config.BossSoulGainMultiplier, 0.5f, 1.5f) * 10f) / 10f;
+            GUILayout.EndArea();
+        }
+
+        private void OnPartnerConnected(ushort id)
+        {
+            if (_transport.IsHost) PublishSettings();
+            else _router.SendReliable(HybridPacketId.BossSettings, Array.Empty<byte>());
+        }
+
+        private void PublishSettings()
+        {
+            _config.Clamp();
+            _sentHp = _config.BossHpMultiplier;
+            _sentSoul = _config.BossSoulGainMultiplier;
+            using var buffer = new MemoryStream();
+            using var writer = new BinaryWriter(buffer);
+            writer.Write(_sentHp);
+            writer.Write(_sentSoul);
+            _router.SendReliable(HybridPacketId.BossSettings, buffer.ToArray());
+        }
+
+        private void OnSettings(ushort sender, byte[] payload)
+        {
+            if (sender != _transport.PartnerPlayerId || !_transport.IsConnected) return;
+            if (_transport.IsHost)
+            {
+                if (payload.Length == 0) PublishSettings();
+                return;
+            }
+
+            if (payload.Length != 2 * sizeof(float)) return;
+            using var buffer = new MemoryStream(payload);
+            using var reader = new BinaryReader(buffer);
+            float hp = reader.ReadSingle();
+            float soul = reader.ReadSingle();
+            if (!(hp >= 1f && hp <= 3f && soul >= 0.5f && soul <= 1.5f)) return;
+            _remoteHp = hp;
+            _remoteSoul = soul;
+        }
+
+        private int ScaleNailSoul(int amount)
+        {
+            if (!_transport.IsConnected || !BossArenaDetector.IsReviveRuleScene()) return amount;
+            if (_transport is EasyHKMPTransportAdapter adapter &&
+                adapter.ClientManager.GetPlayer(_transport.PartnerPlayerId)?.IsInLocalScene != true) return amount;
+
+            float multiplier = _transport.IsHost ? _config.BossSoulGainMultiplier : _remoteSoul;
+            return Mathf.RoundToInt(amount * multiplier);
+        }
+
+        private void OnPartnerDisconnected(ushort id)
+        {
+            _visible = false;
+            _remoteHp = 1.8f;
+            _remoteSoul = 1f;
+        }
+
+        private void OnDestroy()
+        {
+            _transport.OnPartnerDisconnected -= OnPartnerDisconnected;
+            if (_transport is EasyHKMPTransportAdapter adapter)
+                adapter.OnPartnerConnected -= OnPartnerConnected;
+            ModHooks.SoulGainHook -= ScaleNailSoul;
+        }
+    }
+}

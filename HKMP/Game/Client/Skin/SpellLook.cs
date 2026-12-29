@@ -66,6 +66,7 @@ internal static class SpellLook {
     /// <param name="effect">The effect.</param>
     /// <param name="playerObject">The object of the other player.</param>
     public static void Dress(GameObject effect, GameObject playerObject) {
+        EasyHKMP.HybridCoop.BossInstance.VisualClarityPatcher.ApplyPartnerEffect(effect, playerObject);
         playerObject.TryGetComponent<Holder>(out var holder);
         if (!IsOwnUsed && (!holder || holder.Textures == null)) {
             return;

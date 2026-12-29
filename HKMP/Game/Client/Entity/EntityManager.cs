@@ -111,6 +111,8 @@ internal class EntityManager {
     /// Whether an object or one of its parents is an entity.
     /// </summary>
     private bool IsRegistered(GameObject gameObject) {
+        if (!gameObject) return false;
+
         for (var transform = gameObject.transform; transform; transform = transform.parent) {
             var current = transform.gameObject;
             if (_entities.Values.Any(entity => entity.Object.Host == current || entity.Object.Client == current)) {
@@ -567,6 +569,11 @@ internal class EntityManager {
             return false;
         }
 
+        if (OwnBosses.IsHybrid && details.GameObject && OwnBosses.IsOwnKind(details.GameObject) &&
+            !IsRegistered(details.Action?.Fsm?.GameObject)) {
+            return false;
+        }
+
         var processor = new EntityProcessor {
             GameObject = details.GameObject,
             Scene = _scene,
@@ -816,13 +823,13 @@ internal class EntityManager {
 
         return;
 
-        // Bosses that every player has for themselves stay as the game made them
+        // Objects that every player has for themselves stay as the game made them
         bool IsOwn(GameObject obj) {
             if (!OwnBosses.IsOwnKind(obj, ownObjects)) {
                 return false;
             }
 
-            OwnBosses.IsInRoom |= !obj.GetComponent<CameraLockArea>();
+            OwnBosses.IsInRoom |= !OwnBosses.IsHybrid && !obj.GetComponent<CameraLockArea>();
             return true;
         }
     }

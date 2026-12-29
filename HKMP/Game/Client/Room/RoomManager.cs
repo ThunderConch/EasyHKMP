@@ -112,7 +112,7 @@ internal class RoomManager {
         ItemSync.RegisterHooks();
 
         _shadeSync.LocalId = localId;
-        _shadeSync.Start();
+        if (!OwnBosses.IsHybrid) _shadeSync.Start();
 
         // The host can already be in a room
         for (var i = 0; i < UnitySceneManager.sceneCount; i++) {
@@ -163,7 +163,7 @@ internal class RoomManager {
 
     private void OnUpdate() {
         _scuttlerSync.Update();
-        _shadeSync.Update();
+        if (!OwnBosses.IsHybrid) _shadeSync.Update();
         _battleGates.Update();
         _vineBlocks.Update();
         _grimmkinSync.Update();
@@ -175,7 +175,7 @@ internal class RoomManager {
     /// Send an event to the other players.
     /// </summary>
     private void Send(RoomEvent roomEvent) {
-        if (_netClient.IsConnected) {
+        if (_netClient.IsConnected && (!OwnBosses.IsHybrid || IsHybridRoomEvent(roomEvent))) {
             _netClient.UpdateManager.AddRoomEvent(roomEvent);
         }
     }
@@ -213,6 +213,8 @@ internal class RoomManager {
     /// Handle an event of another player.
     /// </summary>
     public void OnRoomEvent(RoomEvent roomEvent) {
+        if (OwnBosses.IsHybrid && !IsHybridRoomEvent(roomEvent)) return;
+
         // While one of the players changes rooms, events of the previous room can still arrive
         if (!roomEvent.IsForEveryone && !roomEvent.IsGeo && !roomEvent.IsItem && !roomEvent.IsFromServer &&
             roomEvent.Type is not (RoomEventType.Unlock or RoomEventType.OrdealKills) &&
@@ -295,4 +297,8 @@ internal class RoomManager {
             Logger.Error($"Could not handle room event {roomEvent.Type}:\n{e}");
         }
     }
+
+    private static bool IsHybridRoomEvent(RoomEvent roomEvent) => roomEvent.Type is
+        RoomEventType.Effect or RoomEventType.Object or RoomEventType.HelperHit or
+        RoomEventType.OrdealKills or RoomEventType.RulePermission;
 }

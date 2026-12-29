@@ -1,0 +1,56 @@
+using System.IO;
+
+namespace EasyHKMP.HybridCoop.Revive
+{
+    public enum ReviveEventType : byte
+    {
+        EnteredDowned = 0,  // 빈사 진입
+        ReviveHit = 1,      // 동료의 유효 근접 대못 타격
+        Revived = 2,        // 부활 완료
+        PartyWipe = 3,      // 2인 동시 빈사 -> 전멸 리셋
+        ResetDownCount = 4, // 누적 다운 카운트 초기화
+        DownedProgress = 5
+    }
+
+    public struct ReviveStatePacket
+    {
+        public ushort TargetPlayerId;
+        public ReviveEventType EventType;
+        public byte DownCount;
+        public byte RemainingHits;
+        public uint Episode;
+        public string Scene;
+
+        public byte[] Serialize()
+        {
+            using (var ms = new MemoryStream())
+            using (var bw = new BinaryWriter(ms))
+            {
+                bw.Write(TargetPlayerId);
+                bw.Write((byte)EventType);
+                bw.Write(DownCount);
+                bw.Write(RemainingHits);
+                bw.Write(Episode);
+                bw.Write(Scene ?? string.Empty);
+                return ms.ToArray();
+            }
+        }
+
+        public static ReviveStatePacket Deserialize(byte[] data)
+        {
+            using (var ms = new MemoryStream(data))
+            using (var br = new BinaryReader(ms))
+            {
+                return new ReviveStatePacket
+                {
+                    TargetPlayerId = br.ReadUInt16(),
+                    EventType = (ReviveEventType)br.ReadByte(),
+                    DownCount = br.ReadByte(),
+                    RemainingHits = br.ReadByte(),
+                    Episode = br.ReadUInt32(),
+                    Scene = br.ReadString()
+                };
+            }
+        }
+    }
+}

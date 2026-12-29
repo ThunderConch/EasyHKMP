@@ -56,6 +56,9 @@ internal class ServerInfo : IPacketData {
     /// </summary>
     public bool ShareSaves { get; set; }
 
+    /// <summary>Whether the lobby uses HybridCoop's own-file and boss-only rules.</summary>
+    public bool IsHybridRoom { get; set; }
+
     /// <summary>
     /// The save data currently used on the server.
     /// </summary>
@@ -87,6 +90,7 @@ internal class ServerInfo : IPacketData {
             packet.Write(FullSynchronisation);
             packet.Write(OwnBosses);
             packet.Write(ShareSaves);
+            packet.Write(IsHybridRoom);
             packet.Write(PlayerId);
 
             CurrentSave.WriteData(packet);
@@ -137,6 +141,7 @@ internal class ServerInfo : IPacketData {
             FullSynchronisation = packet.ReadBool();
             OwnBosses = packet.ReadBool();
             ShareSaves = packet.ReadBool();
+            IsHybridRoom = packet.ReadBool();
             PlayerId = packet.ReadUShort();
 
             CurrentSave = new CurrentSave();

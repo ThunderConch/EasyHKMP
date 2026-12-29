@@ -1,0 +1,411 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using EasyHKMP.HybridCoop.Core;
+using EasyHKMP.HybridCoop.Exploration;
+using GlobalEnums;
+using Hkmp.Util;
+using Modding;
+using Newtonsoft.Json;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using Logger = Modding.Logger;
+using UnitySceneManager = UnityEngine.SceneManagement.SceneManager;
+
+namespace EasyHKMP.HybridCoop.Infra
+{
+    public sealed class PlayerIndividualSaveData
+    {
+        public string SteamId;
+        public int Geo;
+        public string RespawnScene;
+        public string RespawnMarker;
+        public int? RespawnType;
+        public bool? RespawnFacingRight;
+        public List<int> EquippedCharms = new List<int>();
+        public string LastScene;
+        public float LastX;
+        public float LastY;
+        public int? MaxHealthBase;
+        public int? HeartPieces;
+        public int? VesselFragments;
+        public int? MPReserveMax;
+        public int? CharmSlots;
+        public int? SimpleKeys;
+    }
+
+    public sealed class HybridCoopSaveFile
+    {
+        public int SlotId;
+        public List<string> SharedBoolFlags = new List<string>();
+        public List<string> CollectedUniquePickups = new List<string>();
+        public Dictionary<string, int> SharedIntFlags = new Dictionary<string, int>();
+        public List<string> SharedSceneFlags = new List<string>();
+        public List<string> NpcDecisions = new List<string>();
+        public List<PlayerIndividualSaveData> Players = new List<PlayerIndividualSaveData>();
+        public HostConfigSettings HostConfig;
+    }
+
+    public class CoopSaveManager
+    {
+        // The save hook remains active after a disconnect because returning to the title can save again.
+        private readonly IHybridTransport _transport;
+        private readonly ItemFlagSyncManager _itemSync;
+        private readonly EasyHKMPTransportAdapter _adapter;
+        private bool _protectVanillaSave;
+        private int _protectedSlot;
+        private HybridCoopSaveFile _snapshot;
+        private PlayerIndividualSaveData _resumePosition;
+        private PlayerIndividualSaveData _initialSpawn;
+        private bool _sendProgressWhenReady;
+
+        internal bool HasLoadedSlot => _protectedSlot > 0;
+
+        public CoopSaveManager(IHybridTransport transport, ItemFlagSyncManager itemSync)
+        {
+            _transport = transport;
+            _itemSync = itemSync;
+            _adapter = transport as EasyHKMPTransportAdapter;
+        }
+
+        public void RegisterHooks()
+        {
+            On.GameManager.SaveGame_int_Action1 += OnSaveGame;
+            On.GameManager.ReadyForRespawn += OnReadyForRespawn;
+            On.HeroController.LocateSpawnPoint += OnLocateSpawnPoint;
+            On.HeroController.Respawn += OnHeroRespawn;
+            ModHooks.SavegameLoadHook += OnLoadGame;
+            ModHooks.HeroUpdateHook += OnHeroUpdate;
+            ModHooks.GetPlayerStringHook += GetSpawnScene;
+            ModHooks.GetPlayerIntHook += GetSpawnType;
+            UnitySceneManager.activeSceneChanged += OnSceneChanged;
+            if (_adapter != null)
+            {
+                _adapter.ClientManager.ConnectEvent += OnRoomConnect;
+                _adapter.OnPartnerConnected += OnPartnerConnected;
+            }
+        }
+
+        private void OnRoomConnect()
+        {
+            if (!_adapter.ClientManager.IsHybridRoom)
+                return;
+
+            _protectVanillaSave = true;
+            var manager = GameManager.instance;
+            if (manager && manager.IsGameplayScene())
+                LoadSnapshot(manager.profileID);
+        }
+
+        private void OnPartnerConnected(ushort partnerId)
+        {
+            if (_adapter.ClientManager.IsHybridRoom)
+            {
+                OnRoomConnect();
+                _sendProgressWhenReady = true;
+            }
+        }
+
+        private void OnHeroUpdate()
+        {
+            if (!_sendProgressWhenReady && _resumePosition == null)
+                return;
+            var game = GameManager.instance;
+            var hero = HeroController.instance;
+            if (!HasLoadedSlot || !game || !hero || game.gameState != GameState.PLAYING ||
+                game.IsInSceneTransition || hero.cState.dead || hero.cState.transitioning)
+                return;
+
+            if (_sendProgressWhenReady && _transport.IsConnected)
+            {
+                _sendProgressWhenReady = false;
+                _itemSync.FlushPendingProgress();
+                _itemSync.ResendProgress();
+            }
+
+            var saved = _resumePosition;
+            _resumePosition = null;
+            if (!CanResumeAt(saved) || saved.LastScene != UnitySceneManager.GetActiveScene().name ||
+                BossArenaDetector.IsReviveRuleScene())
+                return;
+
+            var position = new Vector2(saved.LastX, saved.LastY);
+            var ground = Physics2D.Raycast(position, Vector2.down, 2f, 1 << 8);
+            if (ground.collider && ground.collider.GetComponentInParent<DamageHero>() == null)
+            {
+                hero.transform.position = new Vector3(position.x, position.y, hero.transform.position.z);
+                if (hero.TryGetComponent<Rigidbody2D>(out var body)) body.position = position;
+            }
+        }
+
+        private static bool CanResumeAt(PlayerIndividualSaveData saved) => saved != null &&
+            !string.IsNullOrEmpty(saved.LastScene) && Application.CanStreamedLevelBeLoaded(saved.LastScene) &&
+            !SceneUtil.IsNonGameplayScene(saved.LastScene) && !BossArenaDetector.IsDreamEncounter(saved.LastScene) &&
+            !saved.LastScene.StartsWith("White_Palace", StringComparison.Ordinal) &&
+            !saved.LastScene.StartsWith("Room_Colosseum", StringComparison.Ordinal) &&
+            !float.IsNaN(saved.LastX) && !float.IsInfinity(saved.LastX) &&
+            !float.IsNaN(saved.LastY) && !float.IsInfinity(saved.LastY);
+
+        private void OnReadyForRespawn(On.GameManager.orig_ReadyForRespawn orig, GameManager game, bool isFirstLevelForPlayer)
+        {
+            if (_protectVanillaSave && isFirstLevelForPlayer && CanResumeAt(_resumePosition))
+            {
+                _initialSpawn = _resumePosition;
+                _resumePosition = null;
+            }
+            orig(game, isFirstLevelForPlayer);
+        }
+
+        private string GetSpawnScene(string name, string value) =>
+            _initialSpawn != null && name == nameof(PlayerData.respawnScene) ? _initialSpawn.LastScene : value;
+
+        private int GetSpawnType(string name, int value) =>
+            _initialSpawn != null && name == nameof(PlayerData.respawnType) ? 0 : value;
+
+        private Transform OnLocateSpawnPoint(On.HeroController.orig_LocateSpawnPoint orig, HeroController hero)
+        {
+            if (_initialSpawn == null || _initialSpawn.LastScene != UnitySceneManager.GetActiveScene().name)
+                return orig(hero);
+
+            var position = new Vector2(_initialSpawn.LastX, _initialSpawn.LastY);
+            var ground = Physics2D.Raycast(position, Vector2.down, 3f, 1 << 8);
+            if (!ground.collider || ground.collider.GetComponentInParent<DamageHero>() != null)
+            {
+                float nearestDistance = float.PositiveInfinity;
+                Transform nearest = null;
+                foreach (var marker in UnityEngine.Object.FindObjectsOfType<HazardRespawnMarker>())
+                {
+                    float distance = ((Vector2)marker.transform.position - position).sqrMagnitude;
+                    if (distance >= nearestDistance) continue;
+                    nearestDistance = distance;
+                    nearest = marker.transform;
+                }
+                if (nearest == null) return orig(hero);
+                position = nearest.position;
+            }
+
+            var spawn = new GameObject("HybridCoop Save Spawn");
+            spawn.transform.position = position;
+            PlayerData.instance.SetHazardRespawn(position, true);
+            return spawn.transform;
+        }
+
+        private IEnumerator OnHeroRespawn(On.HeroController.orig_Respawn orig, HeroController hero)
+        {
+            var routine = orig(hero);
+            while (routine.MoveNext()) yield return routine.Current;
+            _initialSpawn = null;
+        }
+
+        private void OnLoadGame(int slotId)
+        {
+            if (_protectVanillaSave || _adapter?.ClientManager.IsHybridRoom == true)
+            {
+                _protectVanillaSave = true;
+                LoadSnapshot(slotId);
+            }
+        }
+
+        private void OnSceneChanged(Scene previous, Scene next)
+        {
+            if (next.name == "Menu_Title")
+            {
+                _protectVanillaSave = false;
+                _protectedSlot = 0;
+                _snapshot = null;
+                _resumePosition = null;
+                _initialSpawn = null;
+                _sendProgressWhenReady = false;
+                _itemSync.ResetProgress();
+                HybridCoopManager.Instance?.NpcVote?.RestoreDecisions(null);
+                return;
+            }
+
+            var game = GameManager.instance;
+            if ((_protectVanillaSave || _adapter?.ClientManager.IsHybridRoom == true) &&
+                _protectedSlot == 0 && game && game.IsGameplayScene())
+            {
+                _protectVanillaSave = true;
+                LoadSnapshot(game.profileID);
+            }
+        }
+
+        private static string GetCoopSavePath(int slotId) =>
+            Path.Combine(Application.persistentDataPath, $"hybrid_coop_slot{slotId}.json");
+
+        private void OnSaveGame(On.GameManager.orig_SaveGame_int_Action1 orig, GameManager game,
+            int slotId, Action<bool> callback)
+        {
+            if (!_protectVanillaSave && _adapter?.ClientManager.IsHybridRoom != true)
+            {
+                orig(game, slotId, callback);
+                return;
+            }
+
+            bool written = false;
+            if (slotId > 0 && PlayerData.instance != null)
+            {
+                try
+                {
+                    // Preserve the game's in-memory scene bookkeeping while directing the disk write to the co-op slot.
+                    game.SaveLevelState();
+                    WriteSnapshot(slotId);
+                    written = true;
+                }
+                catch (Exception e)
+                {
+                    Logger.LogError($"[HybridCoop] Could not write co-op slot {slotId}: {e.Message}");
+                }
+            }
+
+            if (callback != null)
+                MonoBehaviourUtil.Instance.StartCoroutine(CompleteSave(callback, written));
+        }
+
+        private static IEnumerator CompleteSave(Action<bool> callback, bool written)
+        {
+            yield return null;
+            callback(written);
+        }
+
+        private void WriteSnapshot(int slotId)
+        {
+            string path = GetCoopSavePath(slotId);
+            var save = _protectedSlot == slotId && _snapshot != null ? _snapshot :
+                ReadSnapshot(path) ?? new HybridCoopSaveFile { SlotId = slotId };
+            save.SharedBoolFlags = new List<string>(_itemSync.SharedBoolFlags);
+            save.CollectedUniquePickups = new List<string>(_itemSync.CollectedUniquePickups);
+            save.SharedIntFlags = new Dictionary<string, int>(_itemSync.SharedIntFlags);
+            save.SharedSceneFlags = new List<string>(_itemSync.SharedSceneFlags);
+
+            var coop = HybridCoopManager.Instance;
+            if (coop?.NpcVote != null)
+                save.NpcDecisions = new List<string>(coop.NpcVote.Decisions);
+            if (coop?.Config != null)
+                save.HostConfig = coop.Config;
+
+            string steamId = _transport.LocalSteamId ?? "local";
+            var player = PlayerData.instance;
+            save.Players ??= new List<PlayerIndividualSaveData>();
+            var individual = save.Players.Find(p => p.SteamId == steamId);
+            if (individual == null)
+            {
+                individual = new PlayerIndividualSaveData { SteamId = steamId };
+                save.Players.Add(individual);
+            }
+
+            individual.Geo = player.geo;
+            individual.RespawnScene = player.respawnScene;
+            individual.RespawnMarker = player.respawnMarkerName;
+            individual.RespawnType = player.respawnType;
+            individual.RespawnFacingRight = player.respawnFacingRight;
+            coop?.BossSummon?.PreserveIndividualBench(individual);
+            individual.EquippedCharms = new List<int>(player.equippedCharms);
+            individual.MaxHealthBase = player.maxHealthBase;
+            individual.HeartPieces = player.heartPieces;
+            individual.VesselFragments = player.vesselFragments;
+            individual.MPReserveMax = player.MPReserveMax;
+            individual.CharmSlots = player.charmSlots;
+            individual.SimpleKeys = player.simpleKeys;
+            var hero = HeroController.instance;
+            if (hero && hero.cState.onGround && !hero.cState.dead && !BossArenaDetector.IsReviveRuleScene())
+            {
+                individual.LastScene = UnitySceneManager.GetActiveScene().name;
+                individual.LastX = hero.transform.position.x;
+                individual.LastY = hero.transform.position.y;
+            }
+
+            string writtenPath = path + ".tmp";
+            File.WriteAllText(writtenPath, JsonConvert.SerializeObject(save, Formatting.Indented));
+            if (File.Exists(path))
+                File.Replace(writtenPath, path, null);
+            else
+                File.Move(writtenPath, path);
+            _snapshot = save;
+            _protectedSlot = slotId;
+        }
+
+        private static HybridCoopSaveFile ReadSnapshot(string path) => File.Exists(path)
+            ? JsonConvert.DeserializeObject<HybridCoopSaveFile>(File.ReadAllText(path))
+            : null;
+
+        private void LoadSnapshot(int slotId)
+        {
+            var player = PlayerData.instance;
+            if (slotId <= 0 || _protectedSlot == slotId || player == null)
+                return;
+
+            _protectedSlot = slotId;
+            try
+            {
+                _snapshot = ReadSnapshot(GetCoopSavePath(slotId));
+                if (_snapshot == null)
+                    return;
+
+                _itemSync.RestoreProgress(_snapshot.SharedBoolFlags, _snapshot.CollectedUniquePickups,
+                    _snapshot.SharedIntFlags, _snapshot.SharedSceneFlags);
+                var coop = HybridCoopManager.Instance;
+                coop?.NpcVote?.RestoreDecisions(_snapshot.NpcDecisions);
+                if (coop?.Config != null && _snapshot.HostConfig != null)
+                    coop.Config.CopyFrom(_snapshot.HostConfig);
+
+                string steamId = _transport.LocalSteamId ?? "local";
+                var individual = _snapshot.Players?.Find(p => p.SteamId == steamId);
+                if (individual == null)
+                    return;
+
+                _resumePosition = individual;
+                player.geo = individual.Geo;
+                if (!string.IsNullOrEmpty(individual.RespawnScene) &&
+                    Application.CanStreamedLevelBeLoaded(individual.RespawnScene))
+                {
+                    player.respawnScene = individual.RespawnScene;
+                    player.respawnMarkerName = individual.RespawnMarker;
+                    player.respawnType = individual.RespawnType ?? player.respawnType;
+                    player.respawnFacingRight = individual.RespawnFacingRight ?? player.respawnFacingRight;
+                }
+                if (individual.EquippedCharms != null)
+                {
+                    player.equippedCharms = new List<int>(individual.EquippedCharms);
+                    for (int charm = 1; charm <= 40; charm++)
+                        player.SetBoolInternal($"equippedCharm_{charm}", player.equippedCharms.Contains(charm));
+                }
+
+                if (individual.MaxHealthBase is int maxHealthBase)
+                {
+                    player.maxHealthBase = maxHealthBase;
+                    player.maxHealth = maxHealthBase;
+                    player.health = Mathf.Min(player.health, player.maxHealth);
+                }
+                player.heartPieces = individual.HeartPieces ?? player.heartPieces;
+                player.vesselFragments = individual.VesselFragments ?? player.vesselFragments;
+                player.MPReserveMax = individual.MPReserveMax ?? player.MPReserveMax;
+                player.charmSlots = individual.CharmSlots ?? player.charmSlots;
+                player.simpleKeys = individual.SimpleKeys ?? player.simpleKeys;
+            }
+            catch (Exception e)
+            {
+                Logger.LogError($"[HybridCoop] Could not load co-op slot {slotId}: {e.Message}");
+            }
+        }
+
+        public void Dispose()
+        {
+            On.GameManager.SaveGame_int_Action1 -= OnSaveGame;
+            On.GameManager.ReadyForRespawn -= OnReadyForRespawn;
+            On.HeroController.LocateSpawnPoint -= OnLocateSpawnPoint;
+            On.HeroController.Respawn -= OnHeroRespawn;
+            ModHooks.SavegameLoadHook -= OnLoadGame;
+            ModHooks.HeroUpdateHook -= OnHeroUpdate;
+            ModHooks.GetPlayerStringHook -= GetSpawnScene;
+            ModHooks.GetPlayerIntHook -= GetSpawnType;
+            UnitySceneManager.activeSceneChanged -= OnSceneChanged;
+            if (_adapter != null)
+            {
+                _adapter.ClientManager.ConnectEvent -= OnRoomConnect;
+                _adapter.OnPartnerConnected -= OnPartnerConnected;
+            }
+        }
+    }
+}

@@ -132,6 +132,8 @@ internal abstract class ServerManager : IServerManager {
     /// </summary>
     protected bool ShareSaves = true;
 
+    internal bool IsHybridRoom { get; private protected set; }
+
     /// <summary>
     /// What players were already told about since the server started, so they are told once. See <see cref="OnUnlock"/>.
     /// </summary>
@@ -645,7 +647,8 @@ internal abstract class ServerManager : IServerManager {
             return;
         }
 
-        _netServer.SetDataForAllClients(updateManager => { updateManager.UpdateServerSettings(InternalServerSettings); });
+        var effectiveSettings = GetEffectiveServerSettings();
+        _netServer.SetDataForAllClients(updateManager => { updateManager.UpdateServerSettings(effectiveSettings); });
 
         if (!InternalServerSettings.AllowSkins) {
             // Players send their skin again when skins are allowed again
@@ -664,6 +667,18 @@ internal abstract class ServerManager : IServerManager {
                 ShareSaves && InternalServerSettings.IsEssenceShared
             );
         }
+    }
+
+    private ServerSettings GetEffectiveServerSettings() {
+        if (!IsHybridRoom) return InternalServerSettings;
+
+        var settings = InternalServerSettings.GetCopy();
+        settings.IsGeoShared = false;
+        settings.IsPvpEnabled = false;
+        settings.HasBossHealth = false;
+        settings.AlwaysShowMapIcons = false;
+        settings.OnlyBroadcastMapIconWithWaywardCompass = false;
+        return settings;
     }
 
     /// <summary>
@@ -1948,6 +1963,15 @@ internal abstract class ServerManager : IServerManager {
             }
         }
 
+        if (IsHybridRoom && (_playerData.Keys.Count(id => id != netServerClient.Id) >= 2 ||
+            !addonData.Any(addon =>
+                EasyHKMP.HybridCoop.EasyHKMPTransportAdapter.IsHybridAddon(addon.Identifier, addon.Version) &&
+                AddonManager.TryGetNetworkedAddon(addon.Identifier, addon.Version, out _)))) {
+            serverInfo.ConnectionResult = ServerConnectionResult.RejectedOther;
+            serverInfo.ConnectionRejectedMessage = "HybridCoop requires the same build on both players and supports two players.";
+            return;
+        }
+
         // The client could not read data of addons that it does not have
         netServerClient.UpdateManager.AddonIds = sharedAddonIds;
 
@@ -1963,12 +1987,13 @@ internal abstract class ServerManager : IServerManager {
         }
 
         serverInfo.ServerSettingsUpdate = new ServerSettingsUpdate {
-            ServerSettings = InternalServerSettings
+            ServerSettings = GetEffectiveServerSettings()
         };
 
         serverInfo.FullSynchronisation = FullSynchronisation;
         serverInfo.OwnBosses = OwnBosses;
         serverInfo.ShareSaves = ShareSaves;
+        serverInfo.IsHybridRoom = IsHybridRoom;
         
         // Construct the player info to send to the new client in the server info
         var playerInfo = new List<(ushort, string)>();
@@ -2376,7 +2401,7 @@ internal abstract class ServerManager : IServerManager {
             Logger.Info("  Player is not authorized");
             
             SendMessage(id, "Only the host can change Game Rules. They can allow you to in their pause menu.");
-            _netServer.GetUpdateManagerForClient(id)?.UpdateServerSettings(InternalServerSettings);
+            _netServer.GetUpdateManagerForClient(id)?.UpdateServerSettings(GetEffectiveServerSettings());
             
             return;
         }

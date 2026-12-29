@@ -1,0 +1,558 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using EasyHKMP.HybridCoop.Core;
+using GlobalEnums;
+using Hkmp.Game;
+using Hkmp.Game.Client.Room;
+using Hkmp.Game.Client.Save;
+using HutongGames.PlayMaker;
+using Modding;
+using UnityEngine;
+using UnitySceneManager = UnityEngine.SceneManagement.SceneManager;
+
+namespace EasyHKMP.HybridCoop.Exploration
+{
+    public enum SyncPayloadKind : byte
+    {
+        PlayerBool, PlayerInt, ScenePersistentBool, UniquePickupId,
+        ShopPurchaseRequest, ShopPurchaseConfirm, ShopPurchaseReject, ShopPurchaseCommit, ShopPurchaseAbort,
+        ShopPurchaseCompleted
+    }
+
+    public class ItemFlagSyncManager
+    {
+        private const int MaxKeyLength = 380;
+        private const int MaxPendingChanges = 2048;
+        private const int ChangesPerBatch = 8;
+        private const float BatchInterval = 0.08f;
+        private static readonly HashSet<string> ProgressBools = new(StringComparer.Ordinal)
+        {
+            "canDash", "canWallJump", "canSuperDash", "canShadowDash", "hasSpell", "hasNailArt", "hasAllNailArts",
+            "lurienDefeated", "hegemolDefeated", "monomonDefeated", "openedPalaceGrounds", "hasMenderKey",
+            "hasWaterwaysKey", "hasSpaKey", "whitePalaceOrb_1", "whitePalaceOrb_2", "whitePalaceOrb_3",
+            "whitePalace05_lever", "whitePalaceMidWarp", "whitePalaceSecretRoomVisited",
+            "crossroadsMawlekWall", "dungDefenderWallBroken", "waterwaysGate", "deepnestWall", "oneWayArchive",
+            "openedCityGate", "openedRestingGrounds02", "openedGardensStagStation"
+        };
+        private static readonly string[] CountedPickups =
+        {
+            SharedItemTable.HeartPieces, SharedItemTable.VesselFragments, "simpleKeys", "charmSlots"
+        };
+
+        private readonly IHybridTransport _transport;
+        private readonly HybridPacketRouter _router;
+        private bool _isApplyingRemoteSync;
+        private readonly Dictionary<string, int> _pickupRewards = new(StringComparer.Ordinal);
+        private readonly Queue<(SyncPayloadKind Kind, string Key, int Value)> _pendingChanges = new();
+        private readonly Queue<(SyncPayloadKind Kind, string Key, int Value)> _snapshotToSend = new();
+        private readonly SaveChanges _saveChanges = new();
+        private float _nextBatch;
+
+        public readonly HashSet<string> CollectedUniquePickups = new(StringComparer.Ordinal);
+        public readonly HashSet<string> SharedBoolFlags = new(StringComparer.Ordinal);
+        public readonly HashSet<string> SharedSceneFlags = new(StringComparer.Ordinal);
+        public readonly Dictionary<string, int> SharedIntFlags = new(StringComparer.Ordinal);
+
+        internal event Action<SyncPayloadKind, string, ushort, int> OnShopPurchasePacket;
+        internal Func<string, bool> IsLocalShopPurchase;
+
+        public ItemFlagSyncManager(IHybridTransport transport, HybridPacketRouter router)
+        {
+            _transport = transport;
+            _router = router;
+            _router.RegisterHandler(HybridPacketId.ItemFlagSync, HandleSyncPacket);
+            ModHooks.SetPlayerBoolHook += OnSetPlayerBool;
+            ModHooks.SetPlayerIntHook += OnSetPlayerInt;
+            ModHooks.HeroUpdateHook += OnHeroUpdate;
+            On.HeroController.TakeGeo += OnTakeGeo;
+            On.SceneData.SaveMyState_PersistentBoolData += OnSaveSceneBool;
+            transport.OnPartnerDisconnected += OnPartnerDisconnect;
+        }
+
+        private bool HasCoopSlot => _transport is not EasyHKMPTransportAdapter
+            || HybridCoopManager.Instance?.SaveManager?.HasLoadedSlot == true;
+
+        private bool CanApplyProgress => _transport is not EasyHKMPTransportAdapter
+            || (HasCoopSlot && GameManager.UnsafeInstance && GameManager.instance.gameState == GameState.PLAYING
+                && !GameManager.instance.IsInSceneTransition);
+
+        private bool CanTrackProgress => HasCoopSlot && (_transport is EasyHKMPTransportAdapter adapter
+            ? adapter.ClientManager.IsHybridRoom : _transport.IsConnected);
+
+        private void OnTakeGeo(On.HeroController.orig_TakeGeo orig, HeroController self, int amount)
+        {
+            // Some stock or toll FSMs use this method as a side effect when refreshed.
+            if (!_isApplyingRemoteSync)
+                orig(self, amount);
+        }
+
+        private bool OnSetPlayerBool(string name, bool value)
+        {
+            if (!_isApplyingRemoteSync && CanTrackProgress && value && IsSyncedBoolKey(name)
+                && IsLocalShopPurchase?.Invoke(name) != true && SharedBoolFlags.Add(name))
+            {
+                SendFlag(SyncPayloadKind.PlayerBool, name, 1);
+            }
+            return value;
+        }
+
+        private int OnSetPlayerInt(string name, int value)
+        {
+            if (_isApplyingRemoteSync && name == "geo" && PlayerData.instance != null)
+                return PlayerData.instance.GetIntInternal(name);
+
+            if (_isApplyingRemoteSync || !CanTrackProgress || PlayerData.instance == null)
+                return value;
+
+            if (IsSyncedInt(name, value))
+            {
+                if (!SharedIntFlags.TryGetValue(name, out int old) || value > old)
+                {
+                    SharedIntFlags[name] = value;
+                    SendFlag(SyncPayloadKind.PlayerInt, name, value);
+                }
+                return value;
+            }
+
+            int reward = Array.IndexOf(CountedPickups, name);
+            if (reward < 0)
+                return value;
+
+            int current = PlayerData.instance.GetIntInternal(name);
+            if (value != current + 1)
+                return value;
+
+            var fsm = FsmExecutionStack.ExecutingFsm?.FsmComponent;
+            var item = fsm ? fsm.GetComponentInParent<PersistentBoolItem>() : null;
+            if (!item)
+                return value;
+
+            PersistentItemKey key = PersistentItemKey.Of(item).GetCurrent();
+            if (!IsKnownPickup(key, reward))
+                return value;
+
+            string id = key.SceneName + "|" + key.Id;
+            if (!CollectedUniquePickups.Add(id))
+                return current;
+
+            _pickupRewards[id] = reward;
+            SendFlag(SyncPayloadKind.UniquePickupId, id, reward);
+            return value;
+        }
+
+        private void OnSaveSceneBool(On.SceneData.orig_SaveMyState_PersistentBoolData orig,
+            SceneData self, PersistentBoolData data)
+        {
+            orig(self, data);
+            if (_isApplyingRemoteSync || !CanTrackProgress || data == null
+                || !data.activated || data.semiPersistent)
+                return;
+
+            string encoded = data.sceneName + "|" + data.id;
+            if (TryGetProgressSceneFlag(encoded, out _) && SharedSceneFlags.Add(encoded))
+                SendFlag(SyncPayloadKind.ScenePersistentBool, encoded, 1);
+        }
+
+        public static bool IsSyncedBoolKey(string name)
+        {
+            if (string.IsNullOrEmpty(name))
+                return false;
+
+            return ProgressBools.Contains(name) || SharedItemTable.OneTime.Contains(name)
+                || SharedItemTable.StagStations.ContainsKey(name) || IsShopStockKey(name)
+                || (SaveDataMapping.Instance.PlayerDataVarProperties.TryGetValue(name, out var details)
+                    && details.VarType == "System.Boolean" && details.Sync && details.Enemy && details.Boss
+                    && !name.StartsWith("zote", StringComparison.OrdinalIgnoreCase)
+                    && !name.StartsWith("grimm", StringComparison.OrdinalIgnoreCase));
+        }
+
+        internal static bool IsShopStockKey(string name)
+        {
+            if (string.IsNullOrEmpty(name))
+                return false;
+
+            if (SharedItemTable.Marks.TryGetValue(name, out string reward))
+                return Array.IndexOf(CountedPickups, reward) >= 0;
+
+            return name is "slyNotch1" or "slyNotch2" or "salubraBlessing" or "hasLantern" or "hasQuill"
+                || SharedItemTable.AreaMaps.ContainsKey(name) || Array.IndexOf(SharedItemTable.PinsAndMarkers, name) >= 0
+                || (name.StartsWith("gotCharm_", StringComparison.Ordinal) && SharedItemTable.OneTime.Contains(name))
+                || (name.StartsWith("bought", StringComparison.Ordinal)
+                    && SaveDataMapping.Instance.PlayerDataVarProperties.TryGetValue(name, out var details)
+                    && details.VarType == "System.Boolean" && !details.Enemy);
+        }
+
+        private static bool IsSyncedInt(string name, int value) => name switch
+        {
+            "fireballLevel" or "quakeLevel" or "screamLevel" => value is >= 1 and <= 2,
+            "royalCharmState" => value == 4,
+            _ => false
+        };
+
+        private static bool TryGetSceneKey(string encoded, out PersistentItemKey key)
+        {
+            key = null;
+            int separator = encoded.IndexOf('|');
+            if (separator <= 0 || separator >= encoded.Length - 1)
+                return false;
+            key = new PersistentItemKey
+            {
+                SceneName = encoded.Substring(0, separator),
+                Id = encoded.Substring(separator + 1)
+            }.GetCurrent();
+            return true;
+        }
+
+        private static bool TryGetProgressSceneFlag(string encoded, out PersistentItemKey key) =>
+            TryGetSceneKey(encoded, out key)
+                && SaveDataMapping.Instance.PersistentBoolVarProperties.TryGetValue(key, out var properties)
+                && properties.Sync && (!properties.Enemy || properties.Boss) && !properties.Reset
+                && !SharedItemTable.IsItem(key.Id)
+                && key.Id.IndexOf("Chest", StringComparison.OrdinalIgnoreCase) < 0
+                && key.Id.IndexOf("Geo", StringComparison.OrdinalIgnoreCase) < 0;
+
+        private static bool IsKnownPickup(PersistentItemKey key, int reward) =>
+            reward >= 0 && reward < CountedPickups.Length
+            && SharedItemTable.CanHold(key.Id, CountedPickups[reward], 1)
+            && SaveDataMapping.Instance.PersistentBoolIndices.TryGetValue(key, out _);
+
+        public void SendFlag(SyncPayloadKind kind, string key, int intValue)
+        {
+            if (string.IsNullOrEmpty(key) || key.Length > MaxKeyLength)
+                return;
+
+            using var stream = new MemoryStream();
+            using var writer = new BinaryWriter(stream);
+            writer.Write((byte)kind);
+            writer.Write(key);
+            writer.Write(intValue);
+            _router.SendReliable(HybridPacketId.ItemFlagSync, stream.ToArray());
+        }
+
+        private void HandleSyncPacket(ushort senderId, byte[] payload)
+        {
+            if (!_transport.IsConnected || senderId != _transport.PartnerPlayerId || payload.Length < 7)
+                return;
+
+            using var stream = new MemoryStream(payload);
+            using var reader = new BinaryReader(stream);
+            var kind = (SyncPayloadKind)reader.ReadByte();
+            string key = reader.ReadString();
+            int value = reader.ReadInt32();
+            if (key.Length == 0 || key.Length > MaxKeyLength || stream.Position != stream.Length)
+                return;
+
+            if (kind is >= SyncPayloadKind.ShopPurchaseRequest and <= SyncPayloadKind.ShopPurchaseCompleted)
+            {
+                if (IsShopStockKey(key))
+                    OnShopPurchasePacket?.Invoke(kind, key, senderId, value);
+                return;
+            }
+
+            if (!CanApplyProgress)
+            {
+                QueueChange(kind, key, value);
+                return;
+            }
+            ApplyProgressPacket(kind, key, value);
+        }
+
+        private void ApplyProgressPacket(SyncPayloadKind kind, string key, int value)
+        {
+            ApplyRemote(() =>
+            {
+                switch (kind)
+                {
+                    case SyncPayloadKind.PlayerBool when value == 1 && IsSyncedBoolKey(key):
+                        ApplyBool(key, true);
+                        break;
+                    case SyncPayloadKind.PlayerInt when IsSyncedInt(key, value):
+                        ApplyInt(key, value);
+                        break;
+                    case SyncPayloadKind.ScenePersistentBool when value == 1 && TryGetProgressSceneFlag(key, out var scene):
+                        if (SharedSceneFlags.Add(key))
+                            ApplySceneFlag(scene, false);
+                        break;
+                    case SyncPayloadKind.UniquePickupId when TryGetSceneKey(key, out var pickup) && IsKnownPickup(pickup, value):
+                        if (CollectedUniquePickups.Add(key))
+                        {
+                            _pickupRewards[key] = value;
+                            ApplySceneFlag(pickup, true);
+                            AddCounter(CountedPickups[value]);
+                        }
+                        break;
+                }
+            });
+        }
+
+        internal void ApplyShopPurchase(string key, bool grantReward)
+        {
+            if (grantReward && !CanApplyProgress)
+                QueueChange(SyncPayloadKind.PlayerBool, key, 1);
+            else
+                ApplyRemote(() => ApplyBool(key, grantReward));
+        }
+
+        private void QueueChange(SyncPayloadKind kind, string key, int value)
+        {
+            if (_pendingChanges.Count == MaxPendingChanges)
+                _pendingChanges.Dequeue();
+            _pendingChanges.Enqueue((kind, key, value));
+        }
+
+        public void FlushPendingProgress()
+        {
+            if (_pendingChanges.Count == 0 || !CanApplyProgress)
+                return;
+            while (_pendingChanges.Count > 0)
+            {
+                var pending = _pendingChanges.Dequeue();
+                ApplyProgressPacket(pending.Kind, pending.Key, pending.Value);
+            }
+        }
+
+        public void RestoreProgress(IEnumerable<string> flags, IEnumerable<string> pickups,
+            IDictionary<string, int> ints = null, IEnumerable<string> scenes = null)
+        {
+            ApplyRemote(() =>
+            {
+                foreach (string flag in flags ?? Array.Empty<string>())
+                    if (IsSyncedBoolKey(flag)) ApplyBool(flag, false);
+
+                foreach (string pickup in pickups ?? Array.Empty<string>())
+                {
+                    if (string.IsNullOrEmpty(pickup) || !TryGetSceneKey(pickup, out var item))
+                        continue;
+                    for (int reward = 0; reward < CountedPickups.Length; reward++)
+                    {
+                        if (!IsKnownPickup(item, reward))
+                            continue;
+                        CollectedUniquePickups.Add(pickup);
+                        _pickupRewards[pickup] = reward;
+                        ApplySceneFlag(item, true);
+                        break;
+                    }
+                }
+
+                if (ints != null)
+                    foreach (var entry in ints)
+                        if (IsSyncedInt(entry.Key, entry.Value)) ApplyInt(entry.Key, entry.Value);
+                foreach (string flag in scenes ?? Array.Empty<string>())
+                {
+                    if (string.IsNullOrEmpty(flag) || !TryGetProgressSceneFlag(flag, out var item))
+                        continue;
+                    SharedSceneFlags.Add(flag);
+                    ApplySceneFlag(item, false);
+                }
+            });
+        }
+
+        public void ResendProgress()
+        {
+            _snapshotToSend.Clear();
+            _nextBatch = 0f;
+            foreach (string flag in SharedBoolFlags)
+                _snapshotToSend.Enqueue((SyncPayloadKind.PlayerBool, flag, 1));
+            foreach (var entry in SharedIntFlags)
+                _snapshotToSend.Enqueue((SyncPayloadKind.PlayerInt, entry.Key, entry.Value));
+            foreach (string flag in SharedSceneFlags)
+                _snapshotToSend.Enqueue((SyncPayloadKind.ScenePersistentBool, flag, 1));
+            foreach (var entry in _pickupRewards)
+                _snapshotToSend.Enqueue((SyncPayloadKind.UniquePickupId, entry.Key, entry.Value));
+        }
+
+        private void OnHeroUpdate()
+        {
+            FlushPendingProgress();
+            if (_snapshotToSend.Count == 0 || !_transport.IsConnected || Time.unscaledTime < _nextBatch)
+                return;
+
+            _nextBatch = Time.unscaledTime + BatchInterval;
+            for (int i = 0; i < ChangesPerBatch && _snapshotToSend.Count != 0; i++)
+            {
+                var change = _snapshotToSend.Dequeue();
+                SendFlag(change.Kind, change.Key, change.Value);
+            }
+        }
+
+        public void ResetProgress()
+        {
+            SharedBoolFlags.Clear();
+            SharedIntFlags.Clear();
+            SharedSceneFlags.Clear();
+            CollectedUniquePickups.Clear();
+            _pickupRewards.Clear();
+            _pendingChanges.Clear();
+            _snapshotToSend.Clear();
+        }
+
+        private void OnPartnerDisconnect(ushort _)
+        {
+            _pendingChanges.Clear();
+            _snapshotToSend.Clear();
+        }
+
+        private void ApplyRemote(Action action)
+        {
+            bool previous = _isApplyingRemoteSync;
+            _isApplyingRemoteSync = true;
+            try { action(); }
+            finally { _isApplyingRemoteSync = previous; }
+        }
+
+        private void ApplyBool(string name, bool grantReward)
+        {
+            SharedBoolFlags.Add(name);
+            var data = PlayerData.instance;
+            if (data == null || data.GetBoolInternal(name))
+                return;
+
+            data.SetBool(name, true);
+            if (DerivedData.AllowedNames.TryGetValue(name, out string allowed))
+                data.SetBool(allowed, true);
+
+            if (name.StartsWith("gotCharm_", StringComparison.Ordinal))
+            {
+                data.SetBoolInternal("newCharm_" + name.Substring("gotCharm_".Length), true);
+                data.hasCharm = true;
+                data.CountCharms();
+            }
+            else if (name is "hasCyclone" or "hasDashSlash" or "hasUpwardSlash")
+            {
+                data.hasNailArt = true;
+                data.hasAllNailArts = data.hasCyclone && data.hasDashSlash && data.hasUpwardSlash;
+            }
+            else if (name == "hasAcidArmour")
+            {
+                PlayMakerFSM.BroadcastEvent("GET ACID ARMOUR");
+            }
+            else if (name == "hasLantern" && HeroController.instance && GameManager.UnsafeInstance)
+            {
+                HeroController.instance.SetDarkness(GameManager.instance.sm ? GameManager.instance.sm.darknessLevel : 0);
+            }
+            else if (SharedItemTable.AreaMaps.ContainsKey(name) || name.StartsWith("hasPin", StringComparison.Ordinal))
+            {
+                bool pin = name.StartsWith("hasPin", StringComparison.Ordinal);
+                if (pin) data.hasPin = true;
+                else data.hasMap = true;
+                var game = GameManager.UnsafeInstance;
+                if (game && game.gameMap && game.gameMap.GetComponent<GameMap>() is { } map)
+                    map.SetupMap(pin);
+            }
+
+            if (GameManager.UnsafeInstance && GameManager.instance.gameState == GameState.PLAYING)
+                _saveChanges.ApplyPlayerDataSaveChange(name);
+
+            if (grantReward && IsShopStockKey(name))
+            {
+                if (SharedItemTable.Marks.TryGetValue(name, out string counter))
+                    AddCounter(counter);
+                else if (name is "slyNotch1" or "slyNotch2")
+                    AddCounter("charmSlots");
+            }
+        }
+
+        private void ApplyInt(string name, int value)
+        {
+            if (!SharedIntFlags.TryGetValue(name, out int previous) || value > previous)
+                SharedIntFlags[name] = value;
+
+            var data = PlayerData.instance;
+            if (data == null || data.GetIntInternal(name) >= value)
+                return;
+
+            data.SetInt(name, value);
+            if (name is "fireballLevel" or "quakeLevel" or "screamLevel")
+                data.hasSpell = true;
+            if (name == "royalCharmState")
+            {
+                data.gotCharm_36 = true;
+                data.charmCost_36 = 0;
+                DerivedData.UpdateVoidHeart();
+            }
+        }
+
+        private void ApplySceneFlag(PersistentItemKey key, bool hidePickup)
+        {
+            SceneData.instance?.SaveMyState(new PersistentBoolData
+            {
+                sceneName = key.SceneName,
+                id = key.Id,
+                activated = true
+            });
+            if (GameManager.GetBaseSceneName(UnitySceneManager.GetActiveScene().name) != key.SceneName)
+                return;
+
+            var activePickup = FsmExecutionStack.ExecutingFsm?.FsmComponent;
+            foreach (var item in UnityEngine.Object.FindObjectsOfType<PersistentBoolItem>())
+            {
+                if (!PersistentItemKey.Of(item).GetCurrent().Equals(key))
+                    continue;
+
+                if (hidePickup)
+                {
+                    if (!activePickup || !activePickup.transform.IsChildOf(item.transform))
+                        item.gameObject.SetActive(false);
+                    continue;
+                }
+
+                var fsm = FSMUtility.FindFSMWithPersistentBool(item.GetComponents<PlayMakerFSM>());
+                var activated = fsm ? fsm.FsmVariables.FindFsmBool("Activated") : null;
+                if (activated != null && !activated.Value && !SaveChanges.SetOff(fsm))
+                    activated.Value = true;
+                else if (item.TryGetComponent<VinePlatform>(out var vine) && !ReflectionHelper.GetField<VinePlatform, bool>(vine, "activated"))
+                    RoomObjects.CutVine(vine);
+                else if (item.TryGetComponent<Breakable>(out var wall) && !ReflectionHelper.GetField<Breakable, bool>(wall, "isBroken"))
+                    wall.Break(70f, 110f, 1f);
+            }
+            if (!hidePickup)
+                _saveChanges.ApplyPersistentValueSaveChange(key);
+        }
+
+        private static void AddCounter(string counter)
+        {
+            var data = PlayerData.instance;
+            if (data == null || Array.IndexOf(CountedPickups, counter) < 0)
+                return;
+
+            data.SetIntInternal(counter, data.GetIntInternal(counter) + 1);
+            if (counter == SharedItemTable.HeartPieces)
+            {
+                data.heartPieceCollected = true;
+                if (data.heartPieces >= 4)
+                {
+                    data.heartPieces -= 4;
+                    if (HeroController.instance) HeroController.instance.AddToMaxHealth(1);
+                    else data.AddToMaxHealth(1);
+                    PlayMakerFSM.BroadcastEvent("MAX HP UP");
+                }
+            }
+            else if (counter == SharedItemTable.VesselFragments)
+            {
+                data.vesselFragmentCollected = true;
+                if (data.vesselFragments >= 3)
+                {
+                    data.vesselFragments -= 3;
+                    if (HeroController.instance) HeroController.instance.AddToMaxMPReserve(33);
+                    else data.AddToMaxMPReserve(33);
+                    PlayMakerFSM.BroadcastEvent("NEW SOUL ORB");
+                }
+            }
+            else if (counter == "charmSlots" && GameManager.UnsafeInstance)
+            {
+                GameManager.instance.RefreshOvercharm();
+            }
+        }
+
+        public void Dispose()
+        {
+            ModHooks.SetPlayerBoolHook -= OnSetPlayerBool;
+            ModHooks.SetPlayerIntHook -= OnSetPlayerInt;
+            ModHooks.HeroUpdateHook -= OnHeroUpdate;
+            On.HeroController.TakeGeo -= OnTakeGeo;
+            On.SceneData.SaveMyState_PersistentBoolData -= OnSaveSceneBool;
+            _transport.OnPartnerDisconnected -= OnPartnerDisconnect;
+        }
+    }
+}

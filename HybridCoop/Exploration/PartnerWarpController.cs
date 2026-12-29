@@ -1,0 +1,432 @@
+using System;
+using System.IO;
+using EasyHKMP.HybridCoop.Core;
+using EasyHKMP.HybridCoop.Infra;
+using GlobalEnums;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnitySceneManager = UnityEngine.SceneManagement.SceneManager;
+
+namespace EasyHKMP.HybridCoop.Exploration
+{
+    public enum WarpPacketType : byte
+    {
+        SafetyQuery, SafetyResponse, ConfirmQuery, ConfirmResponse, PartnerPosition, PartnerShade
+    }
+
+    public class PartnerWarpController : MonoBehaviour
+    {
+        private const float ChannelDuration = 1.2f;
+        private const float ReplyTimeout = 3f;
+        private const float LoadTimeout = 15f;
+        private const float PositionInterval = 0.2f;
+        private const int WarpSoulCost = 33;
+        private const string WarpEntry = "dreamGate";
+
+        private IHybridTransport _transport;
+        private HybridPacketRouter _router;
+        private HostConfigSettings _config;
+        private WarpPhase _phase;
+        private uint _requestId;
+        private int _originScene;
+        private float _deadline;
+        private float _toastDeadline;
+        private string _statusToast;
+        private float _nextPosition;
+        private string _lastShadeScene;
+        private Vector2 _lastShadePosition;
+        private GameManager _destGame;
+        private string _destScene;
+        private Vector2 _destPosition;
+
+        public void Initialize(IHybridTransport transport, HybridPacketRouter router, HostConfigSettings config)
+        {
+            _transport = transport;
+            _router = router;
+            _config = config;
+            _router.RegisterHandler(HybridPacketId.PartnerWarp, HandleWarpPacket);
+            On.HeroController.TakeDamage += OnHeroTakeDamage;
+            On.GameManager.FindEntryPoint += OnFindEntryPoint;
+            _transport.OnPartnerDisconnected += OnPartnerDisconnect;
+        }
+
+        private void Update()
+        {
+            if (_transport == null)
+                return;
+
+            if (_phase == WarpPhase.Loading)
+            {
+                if (Time.unscaledTime >= _deadline)
+                    Cancel("워프가 완료되지 않았습니다.");
+            }
+            else if (_transport.IsConnected && HeroController.instance)
+            {
+                UpdateChannel();
+            }
+
+            if (_transport.IsConnected && Time.unscaledTime >= _nextPosition)
+            {
+                _nextPosition = Time.unscaledTime + PositionInterval;
+                PublishPosition();
+            }
+        }
+
+        private void UpdateChannel()
+        {
+            var game = GameManager.UnsafeInstance;
+            bool canWarp = CanWarp(game, HeroController.instance, false);
+            bool held = Input.GetKey(_config.WarpKey);
+            if (_phase != WarpPhase.Idle)
+            {
+                if (!held || !canWarp || UnitySceneManager.GetActiveScene().handle != _originScene
+                    || HasCancelInput(game.inputHandler?.inputActions))
+                {
+                    Cancel("워프가 취소되었습니다.");
+                    return;
+                }
+
+                if (Time.unscaledTime < _deadline)
+                    return;
+
+                if (_phase == WarpPhase.Channeling)
+                {
+                    _phase = WarpPhase.AwaitingConfirm;
+                    _deadline = Time.unscaledTime + ReplyTimeout;
+                    SendQuery(WarpPacketType.ConfirmQuery);
+                }
+                else
+                {
+                    Cancel("파트너의 응답이 없어 워프가 취소되었습니다.");
+                }
+                return;
+            }
+
+            if (!Input.GetKeyDown(_config.WarpKey) || !canWarp)
+                return;
+            if (PlayerData.instance == null || PlayerData.instance.MPCharge < WarpSoulCost)
+            {
+                Notify("영혼이 부족합니다 (필요: 33).");
+                return;
+            }
+
+            unchecked { _requestId++; }
+            _originScene = UnitySceneManager.GetActiveScene().handle;
+            _phase = WarpPhase.AwaitingStart;
+            _deadline = Time.unscaledTime + ReplyTimeout;
+            SendQuery(WarpPacketType.SafetyQuery);
+        }
+
+        private static bool HasCancelInput(HeroActions actions) =>
+            actions != null && (actions.moveVector.Value.sqrMagnitude > 0.04f || actions.attack.WasPressed
+                || actions.jump.WasPressed || actions.dash.WasPressed || actions.superDash.WasPressed
+                || actions.dreamNail.WasPressed || actions.cast.WasPressed || actions.quickCast.WasPressed
+                || actions.focus.WasPressed);
+
+        private void OnHeroTakeDamage(On.HeroController.orig_TakeDamage orig, HeroController self,
+            GameObject source, CollisionSide side, int damage, int hazard)
+        {
+            if (_phase is WarpPhase.AwaitingStart or WarpPhase.Channeling or WarpPhase.AwaitingConfirm
+                && (damage > 0 || hazard > (int)HazardType.NON_HAZARD))
+                Cancel("피격으로 인해 워프가 취소되었습니다.");
+            orig(self, source, side, damage, hazard);
+        }
+
+        private static bool CanWarp(GameManager game, HeroController hero, bool requireGrounded)
+        {
+            if (!game || !hero || game.gameState != GameState.PLAYING || game.IsInSceneTransition
+                || game.isPaused || hero.controlReqlinquished || !game.IsGameplayScene()
+                || BossArenaDetector.IsReviveRuleScene() || HybridCoopManager.Instance?.Downed?.IsDowned == true)
+                return false;
+
+            var state = hero.cState;
+            return !state.dead && !state.transitioning && !state.inAcid && !state.swimming
+                && !state.hazardDeath && !state.hazardRespawning
+                && (!requireGrounded || state.onGround);
+        }
+
+        private void SendQuery(WarpPacketType type) => Send(type, writer => writer.Write(_requestId));
+
+        private void SendSafetyResponse(WarpPacketType type, uint request)
+        {
+            var hero = HeroController.instance;
+            bool safe = CanWarp(GameManager.UnsafeInstance, hero, true);
+            Send(type, writer =>
+            {
+                writer.Write(request);
+                writer.Write(safe);
+                if (safe)
+                {
+                    writer.Write(UnitySceneManager.GetActiveScene().name);
+                    WritePosition(writer, hero.transform.position);
+                }
+            });
+        }
+
+        private void PublishPosition()
+        {
+            var hero = HeroController.instance;
+            var game = GameManager.UnsafeInstance;
+            if (!hero || !game || game.IsInSceneTransition || !game.IsGameplayScene())
+                return;
+            if (_transport is EasyHKMPTransportAdapter && HybridCoopManager.Instance?.SaveManager?.HasLoadedSlot != true)
+                return;
+
+            bool grounded = hero.cState.onGround && !hero.cState.inAcid && !hero.cState.hazardDeath && !hero.cState.hazardRespawning;
+            var map = HybridCoopManager.Instance?.MapPins;
+            string scene = UnitySceneManager.GetActiveScene().name;
+            Vector2 position = hero.transform.position;
+            Vector2? mapPosition = map?.GetLocalMapPosition(game, scene, position);
+            Send(WarpPacketType.PartnerPosition, writer =>
+            {
+                writer.Write(scene);
+                WritePosition(writer, position);
+                writer.Write(grounded);
+                writer.Write(mapPosition.HasValue);
+                if (mapPosition.HasValue)
+                    WritePosition(writer, mapPosition.Value);
+            }, false);
+
+            var data = PlayerData.instance;
+            if (data == null || string.IsNullOrEmpty(data.shadeScene))
+                return;
+            var shade = new Vector2(data.shadePositionX, data.shadePositionY);
+            if (_lastShadeScene == data.shadeScene && _lastShadePosition == shade)
+                return;
+            _lastShadeScene = data.shadeScene;
+            _lastShadePosition = shade;
+            var shadeMap = (Vector2)data.shadeMapPos;
+            Vector2? projectedShade = ValidMapPoint(shadeMap) ? shadeMap : map?.GetLocalMapPosition(game, data.shadeScene, shade);
+            Send(WarpPacketType.PartnerShade, writer =>
+            {
+                writer.Write(data.shadeScene);
+                WritePosition(writer, shade);
+                writer.Write(projectedShade.HasValue);
+                if (projectedShade.HasValue)
+                    WritePosition(writer, projectedShade.Value);
+            });
+        }
+
+        private void HandleWarpPacket(ushort sender, byte[] payload)
+        {
+            if (!_transport.IsConnected || sender != _transport.PartnerPlayerId || payload.Length < 1)
+                return;
+
+            using var buffer = new MemoryStream(payload);
+            using var reader = new BinaryReader(buffer);
+            var type = (WarpPacketType)reader.ReadByte();
+            if (type is WarpPacketType.PartnerPosition or WarpPacketType.PartnerShade)
+            {
+                HandleLocation(type, reader);
+                return;
+            }
+
+            uint request = reader.ReadUInt32();
+            if (type is WarpPacketType.SafetyQuery or WarpPacketType.ConfirmQuery)
+            {
+                if (buffer.Position == buffer.Length)
+                    SendSafetyResponse(type == WarpPacketType.SafetyQuery ? WarpPacketType.SafetyResponse
+                        : WarpPacketType.ConfirmResponse, request);
+                return;
+            }
+
+            bool start = type == WarpPacketType.SafetyResponse && _phase == WarpPhase.AwaitingStart;
+            bool finish = type == WarpPacketType.ConfirmResponse && _phase == WarpPhase.AwaitingConfirm;
+            if (request != _requestId || (!start && !finish))
+                return;
+            if (!reader.ReadBoolean())
+            {
+                Cancel("파트너가 안전 지대에 있지 않습니다.");
+                return;
+            }
+
+            string scene = reader.ReadString();
+            Vector2 position = ReadPosition(reader);
+            var game = GameManager.UnsafeInstance;
+            if (buffer.Position != buffer.Length || scene.Length is 0 or > 80 || !ValidWorldPoint(position)
+                || !Application.CanStreamedLevelBeLoaded(scene) || Hkmp.Util.SceneUtil.IsNonGameplayScene(scene)
+                || !Input.GetKey(_config.WarpKey) || !CanWarp(game, HeroController.instance, false)
+                || UnitySceneManager.GetActiveScene().handle != _originScene
+                || HasCancelInput(game.inputHandler?.inputActions) || Time.unscaledTime >= _deadline)
+            {
+                Cancel("워프가 취소되었습니다.");
+                return;
+            }
+
+            if (start)
+            {
+                _phase = WarpPhase.Channeling;
+                _deadline = Time.unscaledTime + ChannelDuration;
+            }
+            else
+            {
+                ExecuteWarp(game, scene, position);
+            }
+        }
+
+        private void HandleLocation(WarpPacketType type, BinaryReader reader)
+        {
+            string scene = reader.ReadString();
+            Vector2 position = ReadPosition(reader);
+            bool grounded = type == WarpPacketType.PartnerPosition && reader.ReadBoolean();
+            Vector2? projected = reader.ReadBoolean() ? ReadPosition(reader) : (Vector2?)null;
+            if (reader.BaseStream.Position != reader.BaseStream.Length || scene.Length is 0 or > 80
+                || !ValidWorldPoint(position) || (projected.HasValue && !ValidMapPoint(projected.Value)))
+                return;
+
+            var map = HybridCoopManager.Instance?.MapPins;
+            if (type == WarpPacketType.PartnerPosition)
+                map?.UpdatePartnerTransform(scene, position, grounded, projected);
+            else
+                map?.UpdatePartnerShade(scene, position, projected);
+        }
+
+        private void ExecuteWarp(GameManager game, string scene, Vector2 position)
+        {
+            var hero = HeroController.instance;
+            if (!hero || PlayerData.instance == null || PlayerData.instance.MPCharge < WarpSoulCost)
+            {
+                Cancel("영혼이 부족합니다 (필요: 33).");
+                return;
+            }
+
+            if (UnitySceneManager.GetActiveScene().name == scene)
+            {
+                PlaceHero(hero, position);
+                hero.TakeMP(WarpSoulCost);
+                Cancel(null);
+                return;
+            }
+
+            _destGame = game;
+            _destScene = scene;
+            _destPosition = position;
+            _phase = WarpPhase.Loading;
+            _deadline = Time.unscaledTime + LoadTimeout;
+            game.OnFinishedEnteringScene += OnFinishedEntering;
+            try
+            {
+                game.BeginSceneTransition(new GameManager.SceneLoadInfo
+                {
+                    SceneName = scene,
+                    EntryGateName = WarpEntry,
+                    WaitForSceneTransitionCameraFade = true
+                });
+            }
+            catch (Exception e)
+            {
+                Modding.Logger.LogWarn("[HybridCoop] Partner warp transition failed: " + e.Message);
+                Cancel("워프가 완료되지 않았습니다.");
+            }
+        }
+
+        private Vector2? OnFindEntryPoint(On.GameManager.orig_FindEntryPoint orig, GameManager self, string name, Scene scene)
+        {
+            if (_phase == WarpPhase.Loading && self == _destGame && name == WarpEntry
+                && (scene.IsValid() ? scene.name == _destScene
+                    : UnitySceneManager.GetActiveScene().name == _destScene || self.nextSceneName == _destScene))
+                return _destPosition;
+
+            return orig(self, name, scene);
+        }
+
+        private void OnFinishedEntering()
+        {
+            if (_phase != WarpPhase.Loading || UnitySceneManager.GetActiveScene().name != _destScene)
+                return;
+
+            var hero = HeroController.instance;
+            if (hero && PlayerData.instance?.MPCharge >= WarpSoulCost)
+            {
+                PlaceHero(hero, _destPosition);
+                hero.TakeMP(WarpSoulCost);
+            }
+            Cancel(null);
+        }
+
+        private static void PlaceHero(HeroController hero, Vector2 position)
+        {
+            hero.transform.position = new Vector3(position.x, position.y, hero.transform.position.z);
+            if (hero.TryGetComponent<Rigidbody2D>(out var body))
+            {
+                body.position = position;
+#if GAME_12620
+                body.linearVelocity = Vector2.zero;
+#else
+                body.velocity = Vector2.zero;
+#endif
+            }
+        }
+
+        private void Send(WarpPacketType type, Action<BinaryWriter> write, bool reliable = true)
+        {
+            using var buffer = new MemoryStream();
+            using var writer = new BinaryWriter(buffer);
+            writer.Write((byte)type);
+            write(writer);
+            if (reliable) _router.SendReliable(HybridPacketId.PartnerWarp, buffer.ToArray());
+            else _router.SendUnreliable(HybridPacketId.PartnerWarp, buffer.ToArray());
+        }
+
+        private static void WritePosition(BinaryWriter writer, Vector2 position)
+        {
+            writer.Write(position.x);
+            writer.Write(position.y);
+        }
+
+        private static Vector2 ReadPosition(BinaryReader reader) => new(reader.ReadSingle(), reader.ReadSingle());
+
+        private static bool ValidWorldPoint(Vector2 point) => Mathf.Abs(point.x) < 10000f && Mathf.Abs(point.y) < 10000f;
+        private static bool ValidMapPoint(Vector2 point) => Mathf.Abs(point.x) < 200f && Mathf.Abs(point.y) < 200f;
+
+        private void OnPartnerDisconnect(ushort _)
+        {
+            if (_phase != WarpPhase.Loading)
+                Cancel(null);
+            _lastShadeScene = null;
+            _nextPosition = 0f;
+        }
+
+        private void Cancel(string reason)
+        {
+            if (_destGame)
+                _destGame.OnFinishedEnteringScene -= OnFinishedEntering;
+            _destGame = null;
+            _destScene = null;
+            _phase = WarpPhase.Idle;
+            if (!string.IsNullOrEmpty(reason))
+                Notify(reason);
+        }
+
+        private void Notify(string reason)
+        {
+            _statusToast = reason;
+            _toastDeadline = Time.unscaledTime + 2.5f;
+        }
+
+        private void OnGUI()
+        {
+            if (_phase is WarpPhase.Channeling or WarpPhase.AwaitingConfirm)
+            {
+                float progress = _phase == WarpPhase.Channeling ? Mathf.Clamp01(1 - (_deadline - Time.unscaledTime) / ChannelDuration) : 1;
+                GUI.Box(new Rect(Screen.width / 2f - 100f, Screen.height - 90f, 200f, 32f),
+                    $"파트너에게 워프 중... {(int)(100 * progress)}%");
+            }
+            else if (Time.unscaledTime < _toastDeadline)
+            {
+                GUI.Box(new Rect(Screen.width / 2f - 150f, Screen.height - 90f, 300f, 32f), _statusToast);
+            }
+        }
+
+        private void OnDestroy()
+        {
+            On.HeroController.TakeDamage -= OnHeroTakeDamage;
+            On.GameManager.FindEntryPoint -= OnFindEntryPoint;
+            if (_transport != null)
+                _transport.OnPartnerDisconnected -= OnPartnerDisconnect;
+            Cancel(null);
+        }
+
+        private enum WarpPhase : byte { Idle, AwaitingStart, Channeling, AwaitingConfirm, Loading }
+    }
+}

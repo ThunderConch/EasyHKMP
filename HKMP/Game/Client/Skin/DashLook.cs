@@ -113,6 +113,7 @@ internal class DashLook {
         var look = Get(playerObject);
         look?.CreateTextures();
         SetColors(effect, effect.name.Replace("(Clone)", ""), look);
+        EasyHKMP.HybridCoop.BossInstance.VisualClarityPatcher.ApplyPartnerEffect(effect, playerObject);
     }
 
     /// <summary>

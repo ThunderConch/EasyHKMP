@@ -531,9 +531,9 @@ internal class ConnectInterface {
         y -= TextHeight + Spacing;
 
         if (_hasSteam) {
-            y = CreateStartButton(_hostPage, y, "My Steam friends", () => HostOverSteam(HostMode.SteamFriends), out var button);
+            y = CreateStartButton(_hostPage, y, "HybridCoop with Steam friends", () => HostOverSteam(HostMode.SteamFriends), out var button);
             _firstItems[_hostPage] = button;
-            y = CreateStartButton(_hostPage, y, "Only people I invite", () => HostOverSteam(HostMode.CodeOnly), out _);
+            y = CreateStartButton(_hostPage, y, "HybridCoop by invite", () => HostOverSteam(HostMode.CodeOnly), out _);
             y = CreateStartButton(_hostPage, y, "People without Steam too", HostOverInternet, out _);
         } else {
             y = CreateStartButton(_hostPage, y, "Anyone with my code", HostOverInternet, out var button);

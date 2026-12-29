@@ -5,6 +5,7 @@ using Mono.Cecil.Cil;
 using MonoMod.Cil;
 using MonoMod.Utils;
 using UnityEngine;
+using EasyHKMP.HybridCoop.Core;
 using Logger = Hkmp.Logging.Logger;
 
 namespace Hkmp.Game.Client.Entity;
@@ -53,6 +54,9 @@ internal class BossHealth {
         EntityType.HiveKnight,
         EntityType.Oro, EntityType.Mato, EntityType.Sheo, EntityType.Sly
     ];
+
+    internal static bool IsBossObject(GameObject gameObject) =>
+        gameObject && EntityRegistry.TryGetEntry(gameObject, out var entry) && Bosses.Contains(entry.Type);
 
     /// <summary>
     /// Whether the host turned this on.
@@ -150,15 +154,26 @@ internal class BossHealth {
     /// Divide the damage for a boss by how much more health it should have.
     /// </summary>
     private int Divide(int damage, HealthManager healthManager) {
-        if (damage <= 0 || !healthManager || !IsOn.Invoke() ||
+        if (damage <= 0 || !healthManager || !OwnBosses.IsHybrid && !IsOn.Invoke() ||
             _getSimulatedType.Invoke(healthManager.gameObject) is not { } type || !Bosses.Contains(type)) {
+            return damage;
+        }
+
+        var playerCount = _countPlayers.Invoke();
+        var multiplier = OwnBosses.IsHybrid
+            ? (playerCount > 1 && HybridCoopManager.Instance is { } coop && coop.Transport.IsConnected
+                ? Mathf.Clamp(coop.HostConfig.BossHpMultiplier, 1f, 3f)
+                : 1f)
+            : 1f + HealthPerPlayer * (playerCount - 1);
+        if (OwnBosses.IsHybrid && multiplier == 1f) {
+            _remainders.Remove(healthManager);
             return damage;
         }
 
         _remainders.TryGetValue(healthManager, out var remainder);
 
         // A little more, because adding up thirds or so may end just below the next whole number
-        var total = remainder + damage / (1f + HealthPerPlayer * (_countPlayers.Invoke() - 1));
+        var total = remainder + damage / multiplier;
         var loss = Mathf.FloorToInt(total + 0.001f);
         _remainders[healthManager] = Mathf.Max(0f, total - loss);
         return loss;
