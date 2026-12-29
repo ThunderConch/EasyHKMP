@@ -174,6 +174,7 @@ namespace EasyHKMP.HybridCoop.Revive
                     if (packet.TargetPlayerId != _transport.LocalPlayerId || !IsDowned || IsPartnerDowned ||
                         packet.Episode != _episode || !HeroController.instance) return;
 
+                    HybridCoopManager.Instance?.ReviveUI?.Rattle(false);
                     if (--RemainingHits == 0) Revive(HeroController.instance);
                     else SendLocalState(ReviveEventType.DownedProgress);
                     break;
@@ -187,6 +188,7 @@ namespace EasyHKMP.HybridCoop.Revive
                     int acceptedHits = PartnerRemainingHits - packet.RemainingHits;
                     if (acceptedHits > 0 && !IsDowned && HeroController.instance)
                     {
+                        HybridCoopManager.Instance?.ReviveUI?.Rattle(true);
                         int grant = Math.Min(acceptedHits * SoulPerAcceptedHit, SoulCap - _soulGranted);
                         if (grant > 0)
                         {

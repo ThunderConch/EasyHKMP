@@ -10,6 +10,33 @@ namespace EasyHKMP.HybridCoop.Revive
     public class ReviveGaugeUI : MonoBehaviour
     {
         private Transform _remotePartnerTransform;
+        private FallenMask _local, _remote;
+        private MaskRattle _rattle;
+
+        internal bool Covers(Transform root) =>
+            (_local && _local.Covers(root)) || (_remote && _remote.Covers(root));
+
+        internal void Rattle(bool partner)
+        {
+            if (!_rattle) _rattle = gameObject.AddComponent<MaskRattle>();
+            _rattle.Play();
+            var pose = partner ? _remote : _local;
+            if (pose) pose.Knock();
+        }
+
+        private void LateUpdate()
+        {
+            var hero = HeroController.SilentInstance;
+            var downed = Core.HybridCoopManager.Instance?.Downed;
+            FallenMask.Sync(ref _local, hero ? hero.transform : null, downed != null && downed.IsDowned);
+            FallenMask.Sync(ref _remote, _remotePartnerTransform, _partnerDowned);
+        }
+
+        private void OnDisable()
+        {
+            FallenMask.Sync(ref _local, null, false);
+            FallenMask.Sync(ref _remote, null, false);
+        }
         private bool _partnerDowned;
         private int _partnerRemainingHits;
         private int _partnerMaxHits;
@@ -32,16 +59,16 @@ namespace EasyHKMP.HybridCoop.Revive
             if (cam == null) return;
 
             var downedCtrl = Core.HybridCoopManager.Instance?.Downed;
-            if (downedCtrl != null && downedCtrl.IsDowned && HeroController.instance != null)
+            if (downedCtrl != null && downedCtrl.IsDowned && HeroController.SilentInstance != null)
             {
-                DrawGaugeOver(cam, HeroController.instance.transform.position + Vector3.up * 1.8f,
-                    downedCtrl.RemainingHits, downedCtrl.MaxHitsForCurrentDown, CoopText.Pick("Downed · Waiting for rescue", "빈사 - 구출 대기"));
+                DrawGaugeOver(cam, HeroController.SilentInstance.transform.position + Vector3.up * 2.16f,
+                    downedCtrl.RemainingHits, downedCtrl.MaxHitsForCurrentDown, CoopText.Pick("Downed · Waiting for rescue", "빈사  ·  구출 대기"));
             }
 
             if (_partnerDowned && _remotePartnerTransform != null)
             {
-                DrawGaugeOver(cam, _remotePartnerTransform.position + Vector3.up * 1.8f,
-                    _partnerRemainingHits, _partnerMaxHits, CoopText.Pick("Strike with your nail to revive!", "대못으로 타격해 부활!"));
+                DrawGaugeOver(cam, _remotePartnerTransform.position + Vector3.up * 2.16f,
+                    _partnerRemainingHits, _partnerMaxHits, CoopText.Pick("Strike with your nail to revive!", "빈사  ·  대못으로 구출"));
             }
         }
 

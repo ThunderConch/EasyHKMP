@@ -88,7 +88,8 @@ internal class HeadLabels {
         var isHidden = HudVisibility.IsSlidOut();
         foreach (var stack in _stacks) {
             stack.Measure(_renderers, !isHidden && !EasyHKMP.HybridCoop.Core.CloakSoul.IsPassenger(stack.Root) &&
-                !EasyHKMP.HybridCoop.Core.SummonLight.InTransit(stack.Root));
+                !EasyHKMP.HybridCoop.Core.SummonLight.InTransit(stack.Root) &&
+                EasyHKMP.HybridCoop.Core.HybridCoopManager.Instance?.ReviveUI?.Covers(stack.Root) != true);
         }
 
         Others.RemoveAll(label => !label);
