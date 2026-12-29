@@ -2,6 +2,8 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using EasyHKMP.HybridCoop.Core;
+using EasyHKMP.HybridCoop.Infra;
 using GlobalEnums;
 using Hkmp.Api.Client;
 using Hkmp.Game.Server;
@@ -20,8 +22,10 @@ using UnityEngine.EventSystems;
 using UnityEngine.UI;
 #if GAME_12620
 using GameLanguage = TeamCherry.Localization.Language;
+using ProfileTitleText = TMProOld.TMP_Text;
 #else
 using GameLanguage = Language.Language;
+using ProfileTitleText = TMPro.TMP_Text;
 #endif
 using Logger = Hkmp.Logging.Logger;
 using Object = UnityEngine.Object;
@@ -255,6 +259,8 @@ internal class UiManager : IUiManager {
     /// save slot was selected (true) or the menu was exited through the back button (false). 
     /// </summary>
     private Action<bool> _saveSlotSelectedAction;
+    private CoopSaveManager _dedicatedProfileSelection;
+    private Action _restoreProfileTitle;
 
     /// <summary>
     /// Whether the player is choosing a save slot for hosting or joining.
@@ -430,7 +436,7 @@ internal class UiManager : IUiManager {
 
                 RequestClientConnectEvent?.Invoke(LocalhostAddress, port, username, true);
                 CoopHost.Current?.OnHosting(port);
-            });
+            }, ModServerManager.IsHybridHostMode(hostMode));
         };
 
         _connectInterface.StartLocalCoop = () => StartLocalCoop?.Invoke();
@@ -572,8 +578,16 @@ internal class UiManager : IUiManager {
     /// <param name="callback">The action to execute when save slot selection is finished. The boolean parameter
     /// indicates whether a save slot is selected (true) or the back button was pressed (false). Can be null, in which
     /// case no callback is executed.</param>
-    public void OpenSaveSlotSelection(Action<bool> callback = null) {
+    /// <param name="dedicatedProfile">Whether to show the HybridCoop profile store.</param>
+    public void OpenSaveSlotSelection(Action<bool> callback = null, bool dedicatedProfile = false) {
         EndSaveSlotSelection(false);
+
+        if (dedicatedProfile) {
+            _dedicatedProfileSelection = HybridCoopManager.Instance?.SaveManager
+                ?? throw new InvalidOperationException("HybridCoop profile storage is unavailable.");
+            _dedicatedProfileSelection.BeginProfileSelection();
+            ClearProfileSlotCache();
+        }
 
         _saveSlotSelectedAction = callback ?? (_ => { });
 
@@ -584,8 +598,7 @@ internal class UiManager : IUiManager {
     }
 
     /// <summary>
-    /// Finish the selection of a save slot, if there is one. The save slots are the same ones as in the game without
-    /// multiplayer, so everything that was changed for the selection goes back to normal.
+    /// Finish the selection and restore the profile screen before starting or cancelling multiplayer.
     /// </summary>
     /// <param name="saveSelected">Whether a save slot was selected.</param>
     private void EndSaveSlotSelection(bool saveSelected) {
@@ -595,6 +608,13 @@ internal class UiManager : IUiManager {
 
         var action = _saveSlotSelectedAction;
         _saveSlotSelectedAction = null;
+        _restoreProfileTitle?.Invoke();
+        _restoreProfileTitle = null;
+        if (_dedicatedProfileSelection != null) {
+            _dedicatedProfileSelection.FinishProfileSelection(saveSelected);
+            ClearProfileSlotCache();
+        }
+        _dedicatedProfileSelection = null;
 
         On.GameManager.StartNewGame -= OnStartNewGame;
         On.GameManager.ContinueGame -= OnContinueGame;
@@ -613,6 +633,7 @@ internal class UiManager : IUiManager {
     /// the save menu.
     /// </summary>
     private void OnStartNewGame(On.GameManager.orig_StartNewGame orig, GameManager self, bool permaDeathMode, bool bossRushMode) {
+        _dedicatedProfileSelection?.PrepareNewProfile(self.profileID);
         orig(self, permaDeathMode, bossRushMode);
         EndSaveSlotSelection(true);
     }
@@ -920,6 +941,8 @@ internal class UiManager : IUiManager {
             yield break;
         }
 
+        if (_dedicatedProfileSelection != null) SetCoopProfileTitle();
+
         var saveProfilesBackBtn = UM.saveProfileControls.gameObject.FindGameObjectInChildren("BackButton");
         if (!saveProfilesBackBtn) {
             Logger.Info("saveProfilesBackBtn is null");
@@ -935,6 +958,33 @@ internal class UiManager : IUiManager {
 
             UM.StartCoroutine(GoToMultiplayerMenu());
         });
+    }
+
+    private void SetCoopProfileTitle() {
+        const string title = "HybridCoop 프로필 선택";
+        var group = UM.saveProfileTitle;
+        if (!group) return;
+
+        var tmp = group.GetComponentInChildren<ProfileTitleText>(true);
+        if (tmp) {
+            string original = tmp.text;
+            _restoreProfileTitle = () => { if (tmp) tmp.text = original; };
+            tmp.text = title;
+            return;
+        }
+
+        var text = group.GetComponentInChildren<Text>(true);
+        if (!text) return;
+        string originalText = text.text;
+        _restoreProfileTitle = () => { if (text) text.text = originalText; };
+        text.text = title;
+    }
+
+    private static void ClearProfileSlotCache() {
+        if (!UM) return;
+        foreach (var slot in new[] { UM.slotOne, UM.slotTwo, UM.slotThree, UM.slotFour }) {
+            if (slot) slot.ClearCache();
+        }
     }
 
     /// <summary>

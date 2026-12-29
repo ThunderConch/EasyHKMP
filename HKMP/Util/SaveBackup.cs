@@ -4,6 +4,8 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using EasyHKMP.HybridCoop.Core;
+using EasyHKMP.HybridCoop.Infra;
 using Hkmp.Networking.Steam;
 using UnityEngine;
 using Logger = Hkmp.Logging.Logger;
@@ -36,7 +38,8 @@ internal static class SaveBackup {
     public static void Make(int slot) {
         try {
             // The path can only be asked for on the main thread
-            var saves = Application.persistentDataPath;
+            var saves = HybridCoopManager.Instance?.SaveManager?.UsesDedicatedProfiles == true
+                ? CoopSaveManager.ProfilesDirectory : Application.persistentDataPath;
             if (SteamP2P.IsMissing) {
                 // The game from the Microsoft Store does not keep its saves as files, so it has to read them for us
                 Platform.Current.ReadSaveSlot(slot, content => {

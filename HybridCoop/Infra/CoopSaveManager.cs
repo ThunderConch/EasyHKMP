@@ -2,11 +2,13 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Reflection;
 using EasyHKMP.HybridCoop.Core;
 using EasyHKMP.HybridCoop.Exploration;
 using GlobalEnums;
 using Hkmp.Util;
 using Modding;
+using MonoMod.RuntimeDetour;
 using Newtonsoft.Json;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -49,6 +51,8 @@ namespace EasyHKMP.HybridCoop.Infra
 
     public class CoopSaveManager
     {
+        private const string ProfileFolderName = "HybridCoop";
+
         // The save hook remains active after a disconnect because returning to the title can save again.
         private readonly IHybridTransport _transport;
         private readonly ItemFlagSyncManager _itemSync;
@@ -59,8 +63,13 @@ namespace EasyHKMP.HybridCoop.Infra
         private PlayerIndividualSaveData _resumePosition;
         private PlayerIndividualSaveData _initialSpawn;
         private bool _sendProgressWhenReady;
+        private bool _selectingDedicatedProfile;
+        private bool _playingDedicatedProfile;
+        private Hook _modSettingsPathHook;
 
         internal bool HasLoadedSlot => _protectedSlot > 0;
+        internal bool UsesDedicatedProfiles => _selectingDedicatedProfile || _playingDedicatedProfile;
+        internal static string ProfilesDirectory => Path.Combine(Application.persistentDataPath, ProfileFolderName);
 
         public CoopSaveManager(IHybridTransport transport, ItemFlagSyncManager itemSync)
         {
@@ -71,6 +80,11 @@ namespace EasyHKMP.HybridCoop.Infra
 
         public void RegisterHooks()
         {
+            var modSettingsPath = typeof(GameManager).GetMethod("ModdedSavePath", BindingFlags.Static | BindingFlags.NonPublic)
+                ?? throw new MissingMethodException(typeof(GameManager).FullName, "ModdedSavePath");
+            _modSettingsPathHook = new Hook(modSettingsPath, GetModSettingsPath);
+            ModHooks.GetSaveFileNameHook += GetProfileFileName;
+            On.GameManager.ClearSaveFile += OnClearSave;
             On.GameManager.SaveGame_int_Action1 += OnSaveGame;
             On.GameManager.ReadyForRespawn += OnReadyForRespawn;
             On.HeroController.LocateSpawnPoint += OnLocateSpawnPoint;
@@ -85,6 +99,57 @@ namespace EasyHKMP.HybridCoop.Infra
                 _adapter.ClientManager.ConnectEvent += OnRoomConnect;
                 _adapter.OnPartnerConnected += OnPartnerConnected;
             }
+        }
+
+        internal void BeginProfileSelection()
+        {
+            Directory.CreateDirectory(ProfilesDirectory);
+            _selectingDedicatedProfile = true;
+        }
+
+        internal void FinishProfileSelection(bool selected)
+        {
+            if (!_selectingDedicatedProfile) return;
+            _playingDedicatedProfile = selected;
+            _selectingDedicatedProfile = false;
+        }
+
+        internal void PrepareNewProfile(int slotId)
+        {
+            if (!_selectingDedicatedProfile || slotId <= 0) return;
+            _protectedSlot = slotId;
+            _snapshot = new HybridCoopSaveFile { SlotId = slotId };
+            _resumePosition = null;
+            _initialSpawn = null;
+            _itemSync.ResetProgress();
+            HybridCoopManager.Instance?.NpcVote?.RestoreDecisions(null);
+        }
+
+        private string GetProfileFileName(int slotId) => UsesDedicatedProfiles
+            ? Path.Combine(ProfileFolderName, $"user{slotId}.dat") : null;
+
+        private string GetModSettingsPath(Func<int, string> orig, int slotId) => UsesDedicatedProfiles
+            ? Path.Combine(ProfilesDirectory, $"user{slotId}.modded.json") : orig(slotId);
+
+        private void OnClearSave(On.GameManager.orig_ClearSaveFile orig, GameManager game, int slotId, Action<bool> callback)
+        {
+            if (!UsesDedicatedProfiles)
+            {
+                orig(game, slotId, callback);
+                return;
+            }
+
+            string path = GetCoopSavePath(slotId, true);
+            orig(game, slotId, cleared =>
+            {
+                if (cleared)
+                {
+                    try { File.Delete(path); }
+                    catch (IOException ex) { Logger.LogError($"[HybridCoop] Could not clear slot {slotId} metadata: {ex.Message}"); }
+                    catch (UnauthorizedAccessException ex) { Logger.LogError($"[HybridCoop] Could not clear slot {slotId} metadata: {ex.Message}"); }
+                }
+                callback?.Invoke(cleared);
+            });
         }
 
         private void OnRoomConnect()
@@ -149,7 +214,7 @@ namespace EasyHKMP.HybridCoop.Infra
 
         private void OnReadyForRespawn(On.GameManager.orig_ReadyForRespawn orig, GameManager game, bool isFirstLevelForPlayer)
         {
-            if (_protectVanillaSave && isFirstLevelForPlayer && CanResumeAt(_resumePosition))
+            if ((UsesDedicatedProfiles || _protectVanillaSave) && isFirstLevelForPlayer && CanResumeAt(_resumePosition))
             {
                 _initialSpawn = _resumePosition;
                 _resumePosition = null;
@@ -200,10 +265,11 @@ namespace EasyHKMP.HybridCoop.Infra
 
         private void OnLoadGame(int slotId)
         {
-            if (_protectVanillaSave || _adapter?.ClientManager.IsHybridRoom == true)
+            if (UsesDedicatedProfiles || _protectVanillaSave || _adapter?.ClientManager.IsHybridRoom == true)
             {
                 _protectVanillaSave = true;
                 LoadSnapshot(slotId);
+                if (UsesDedicatedProfiles) Logger.Log($"[HybridCoop] Loaded dedicated co-op slot {slotId}.");
             }
         }
 
@@ -211,6 +277,7 @@ namespace EasyHKMP.HybridCoop.Infra
         {
             if (next.name == "Menu_Title")
             {
+                _playingDedicatedProfile = false;
                 _protectVanillaSave = false;
                 _protectedSlot = 0;
                 _snapshot = null;
@@ -223,7 +290,7 @@ namespace EasyHKMP.HybridCoop.Infra
             }
 
             var game = GameManager.instance;
-            if ((_protectVanillaSave || _adapter?.ClientManager.IsHybridRoom == true) &&
+            if ((UsesDedicatedProfiles || _protectVanillaSave || _adapter?.ClientManager.IsHybridRoom == true) &&
                 _protectedSlot == 0 && game && game.IsGameplayScene())
             {
                 _protectVanillaSave = true;
@@ -231,36 +298,55 @@ namespace EasyHKMP.HybridCoop.Infra
             }
         }
 
-        private static string GetCoopSavePath(int slotId) =>
-            Path.Combine(Application.persistentDataPath, $"hybrid_coop_slot{slotId}.json");
+        private static string GetCoopSavePath(int slotId, bool dedicated) =>
+            Path.Combine(dedicated ? ProfilesDirectory : Application.persistentDataPath, $"hybrid_coop_slot{slotId}.json");
 
         private void OnSaveGame(On.GameManager.orig_SaveGame_int_Action1 orig, GameManager game,
             int slotId, Action<bool> callback)
         {
+            if (UsesDedicatedProfiles)
+            {
+                var bossSummon = HybridCoopManager.Instance?.BossSummon;
+                void SaveNative() => orig(game, slotId, saved =>
+                {
+                    if (saved)
+                    {
+                        Logger.Log($"[HybridCoop] Saved dedicated co-op slot {slotId}.");
+                        SaveSnapshot(slotId, true);
+                    }
+                    callback?.Invoke(saved);
+                });
+
+                if (bossSummon != null) bossSummon.WithPersonalBenchForSave(SaveNative);
+                else SaveNative();
+                return;
+            }
+
             if (!_protectVanillaSave && _adapter?.ClientManager.IsHybridRoom != true)
             {
                 orig(game, slotId, callback);
                 return;
             }
 
-            bool written = false;
-            if (slotId > 0 && PlayerData.instance != null)
-            {
-                try
-                {
-                    // Preserve the game's in-memory scene bookkeeping while directing the disk write to the co-op slot.
-                    game.SaveLevelState();
-                    WriteSnapshot(slotId);
-                    written = true;
-                }
-                catch (Exception e)
-                {
-                    Logger.LogError($"[HybridCoop] Could not write co-op slot {slotId}: {e.Message}");
-                }
-            }
-
+            game.SaveLevelState();
+            bool written = SaveSnapshot(slotId, false);
             if (callback != null)
                 MonoBehaviourUtil.Instance.StartCoroutine(CompleteSave(callback, written));
+        }
+
+        private bool SaveSnapshot(int slotId, bool dedicated)
+        {
+            if (slotId <= 0 || PlayerData.instance == null) return false;
+            try
+            {
+                WriteSnapshot(slotId, dedicated);
+                return true;
+            }
+            catch (Exception e)
+            {
+                Logger.LogError($"[HybridCoop] Could not write co-op slot {slotId}: {e.Message}");
+                return false;
+            }
         }
 
         private static IEnumerator CompleteSave(Action<bool> callback, bool written)
@@ -269,9 +355,9 @@ namespace EasyHKMP.HybridCoop.Infra
             callback(written);
         }
 
-        private void WriteSnapshot(int slotId)
+        private void WriteSnapshot(int slotId, bool dedicated)
         {
-            string path = GetCoopSavePath(slotId);
+            string path = GetCoopSavePath(slotId, dedicated);
             var save = _protectedSlot == slotId && _snapshot != null ? _snapshot :
                 ReadSnapshot(path) ?? new HybridCoopSaveFile { SlotId = slotId };
             save.SharedBoolFlags = new List<string>(_itemSync.SharedBoolFlags);
@@ -339,7 +425,7 @@ namespace EasyHKMP.HybridCoop.Infra
             _protectedSlot = slotId;
             try
             {
-                _snapshot = ReadSnapshot(GetCoopSavePath(slotId));
+                _snapshot = ReadSnapshot(GetCoopSavePath(slotId, UsesDedicatedProfiles));
                 if (_snapshot == null)
                     return;
 
@@ -356,6 +442,7 @@ namespace EasyHKMP.HybridCoop.Infra
                     return;
 
                 _resumePosition = individual;
+                if (UsesDedicatedProfiles) return;
                 player.geo = individual.Geo;
                 if (!string.IsNullOrEmpty(individual.RespawnScene) &&
                     Application.CanStreamedLevelBeLoaded(individual.RespawnScene))
@@ -392,6 +479,9 @@ namespace EasyHKMP.HybridCoop.Infra
 
         public void Dispose()
         {
+            _modSettingsPathHook?.Dispose();
+            ModHooks.GetSaveFileNameHook -= GetProfileFileName;
+            On.GameManager.ClearSaveFile -= OnClearSave;
             On.GameManager.SaveGame_int_Action1 -= OnSaveGame;
             On.GameManager.ReadyForRespawn -= OnReadyForRespawn;
             On.HeroController.LocateSpawnPoint -= OnLocateSpawnPoint;

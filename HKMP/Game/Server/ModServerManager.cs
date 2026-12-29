@@ -149,7 +149,7 @@ internal class ModServerManager : ServerManager {
         Stop();
 
         var useSteam = hostMode is not (HostMode.Direct or HostMode.LocalCoop);
-        IsHybridRoom = hostMode is HostMode.SteamFriends or HostMode.CodeOnly;
+        IsHybridRoom = IsHybridHostMode(hostMode);
         if (IsHybridRoom) {
             saveMode = SaveMode.OwnFilesSharedEnemies;
         }
@@ -212,6 +212,8 @@ internal class ModServerManager : ServerManager {
             SteamLobby.CreateHostLobby(_sessionPin, hostMode != HostMode.CodeOnly, _routerPort == null);
         }
     }
+
+    internal static bool IsHybridHostMode(HostMode mode) => mode is HostMode.SteamFriends or HostMode.CodeOnly;
 
     /// <summary>
     /// Callback method for when the server stops.

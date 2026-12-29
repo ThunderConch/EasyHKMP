@@ -859,7 +859,9 @@ internal class ClientManager : IClientManager {
             } else {
                 // This was not an auto-connect and saves are not shared, so we need to prompt the user
                 // with a local save file that they want to use
-                UiManager.InternalChatBox.AddMessage("Everyone plays on their own file. Choose the one you want to use.");
+                UiManager.InternalChatBox.AddMessage(IsHybridRoom
+                    ? "Choose your HybridCoop profile."
+                    : "Everyone plays on their own file. Choose the one you want to use.");
                 _uiManager.OpenSaveSlotSelection(saveSelected => {
                     // If this callback executes, but we have not selected a save (by pressing the back button on the
                     // save selection screen, we need to disconnect from the server again, because we are not entering
@@ -869,7 +871,7 @@ internal class ClientManager : IClientManager {
                     }
 
                     Disconnect();
-                });
+                }, serverInfo.IsHybridRoom);
             }
         }
 

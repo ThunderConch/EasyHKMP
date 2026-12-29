@@ -428,6 +428,21 @@ namespace EasyHKMP.HybridCoop.BossInstance
             save.RespawnFacingRight = _originalBench.FacingRight;
         }
 
+        internal void WithPersonalBenchForSave(Action write)
+        {
+            var player = PlayerData.instance;
+            if (_originalBench == null || player == null)
+            {
+                write();
+                return;
+            }
+
+            var temporaryBench = Bench.Capture(player);
+            _originalBench.Apply(player);
+            try { write(); }
+            finally { temporaryBench.Apply(player); }
+        }
+
         private void OnSceneChanged(Scene previous, Scene next)
         {
             var summon = _summon;
