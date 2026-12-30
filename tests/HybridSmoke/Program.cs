@@ -76,6 +76,72 @@ guestLobby.Tick(6f);
 Check(hostEntries == 1 && guestEntries == 2, "a reconnecting guest can enter the active host game");
 Gameplay.Run(Check);
 
+// 4-stage Boss Aggro Evaluator deterministic unit tests
+{
+    var aggro = new EasyHKMP.HybridCoop.BossInstance.BossAggroEvaluator();
+
+    // Stage 1: Minimum 2.0s lock prevents unfair mid-telegraph snapping unless target goes down
+    var init = new[] {
+        new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(1, 2.0f, false, false, false),
+        new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(2, 6.0f, false, false, false)
+    };
+    Check(aggro.SelectTarget(0.0f, init) == 1, "boss aggro picks closer player initially");
+
+    var closerP2 = new[] {
+        new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(1, 8.0f, false, false, false),
+        new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(2, 1.5f, false, false, false)
+    };
+    Check(aggro.SelectTarget(1.2f, closerP2) == 1, "stage 1: 2.0s minimum lock holds current target during windup");
+
+    var downedP1 = new[] {
+        new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(1, 2.0f, true, false, false),
+        new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(2, 6.0f, false, false, false)
+    };
+    Check(aggro.SelectTarget(1.4f, downedP1) == 2, "stage 1: breaks 2.0s lock immediately if current target goes down");
+
+    // Stage 2: Recent 3s burst damage pulls aggro from a passive closer player
+    var aggro2 = new EasyHKMP.HybridCoop.BossInstance.BossAggroEvaluator();
+    var equalStart = new[] {
+        new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(1, 3.0f, false, false, false),
+        new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(2, 5.5f, false, false, false)
+    };
+    Check(aggro2.SelectTarget(0.0f, equalStart) == 1, "stage 2: initial lock on closer player 1");
+    aggro2.RecordDamage(2, 95, 2.1f); // Backstab / Abyss Shriek burst from player 2
+    Check(aggro2.SelectTarget(2.3f, equalStart) == 2, "stage 2: recent 3s burst damage pulls boss aggro to player 2");
+
+    // Stage 3: Continuous target fatigue after 6~8s rotates boss to the other alive partner
+    var aggro3 = new EasyHKMP.HybridCoop.BossInstance.BossAggroEvaluator();
+    var tankPair = new[] {
+        new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(1, 3.0f, false, false, false),
+        new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(2, 4.5f, false, false, false)
+    };
+    Check(aggro3.SelectTarget(0.0f, tankPair) == 1, "stage 3: initial target player 1");
+    Check(aggro3.SelectTarget(4.0f, tankPair) == 1, "stage 3: still tracks player 1 before 6s fatigue");
+    Check(aggro3.SelectTarget(8.0f, tankPair) == 2, "stage 3: continuous fatigue after 6-8s rotates aggro to partner");
+
+    // Stage 4a: Heal pressure punishes distant solo heal when both are far, but close tanking ally holds aggro
+    var aggro4 = new EasyHKMP.HybridCoop.BossInstance.BossAggroEvaluator();
+    var bothFarHeal = new[] {
+        new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(1, 10.0f, false, false, false),
+        new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(2, 11.0f, false, false, true)
+    };
+    Check(aggro4.SelectTarget(0.0f, bothFarHeal) == 2, "stage 4: pressures distant focusing player when both are far");
+
+    var tankProtectsHeal = new[] {
+        new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(1, 1.5f, false, false, false),
+        new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(2, 12.0f, false, false, true)
+    };
+    aggro4.RecordDamage(1, 42, 2.2f);
+    Check(aggro4.SelectTarget(2.5f, tankProtectsHeal) == 1, "stage 4: nearby active tank holds aggro so distant ally can heal");
+
+    // Stage 4b: 2s post-revive protection drops player to lowest aggro priority
+    var reviveProtected = new[] {
+        new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(1, 1.0f, false, true, false),
+        new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(2, 12.0f, false, false, false)
+    };
+    Check(aggro4.SelectTarget(5.0f, reviveProtected) == 2, "stage 4: post-revive 2s invulnerability deprioritizes revived player");
+}
+
 static void Check(bool condition, string name) {
     if (!condition) throw new Exception(name);
     Console.WriteLine("PASS: " + name);
