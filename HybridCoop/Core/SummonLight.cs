@@ -65,6 +65,11 @@ internal sealed class SummonLight : MonoBehaviour {
         _point = body.transform.position;
         _flare = new SoulFlare(gameObject, body);
         _dust = NativeFx.SpawnFocusDust(transform, Vector3.zero, stage == Stage.Wait ? 18f : 42f);
+        if (stage == Stage.Wait) {
+            NativeFx.PlaySfx(NativeFx.TryGetFocusChargeClip(), 0.22f, 1.12f);
+        } else if (stage == Stage.Rise) {
+            NativeFx.PlaySfx(NativeFx.TryGetFocusChargeClip(), 0.46f, 1.04f);
+        }
         if (stage != Stage.Wait) {
             _active = this;
             _self = new Echo(body, transform);
@@ -99,6 +104,12 @@ internal sealed class SummonLight : MonoBehaviour {
         if (!waiting && !_burstTriggered && ((rise && t >= 0.34f) || (!rise && t >= 0.56f))) {
             _burstTriggered = true;
             NativeFx.SpawnFocusBurst(_point + Vector3.up * 0.1f, rise ? 1.15f : 1.35f, 1.5f);
+            if (rise) {
+                NativeFx.PlaySfx(NativeFx.TryGetShadowDashClip(), 0.55f, 1.16f);
+            } else {
+                NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.72f, 0.96f);
+                NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.34f, 0.88f);
+            }
         }
 
         // Brief, subtle pure-white Soul gleam instead of a harsh cyan full-screen wash.

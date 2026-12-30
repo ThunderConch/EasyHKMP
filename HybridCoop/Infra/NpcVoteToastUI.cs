@@ -26,6 +26,7 @@ namespace EasyHKMP.HybridCoop.Infra
             _onAccept = onAccept;
             _onDecline = onDecline;
             _visible = true;
+            Core.NativeFx.PlayBeaconChime(urgent: false);
         }
 
         public void Hide()

@@ -27,6 +27,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
             _onAccept = onAccept;
             _onDecline = onDecline;
             _visible = true;
+            Core.NativeFx.PlayBeaconChime(urgent: true);
         }
 
         private static string RegionName(string scene)

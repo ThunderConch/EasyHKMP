@@ -5,8 +5,14 @@ using UnityEngine;
 namespace EasyHKMP.HybridCoop.Core;
 
 // Borrows Hollow Knight's own Focus/Void particles, burst sprites and audio clips
-// so custom co-op effects share the base game's hand-drawn look and sound palette.
+// so every custom co-op visual and sound shares the base game's authentic palette.
 internal static class NativeFx {
+    private const int SourcePoolSize = 4;
+    private static GameObject _audioHost;
+    private static AudioSource[] _sources;
+    private static AudioSource _channelSource;
+    private static int _nextSource;
+
     internal static void SpawnFocusBurst(Vector3 position, float scale = 1f, float lifetime = 1.6f) {
         try {
             var hero = HeroController.SilentInstance;
@@ -70,6 +76,78 @@ internal static class NativeFx {
         }
     }
 
+    internal static void PlaySfx(AudioClip clip, float volume = 0.7f, float pitch = 1f) {
+        if (!clip) return;
+        try {
+            var hero = HeroController.SilentInstance;
+            if (!hero || !hero.TryGetComponent<AudioSource>(out var original) || !original.outputAudioMixerGroup) return;
+
+            if (!_audioHost) {
+                _audioHost = new GameObject("HybridCoop Native Audio");
+                Object.DontDestroyOnLoad(_audioHost);
+                _sources = new AudioSource[SourcePoolSize];
+                for (int i = 0; i < SourcePoolSize; i++) {
+                    var s = _audioHost.AddComponent<AudioSource>();
+                    s.playOnAwake = false;
+                    s.spatialBlend = 0f;
+                    _sources[i] = s;
+                }
+            }
+
+            var src = _sources[_nextSource++ % SourcePoolSize];
+            src.outputAudioMixerGroup = original.outputAudioMixerGroup;
+            src.pitch = Mathf.Clamp(pitch, 0.4f, 2f);
+            src.PlayOneShot(clip, Mathf.Clamp01(volume));
+        } catch {
+            // Never disrupt gameplay if audio routing is temporarily unavailable.
+        }
+    }
+
+    internal static void StartChannelSfx(AudioClip clip, float volume = 0.42f, float pitch = 1f) {
+        if (!clip) return;
+        try {
+            var hero = HeroController.SilentInstance;
+            if (!hero || !hero.TryGetComponent<AudioSource>(out var original) || !original.outputAudioMixerGroup) return;
+
+            if (!_audioHost) {
+                _audioHost = new GameObject("HybridCoop Native Audio");
+                Object.DontDestroyOnLoad(_audioHost);
+                _sources = new AudioSource[SourcePoolSize];
+                for (int i = 0; i < SourcePoolSize; i++) {
+                    var s = _audioHost.AddComponent<AudioSource>();
+                    s.playOnAwake = false;
+                    s.spatialBlend = 0f;
+                    _sources[i] = s;
+                }
+            }
+
+            if (!_channelSource) {
+                _channelSource = _audioHost.AddComponent<AudioSource>();
+                _channelSource.playOnAwake = false;
+                _channelSource.spatialBlend = 0f;
+            }
+
+            _channelSource.Stop();
+            _channelSource.outputAudioMixerGroup = original.outputAudioMixerGroup;
+            _channelSource.clip = clip;
+            _channelSource.volume = Mathf.Clamp01(volume);
+            _channelSource.pitch = Mathf.Clamp(pitch, 0.4f, 2f);
+            _channelSource.loop = false;
+            _channelSource.Play();
+        } catch {
+        }
+    }
+
+    internal static void StopChannelSfx() {
+        if (_channelSource && _channelSource.isPlaying) _channelSource.Stop();
+    }
+
+    internal static void PlayBeaconChime(bool urgent = false) =>
+        PlaySfx(TryGetNailArtChimeClip(), urgent ? 0.34f : 0.26f, urgent ? 1.06f : 1.18f);
+
+    internal static void PlayHopSfx() =>
+        PlaySfx(TryGetWallJumpClip() ?? TryGetDashClip(), 0.44f, 1.14f);
+
     internal static AudioClip TryGetFocusHealClip() {
         try {
             var hero = HeroController.SilentInstance;
@@ -115,10 +193,39 @@ internal static class NativeFx {
         }
     }
 
+    internal static AudioClip TryGetDashClip() {
+        try {
+            var hero = HeroController.SilentInstance;
+            var audio = hero ? hero.GetComponent<HeroAudioController>() : null;
+            return audio && audio.dash ? audio.dash.clip : null;
+        } catch {
+            return null;
+        }
+    }
+
+    internal static AudioClip TryGetWallJumpClip() {
+        try {
+            var hero = HeroController.SilentInstance;
+            var audio = hero ? hero.GetComponent<HeroAudioController>() : null;
+            return audio && audio.walljump ? audio.walljump.clip : null;
+        } catch {
+            return null;
+        }
+    }
+
     internal static AudioClip TryGetShadowDashClip() {
         try {
             var hero = HeroController.SilentInstance;
             return hero ? hero.shadowDashClip : null;
+        } catch {
+            return null;
+        }
+    }
+
+    internal static AudioClip TryGetNailArtChimeClip() {
+        try {
+            var hero = HeroController.SilentInstance;
+            return hero ? hero.nailArtChargeComplete : null;
         } catch {
             return null;
         }

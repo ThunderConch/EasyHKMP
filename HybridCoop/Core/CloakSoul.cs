@@ -10,9 +10,6 @@ internal sealed class CloakSoul : MonoBehaviour {
 
     private const float Duration = 0.94f;
     private SoulFlare _flare;
-    private AudioSource _audio;
-    private AudioClip _thud, _crack;
-    private bool _ownsThud, _ownsCrack;
     private Transform _health;
     private Vector3 _before, _applied, _tail;
     private bool _shaking, _local;
@@ -56,52 +53,11 @@ internal sealed class CloakSoul : MonoBehaviour {
         _flare = new SoulFlare(_root, _body);
         _side = Mathf.Sign(_carrier.lossyScale.x);
         _tail = _carrier.position + new Vector3(_side * 0.98f, 0.1f, -0.1f);
-        var hero = HeroController.SilentInstance;
-        var source = hero ? hero.GetComponent<AudioSource>() : null;
-        if (source && source.outputAudioMixerGroup) {
-            _audio = _root.AddComponent<AudioSource>();
-            _audio.outputAudioMixerGroup = source.outputAudioMixerGroup;
-            _audio.spatialBlend = 0f;
-            var nativeThud = NativeFx.TryGetImpactTapClip();
-            if (nativeThud) {
-                _thud = nativeThud;
-            } else {
-                _thud = Sound(false);
-                _ownsThud = true;
-            }
-            var nativeCrack = NativeFx.TryGetShadowDashClip();
-            if (nativeCrack) {
-                _crack = nativeCrack;
-            } else {
-                _crack = Sound(true);
-                _ownsCrack = true;
-            }
-            if (animate) _audio.PlayOneShot(_crack, 0.32f);
-        }
+        if (animate) NativeFx.PlaySfx(NativeFx.TryGetShadowDashClip() ?? NativeFx.TryGetDashClip(), 0.34f, 1.22f);
         _active = this;
         _body.forceRenderingOff = true;
         _start = Time.unscaledTime - (animate ? 0f : Duration);
         LateUpdate();
-    }
-
-    private static AudioClip Sound(bool burst) {
-        const int rate = 24000;
-        var samples = new float[burst ? 12000 : 6000];
-        var noise = new System.Random(77);
-        float low = 0;
-        for (int i = 0; i < samples.Length; i++) {
-            float t = i / (float)rate;
-            float f = burst ? 205f : 95f;
-            float wave = Mathf.Sin(6.283f * (48f * t + (f - 48f) * (1f - Mathf.Exp(-24f * t)) / 24f));
-            low += 0.34f * ((float)noise.NextDouble() * 2f - 1f - low);
-            samples[i] = Mathf.Min(t * 500f, 1f) * (wave * 0.68f + low * (burst ? 0.64f : 0.07f)) *
-                Mathf.Exp(-t * (burst ? 12f : 26f));
-        }
-        var clip = AudioClip.Create("Cloak pulse", samples.Length, 1, rate, false);
-        // Select the array overload without binding the newer Unity Span API on net472.
-        typeof(AudioClip).GetMethod("SetData", new[] { typeof(float[]), typeof(int) })?
-            .Invoke(clip, new object[] { samples, 0 });
-        return clip;
     }
 
     internal void Pressure(float left, bool local) {
@@ -113,7 +69,7 @@ internal sealed class CloakSoul : MonoBehaviour {
         float phase = 0.99f + 3.5f * (1.3f * p + 1.1f * p * p * p);
         if ((int)phase > (int)_phase) {
             _beat = 1f;
-            if (_audio) _audio.PlayOneShot(_thud, 0.32f + 0.42f * p);
+            NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.24f + 0.26f * p, 0.68f + 0.14f * p);
         }
         _phase = phase;
         if (local && !_health && GameCameras.instance && GameCameras.instance.hudCanvas)
@@ -123,7 +79,8 @@ internal sealed class CloakSoul : MonoBehaviour {
     internal void Burst() {
         _burst = 0f;
         _phase = _beat = 0f;
-        if (_audio) _audio.PlayOneShot(_crack, 0.85f);
+        NativeFx.PlaySfx(NativeFx.TryGetTakeHitClip(), 0.44f, 0.92f);
+        NativeFx.PlaySfx(NativeFx.TryGetShadowDashClip(), 0.54f, 0.86f);
     }
 
     private void RestoreMasks() {
@@ -142,10 +99,7 @@ internal sealed class CloakSoul : MonoBehaviour {
         _side = Mathf.Sign(_carrier.lossyScale.x);
         _origin = new Vector3(point.x, point.y, _rider.position.z);
         _start = Time.unscaledTime;
-        if (_audio) {
-            _audio.Stop();
-            _audio.PlayOneShot(_crack, 0.28f);
-        }
+        NativeFx.PlaySfx(NativeFx.TryGetShadowDashClip() ?? NativeFx.TryGetDashClip(), 0.30f, 1.08f);
     }
 
     private void LateUpdate() {
@@ -202,7 +156,5 @@ internal sealed class CloakSoul : MonoBehaviour {
         if (_mesh) Destroy(_mesh);
         RestoreMasks();
         _flare?.Dispose();
-        if (_ownsThud && _thud) Destroy(_thud);
-        if (_ownsCrack && _crack) Destroy(_crack);
     }
 }

@@ -384,6 +384,7 @@ namespace EasyHKMP.HybridCoop.Exploration
             {
                 _phase = WarpPhase.Channeling;
                 _deadline = Time.unscaledTime + ChannelDuration;
+                NativeFx.StartChannelSfx(NativeFx.TryGetFocusChargeClip(), 0.42f, 0.98f);
             }
             else
             {
@@ -436,6 +437,8 @@ namespace EasyHKMP.HybridCoop.Exploration
             {
                 PlaceHero(hero, position);
                 hero.TakeMP(WarpSoulCost);
+                NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.65f, 1.08f);
+                NativeFx.PlaySfx(NativeFx.TryGetShadowDashClip(), 0.28f, 1.24f);
                 Cancel(null);
                 return;
             }
@@ -482,6 +485,8 @@ namespace EasyHKMP.HybridCoop.Exploration
             {
                 PlaceHero(hero, _destPosition);
                 hero.TakeMP(WarpSoulCost);
+                NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.65f, 1.08f);
+                NativeFx.PlaySfx(NativeFx.TryGetShadowDashClip(), 0.28f, 1.24f);
             }
             Cancel(null);
         }
@@ -543,6 +548,7 @@ namespace EasyHKMP.HybridCoop.Exploration
 
         private void Cancel(string reason)
         {
+            NativeFx.StopChannelSfx();
             if (_destGame)
                 _destGame.OnFinishedEnteringScene -= OnFinishedEntering;
             _lockedKey = null;

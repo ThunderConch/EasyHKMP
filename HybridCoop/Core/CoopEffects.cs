@@ -20,6 +20,9 @@ internal sealed class CoopEffects : MonoBehaviour {
         _invitation.Invite(from.transform.position, to.transform.position, Time.time);
     }
 
+    internal void InviteChime() => NativeFx.PlayBeaconChime(urgent: false);
+    internal void HopOffSfx() => NativeFx.PlayHopSfx();
+
     internal void EndInvite() {
         _invitation?.Dispose();
         _invitation = null;

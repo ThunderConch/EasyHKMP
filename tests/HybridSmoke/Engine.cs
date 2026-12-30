@@ -162,6 +162,8 @@ namespace EasyHKMP.HybridCoop.Core {
         public void Carry(GameObject carrier,GameObject rider,bool animate){ if(animate) mounts++; }
         public void ReleaseSoul(Vector2 point)=>drops++;
         public void Invite(GameObject from,GameObject to){}
+        public void InviteChime(){}
+        public void HopOffSfx(){}
         public void EndInvite(){}
         public void StopSoul(){}
         public int ascents;

@@ -329,6 +329,7 @@ internal sealed class CarryController : MonoBehaviour {
             _state = State.Offered;
             _offeredAt = Time.unscaledTime;
             _deadline = Time.unscaledTime + OfferDuration;
+            _coop.Effects.InviteChime();
             return;
         }
 
@@ -414,6 +415,7 @@ internal sealed class CarryController : MonoBehaviour {
                 DownedController.PlaceHero(hero, safe);
             } else {
                 DownedController.PlaceHero(hero, point);
+                _coop?.Effects?.HopOffSfx();
                 if (hero.TryGetComponent<Rigidbody2D>(out var body)) {
 #if GAME_12620
                     body.linearVelocity = new Vector2(body.linearVelocity.x * 0.5f, 7.5f);
