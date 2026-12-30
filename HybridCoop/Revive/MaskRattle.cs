@@ -13,8 +13,9 @@ internal sealed class MaskRattle : MonoBehaviour {
         var hit = NativeFx.TryGetTakeHitClip();
         var tap = NativeFx.TryGetImpactTapClip();
         if (hit || tap) {
-            if (hit) NativeFx.PlaySfx(hit, 0.72f, 0.82f);
-            if (tap) NativeFx.PlaySfx(tap, 0.28f, 1.38f);
+            if (hit) NativeFx.PlaySfx(hit, 0.45f, 0.82f);
+            if (tap) NativeFx.PlaySfx(tap, 0.18f, 1.38f);
+            NativeFx.PlaySfx(NativeFx.FindClip("crystal_break_1"), 0.29f, 0.92f);
             return;
         }
         _fallbackBreak ??= BreakShell();

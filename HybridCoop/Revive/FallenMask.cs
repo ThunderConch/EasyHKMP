@@ -17,7 +17,9 @@ internal sealed class FallenMask : MonoBehaviour {
     internal static void Sync(ref FallenMask pose, Transform target, bool down, int remaining = 0, int maxHits = 0) {
         bool finishing = pose && pose._rising && !down && Time.time - pose._start < 1.25f;
         bool visible = (down || finishing) && target && target.gameObject.activeInHierarchy;
-        if (pose && (!visible || pose._target != target || (down && pose._rising))) {
+        // Local control stays locked while the soul travels. Zero hits during this
+        // interval belongs to the current reveal, not a new downed episode.
+        if (pose && (!visible || pose._target != target || (down && remaining > 0 && pose._rising))) {
             pose.gameObject.SetActive(false);
             Destroy(pose.gameObject);
             pose = null;

@@ -15,6 +15,13 @@ internal static class NativeFx {
     private static int _cueGeneration;
     private static int _nextSource;
 
+    // Scene-owned clips can disappear on a transition. Do not keep the arena loaded.
+    internal static AudioClip FindClip(string name) {
+        foreach (var clip in Resources.FindObjectsOfTypeAll<AudioClip>())
+            if (clip && clip.name == name) return clip;
+        return null;
+    }
+
     internal static void SpawnFocusBurst(Vector3 position, float scale = 1f, float lifetime = 1.6f) {
         try {
             var hero = HeroController.SilentInstance;

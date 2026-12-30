@@ -510,10 +510,13 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         _remoteMaxMasks = initMax;
 
         // 3-beat diegetic countdown + Colosseum crowd cheer fanfare before unlocking combat.
+        var beat = NativeFx.FindClip("Zote_Tonk") ?? NativeFx.TryGetNailArtChimeClip();
+        // Leave space for the ready sound without lengthening the 1.8 s countdown.
+        yield return new WaitForSeconds(0.24f);
         float[] pitches = { 0.94f, 1.08f, 1.24f };
         for (int i = 0; i < 3; i++) {
-            NativeFx.PlaySfx(NativeFx.TryGetNailArtChimeClip() ?? NativeFx.TryGetFocusHealClip(), 0.56f, pitches[i]);
-            yield return new WaitForSeconds(0.60f);
+            NativeFx.PlaySfx(beat ?? NativeFx.TryGetFocusHealClip(), 0.31f, pitches[i]);
+            yield return new WaitForSeconds(0.52f);
         }
 
         PlayColosseumCheerSfx();
@@ -536,6 +539,11 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
 
     private static void PlayColosseumCheerSfx() {
         try {
+            var cheer = NativeFx.FindClip("crowd_cheer");
+            if (cheer) {
+                NativeFx.PlaySfx(cheer, 0.48f);
+                return;
+            }
             foreach (var src in FindObjectsOfType<AudioSource>()) {
                 if (src && src.clip && !src.loop && src.clip.length < 5f &&
                     src.clip.name.IndexOf("cheer", StringComparison.OrdinalIgnoreCase) >= 0) {
@@ -850,8 +858,8 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         if (hero) {
             hero.CancelSuperDash();
             NativeFx.SpawnFocusBurst(hero.transform.position, 1.55f, 1.4f);
-            NativeFx.PlaySfx(NativeFx.TryGetTakeHitClip(), 0.72f, 0.85f);
-            NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.62f, 0.92f);
+            NativeFx.PlaySfx(NativeFx.TryGetTakeHitClip(), 0.39f, 0.85f);
+            NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.50f, 0.92f);
         }
 
         Vector2 startPos = body ? body.position : (hero ? (Vector2)hero.transform.position : Vector2.zero);
@@ -919,8 +927,9 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
             var hero = HeroController.SilentInstance;
             if (hero) {
                 NativeFx.SpawnFocusBurst(hero.transform.position, 1.85f, 1.6f);
-                NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.88f, localWon ? 1.12f : 0.78f);
-                NativeFx.PlaySfx(NativeFx.TryGetTakeHitClip(), 0.65f, 0.80f);
+                if (localWon) PlayColosseumCheerSfx();
+                else NativeFx.PlaySfx(NativeFx.TryGetTakeHitClip(), 0.36f, 0.80f);
+                NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.55f, localWon ? 1.12f : 0.78f);
             }
 
             Time.timeScale = 0.25f;

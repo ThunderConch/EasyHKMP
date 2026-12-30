@@ -80,7 +80,7 @@ internal sealed class BossSoulJar : MonoBehaviour, IHitResponder {
             _hitFlash = 1f;
             _wobble = 1f;
             int cracks = TrialJarState.MaxHits - remaining;
-            CollectorGlass.Sound(0.12f + cracks * 0.045f, 0.84f + cracks * 0.11f);
+            CollectorGlass.Contact(0.36f + cracks * 0.09f, 0.82f + cracks * 0.12f);
         }
         _hitsRemaining = Max(0, remaining);
     }
@@ -95,7 +95,7 @@ internal sealed class BossSoulJar : MonoBehaviour, IHitResponder {
             if (_soul) _soul.gameObject.SetActive(false);
             CollectorGlass.Emit(CollectorGlass.Source.ptBreakS, _glass.transform.position);
             CollectorGlass.Emit(CollectorGlass.Source.ptBreakL, _glass.transform.position);
-            CollectorGlass.Sound(0.85f, 1f);
+            CollectorGlass.Sound(0.72f, 1f);
         }
     }
 
@@ -126,7 +126,7 @@ internal sealed class BossSoulJar : MonoBehaviour, IHitResponder {
             if (!_landed) {
                 _landed = true;
                 if (_trail) _trail.Stop();
-                CollectorGlass.Sound(0.12f, 0.88f);
+                CollectorGlass.Contact(0.34f, 0.84f);
             }
             float bAge = age - DropDuration;
             if (bAge < BounceDuration) {
@@ -135,7 +135,7 @@ internal sealed class BossSoulJar : MonoBehaviour, IHitResponder {
             } else {
                 if (!_bounced) {
                     _bounced = true;
-                    CollectorGlass.Sound(0.06f, 1.16f);
+                    CollectorGlass.Contact(0.18f, 1.22f);
                 }
                 transform.position = _groundPos;
             }
