@@ -69,11 +69,17 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
     private float _prepEndsAt;
     private bool _pendingStartAfterWarp;
 
-    // Arena geometry sampled via Terrain raycast + origin scene for safe return
+    // Arena geometry sampled via Terrain raycast + origin scene/position for safe return
     private float _arenaCenterX = 100f;
     private float _arenaFloorY = 6.4f;
     private string _returnScene;
+    private string _returnGate;
+    private Vector2 _returnPosition;
+    private bool _hasReturnPosition;
+    private bool _restoreReturnPosition;
+    private bool _abortOnArenaArrival;
     private bool _warpingOutOfTrial;
+    private bool _syncingHudVitals;
 
     // Active combat & boss state
     private ushort? _bossOwner;
@@ -177,19 +183,31 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
     }
 
     private void AcceptIncomingOffer() {
+        // Verify we can actually transition BEFORE telling partner to warp!
+        if (!CanStartTransition()) return;
         _incomingOffer = false;
         _outgoingOffer = false;
         SendPacket(TrialEvent.AcceptEntry, w => w.Write((byte)_offeredStocks));
         EnterArenaPrep(_offeredStocks);
     }
 
-    private void EnterArenaPrep(int maxStocks) {
-        if (!CanStartTransition()) return;
+    private bool EnterArenaPrep(int maxStocks) {
+        if (!CanStartTransition()) return false;
         _incomingOffer = false;
         _outgoingOffer = false;
         _warpingOutOfTrial = false;
+        _abortOnArenaArrival = false;
+
         string cur = UnitySceneManager.GetActiveScene().name;
-        if (cur != ArenaScene) _returnScene = cur;
+        var hero = HeroController.SilentInstance;
+        if (cur != ArenaScene) {
+            _returnScene = cur;
+            _returnGate = FindExistingSceneGate();
+            if (hero) {
+                _returnPosition = hero.transform.position;
+                _hasReturnPosition = true;
+            }
+        }
 
         _config.Reset(BrawlBossRegistry.RegisteredMask);
         if (maxStocks >= 5 && _config.MaxStocks == 3) {
@@ -206,9 +224,32 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         } else {
             WarpToScene(ArenaScene, "left1");
         }
+        return true;
+    }
+
+    private static string FindExistingSceneGate() {
+        var gates = FindObjectsOfType<TransitionPoint>();
+        if (gates != null) {
+            foreach (var g in gates) {
+                if (g && !string.IsNullOrEmpty(g.name)) return g.name;
+            }
+        }
+        return "left1";
     }
 
     private void OnSceneChanged(Scene from, Scene to) {
+        if (to.name == ArenaScene && _abortOnArenaArrival) {
+            // Partner left/disconnected while we were mid-warp into the arena: immediately return to origin.
+            _abortOnArenaArrival = false;
+            ReturnToOriginScene();
+            return;
+        }
+
+        if (_restoreReturnPosition && _hasReturnPosition && to.name == _returnScene) {
+            _restoreReturnPosition = false;
+            StartCoroutine(RestoreOriginPositionNextFrame(_returnPosition));
+        }
+
         if (to.name == ArenaScene && _pendingStartAfterWarp) {
             _pendingStartAfterWarp = false;
             _beginArenaCoroutine = StartCoroutine(BeginPrepInArenaRoutine());
@@ -218,6 +259,12 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
             LeaveTrial(notifyPartner: true);
         }
         _warpingOutOfTrial = false;
+    }
+
+    private static IEnumerator RestoreOriginPositionNextFrame(Vector2 targetPos) {
+        yield return null;
+        var hero = HeroController.SilentInstance;
+        if (hero) DownedController.PlaceHero(hero, targetPos);
     }
 
     private IEnumerator BeginPrepInArenaRoutine() {
@@ -697,16 +744,23 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
 
     private void ReturnToOriginScene() {
         string dest = !string.IsNullOrEmpty(_returnScene) ? _returnScene : TrialSignpost.ColosseumLobbyScene;
+        string gate = !string.IsNullOrEmpty(_returnGate) ? _returnGate : "left1";
+        bool wasMidWarp = _pendingStartAfterWarp;
         bool inArena = UnitySceneManager.GetActiveScene().name == ArenaScene;
         CleanupMatchState();
         if (inArena) {
             _warpingOutOfTrial = true;
-            WarpToScene(dest, "left1");
+            _restoreReturnPosition = _hasReturnPosition;
+            WarpToScene(dest, gate);
+        } else if (wasMidWarp) {
+            // We are currently in-flight toward Room_Colosseum_Bronze; abort immediately upon arrival.
+            _abortOnArenaArrival = true;
         }
     }
 
     private void OnTakeHealth(On.PlayerData.orig_TakeHealth orig, PlayerData self, int amount) {
-        if (IsMatchActive && self == PlayerData.instance && (IsLocalBoss || IsLocalRefilling || IsRoarLocked || IsLocalGroggy)) return;
+        if (!_syncingHudVitals && IsMatchActive && self == PlayerData.instance &&
+            (IsLocalBoss || IsLocalRefilling || IsRoarLocked || IsLocalGroggy)) return;
         orig(self, amount);
     }
 
@@ -969,10 +1023,21 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
             return;
         }
 
-        data.health = Clamp(savedHp, 1, Max(1, data.maxHealth));
-        data.healthBlue = Max(0, savedBlue);
-        data.MPCharge = savedMp;
-        data.MPReserve = savedRes;
+        int targetHp = Clamp(savedHp, 1, Max(1, data.maxHealth));
+        int targetBlue = Max(0, savedBlue);
+        if (hero) {
+            _syncingHudVitals = true;
+            try {
+                TrialLoadoutSnapshot.SyncHudVitals(hero, data, targetHp, targetBlue, savedMp, savedRes);
+            } finally {
+                _syncingHudVitals = false;
+            }
+        } else {
+            data.health = targetHp;
+            data.healthBlue = targetBlue;
+            data.MPCharge = savedMp;
+            data.MPReserve = savedRes;
+        }
     }
 
     private void SpawnRemoteGroggyHurtbox(ushort partnerId) {
@@ -1038,7 +1103,10 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
             case TrialEvent.AcceptEntry: {
                 int stocks = ms.Position < ms.Length ? r.ReadByte() : _offeredStocks;
                 if (!IsMatchActive && !IsPrepPhase) {
-                    EnterArenaPrep(stocks);
+                    if (!EnterArenaPrep(stocks)) {
+                        // Requester could not enter (e.g. bench/cutscene) -> notify partner so they aren't stranded.
+                        SendPacket(TrialEvent.LeaveTrial, null);
+                    }
                 }
                 break;
             }
@@ -1202,7 +1270,8 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
                 var data = PlayerData.instance;
                 if (hero && data != null) {
                     NativeFx.PlaySfx(NativeFx.TryGetTakeHitClip(), 0.75f, 0.92f);
-                    if (GetTotalHealth(data) <= 1) {
+                    int incomingDamage = data.overcharmed ? 2 : 1;
+                    if (GetTotalHealth(data) <= incomingDamage) {
                         data.health = 0;
                         data.healthBlue = 0;
                         HandleLocalStockDepleted(hero);

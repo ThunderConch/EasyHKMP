@@ -99,6 +99,7 @@ internal sealed class TrialLoadoutSnapshot {
 
         data.hasCharm = true;
         data.hasSpell = true;
+        data.overcharmed = false; // Clear overcharmed state on entry so PvP starts cleanly at 11 notches.
         data.brokenCharm_23 = false;
         data.brokenCharm_24 = false;
         data.brokenCharm_25 = false;
@@ -172,15 +173,39 @@ internal sealed class TrialLoadoutSnapshot {
         data.CalculateNotchesUsed();
         data.charmSlotsFilled = _charmSlotsFilled;
 
+        int targetHp = Mathf.Clamp(_health, 1, Mathf.Max(1, _maxHealth));
+        int targetBlue = Mathf.Max(0, _healthBlue);
+        int targetMp = Mathf.Clamp(_mpCharge, 0, 99);
+        int targetRes = Mathf.Clamp(_mpReserve, 0, Mathf.Max(0, _mpReserveMax));
+
         if (hero) {
-            // CharmUpdate() calls MaxHealth() internally, so restore exact health & soul AFTER it!
+            // CharmUpdate() calls MaxHealth() internally, so sync exact health/blue/soul HUD AFTER it.
             hero.CharmUpdate();
             PlayMakerFSM.BroadcastEvent("UPDATE NAIL DAMAGE");
+            SyncHudVitals(hero, data, targetHp, targetBlue, targetMp, targetRes);
+        } else {
+            data.health = targetHp;
+            data.healthBlue = targetBlue;
+            data.MPCharge = targetMp;
+            data.MPReserve = targetRes;
         }
+    }
 
-        data.health = Mathf.Clamp(_health, 1, Mathf.Max(1, _maxHealth));
-        data.healthBlue = Mathf.Max(0, _healthBlue);
-        data.MPCharge = Mathf.Clamp(_mpCharge, 0, 99);
-        data.MPReserve = Mathf.Clamp(_mpReserve, 0, Mathf.Max(0, _mpReserveMax));
+    internal static void SyncHudVitals(HeroController hero, PlayerData data, int targetHp, int targetBlue, int targetMp, int targetRes) {
+        if (!hero || data == null) return;
+        int excess = data.health - targetHp;
+        if (excess > 0) hero.TakeHealth(excess);
+        data.health = targetHp;
+        data.healthBlue = targetBlue;
+        EventRegister.SendEvent("UPDATE BLUE HEALTH");
+
+        hero.SetMPCharge(targetMp);
+        data.MPReserve = targetRes;
+        try {
+            GameCameras.instance?.soulOrbFSM?.SendEvent("MP LOSE");
+            GameCameras.instance?.soulVesselFSM?.SendEvent("MP RESERVE DOWN");
+        } catch {
+            // Optional HUD FSM refresh.
+        }
     }
 }
