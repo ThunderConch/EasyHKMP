@@ -136,6 +136,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
 
         _router.RegisterHandler(HybridPacketId.TrialOfRivals, Receive);
         UnitySceneManager.activeSceneChanged += OnSceneChanged;
+        On.PlayMakerFSM.OnEnable += OnWaveFsmEnabled;
         _transport.OnPartnerDisconnected += OnPartnerDisconnected;
 
         On.HeroController.Die += OnHeroDie;
@@ -191,7 +192,10 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         if (notifyPartner && _transport != null && _transport.IsConnected && (IsMatchActive || IsPrepPhase || _pendingStartAfterWarp)) {
             SendPacket(TrialEvent.LeaveTrial, null);
         }
-        CleanupMatchState();
+        if (_loadout.IsActive && UnitySceneManager.GetActiveScene().name == ArenaScene)
+            ReturnToOriginScene();
+        else
+            CleanupMatchState();
     }
 
     private void AcceptIncomingOffer() {
@@ -283,14 +287,24 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         }
 
         DisableVanillaColosseumWaves();
+        yield return WaitUntilSceneSettled();
+        hero = HeroController.SilentInstance;
+        if (!hero || !IsSceneSettled() || UnitySceneManager.GetActiveScene().name != ArenaScene ||
+            !_transport.IsConnected || !_loadout.IsActive) {
+            _beginArenaCoroutine = null;
+            ReturnToOriginScene();
+            yield break;
+        }
 
         if (hero) {
             // Sample safe arena center & floor height ONCE on initial entry (via wall-to-wall raycast)
             // so Host & Guest share identical centered tablet coordinates across unlimited rematches.
             Vector3 cur = hero.transform.position;
             if (!_arenaGeometryLatched) {
-                _arenaFloorY = SampleArenaFloorY(cur.x, cur.y);
-                _arenaCenterX = SampleArenaCenterX(cur.x, _arenaFloorY);
+                // left1 is in the long approach tunnel. Probe inside the Bronze fighting pit.
+                const float pitX = 102.5f;
+                _arenaFloorY = SampleArenaFloorY(pitX, 6.4f);
+                _arenaCenterX = SampleArenaCenterX(pitX, _arenaFloorY);
                 _arenaGeometryLatched = true;
             }
 
@@ -301,12 +315,15 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
                 safeY = SampleArenaFloorY(targetX, _arenaFloorY);
             }
             var body = hero.GetComponent<Rigidbody2D>();
-            var spawnPos = new Vector2(targetX, safeY + 0.9f);
+            var spawnPos = new Vector2(targetX, safeY + 1.42f);
             hero.transform.position = new Vector3(spawnPos.x, spawnPos.y, cur.z);
             if (body) {
                 body.position = spawnPos;
                 SetVelocity(body, Vector2.zero);
             }
+            // The vanilla entrance normally returns control after its scripted walk.
+            if (hero.controlReqlinquished) hero.RegainControl();
+            hero.StartAnimationControl();
             hero.MaxHealth();
         }
 
@@ -534,6 +551,19 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         NativeFx.PlaySfx(NativeFx.TryGetNailArtChimeClip(), 0.58f, 1.18f);
     }
 
+    private static bool IsWaveController(PlayMakerFSM fsm) =>
+        fsm && fsm.gameObject.scene.name == ArenaScene &&
+        fsm.gameObject.name.StartsWith("Colosseum Manager", StringComparison.OrdinalIgnoreCase) &&
+        fsm.FsmName is "Manager" or "Battle Control";
+
+    private void OnWaveFsmEnabled(On.PlayMakerFSM.orig_OnEnable orig, PlayMakerFSM fsm) {
+        orig(fsm);
+        // HKMP enables the authoritative copy after scene load and during host transfers.
+        if (!_loadout.IsActive || !IsWaveController(fsm) || !fsm.enabled) return;
+        fsm.enabled = false;
+        if (!_disabledWaveFsms.Contains(fsm)) _disabledWaveFsms.Add(fsm);
+    }
+
     private void DisableVanillaColosseumWaves() {
         // Target ONLY Colosseum wave-spawner FSMs so doors, cameras, and hero FSMs remain intact.
         // Preserve already-captured FSMs across rematches so RestoreVanillaColosseumWaves() always
@@ -541,9 +571,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         var fsms = FindObjectsOfType<PlayMakerFSM>();
         foreach (var fsm in fsms) {
             if (!fsm || !fsm.gameObject || !fsm.enabled) continue;
-            string gn = fsm.gameObject.name;
-            if (gn.IndexOf("Colosseum Manager", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                gn.IndexOf("Wave ", StringComparison.OrdinalIgnoreCase) >= 0) {
+            if (IsWaveController(fsm)) {
                 fsm.enabled = false;
                 if (!_disabledWaveFsms.Contains(fsm)) _disabledWaveFsms.Add(fsm);
             }
@@ -564,9 +592,9 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         var rightHit = Physics2D.Raycast(origin, Vector2.right, 45f, TerrainMask);
         if (leftHit.collider && rightHit.collider) {
             float span = rightHit.point.x - leftHit.point.x;
-            if (span >= 14f) return (leftHit.point.x + rightHit.point.x) * 0.5f;
+            if (span >= 20f && span <= 45f) return (leftHit.point.x + rightHit.point.x) * 0.5f;
         }
-        return refX + 8f;
+        return refX;
     }
 
     private float SampleArenaFloorY(float x, float refY) {
@@ -1852,6 +1880,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         StopManagedCoroutine(ref _returnCoroutine);
         CleanupMatchState();
         UnitySceneManager.activeSceneChanged -= OnSceneChanged;
+        On.PlayMakerFSM.OnEnable -= OnWaveFsmEnabled;
         if (_transport != null) _transport.OnPartnerDisconnected -= OnPartnerDisconnected;
 
         On.HeroController.Die -= OnHeroDie;

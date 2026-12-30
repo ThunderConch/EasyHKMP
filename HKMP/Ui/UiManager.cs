@@ -281,6 +281,7 @@ internal class UiManager : IUiManager {
 
     internal static UiManager Instance { get; private set; }
     private bool _soloConnectOverlayOpen;
+    private bool _resumeSoloInput;
     private int _lastBackFrame = -1;
 
     public UiManager(ModSettings modSettings, NetClient netClient) {
@@ -290,7 +291,8 @@ internal class UiManager : IUiManager {
     }
 
     internal void OpenSoloConnectOverlay() {
-        if (_netClient.IsConnected || _connectGroup == null || _connectInterface == null) return;
+        if (_soloConnectOverlayOpen || _netClient.IsConnected || _connectGroup == null || _connectInterface == null) return;
+        _resumeSoloInput = IH != null && IH.acceptingInput;
         EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.PendingMenuLaunch = true;
         EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession = true;
         _soloConnectOverlayOpen = true;
@@ -326,6 +328,9 @@ internal class UiManager : IUiManager {
             IH.inputActions?.pause?.ClearInputState();
             IH.AllowPause();
             IH.StopUIInput();
+            // StopUIInput also clears acceptingInput. Cancelling the overlay has
+            // no subsequent scene transition to restart gameplay input.
+            if (_resumeSoloInput) IH.StartAcceptingInput();
         }
         HeroController.SilentInstance?.RegainControl();
     }

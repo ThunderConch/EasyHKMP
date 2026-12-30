@@ -590,6 +590,11 @@ internal class ItemSync {
     }
 
     private void OnUpdate() {
+        // Trial gear is temporary. In particular the loaned Pure Nail must not
+        // move the Nailsmith to the cliff or publish a vanilla save update.
+        if (EasyHKMP.HybridCoop.Core.HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive == true)
+            return;
+
         if (_extraEssence > 0) {
             PlayerData.instance.dreamOrbs = Mathf.Max(0, PlayerData.instance.dreamOrbs - _extraEssence);
             _extraEssence = 0;

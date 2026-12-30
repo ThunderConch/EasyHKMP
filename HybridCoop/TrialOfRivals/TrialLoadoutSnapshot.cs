@@ -124,7 +124,19 @@ internal sealed class TrialLoadoutSnapshot {
 
         hero.MaxHealth();
         hero.CharmUpdate();
+        RefreshMaskSlots();
         PlayMakerFSM.BroadcastEvent("UPDATE NAIL DAMAGE");
+    }
+
+    private static void RefreshMaskSlots() {
+        var hud = GameCameras.instance?.hudCanvas;
+        if (!hud) return;
+        foreach (var fsm in hud.GetComponentsInChildren<PlayMakerFSM>(true)) {
+            // MAX HP UP alone leaves empty trial slots on a smaller original save.
+            if (fsm && fsm.isActiveAndEnabled && fsm.FsmName == "health_display" &&
+                System.Array.Exists(fsm.FsmStates, state => state.Name == "Check Max HP"))
+                fsm.SetState("Check Max HP");
+        }
     }
 
     internal void Restore() {
@@ -212,6 +224,7 @@ internal sealed class TrialLoadoutSnapshot {
             hero.CharmUpdate();
             PlayMakerFSM.BroadcastEvent("UPDATE NAIL DAMAGE");
             SyncHudVitals(hero, data, targetHp, targetBlue, targetMp, targetRes);
+            RefreshMaskSlots();
         }
     }
 
