@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Hkmp.Game.Client.Entity;
 using Hkmp.Game.Client.Skin;
 using Hkmp.Game.Client.Skin.Design;
 using Hkmp.Game.LocalCoop;
@@ -44,6 +45,8 @@ internal class FriendHealth {
     /// The last health that was received from each of the other players.
     /// </summary>
     private readonly Dictionary<ushort, PlayerHealth> _others = new();
+    private readonly Dictionary<ushort, int> _peakTotal = new();
+    private readonly Dictionary<ushort, byte> _lastMaxHealth = new();
 
     /// <summary>
     /// The masks above the heads of the players in our room.
@@ -72,12 +75,15 @@ internal class FriendHealth {
     internal static bool SuppressDisplay { get; set; }
 
     /// <summary>
-    /// Returns the latest received total health (masks + lifeblood) and total max for a connected peer.
+    /// Returns the latest received total health (masks + lifeblood) and peak total max for a connected peer,
+    /// accurately preserving the denominator under Joni's Blessing and Lifeblood Heart.
     /// </summary>
     internal bool TryGetHealth(ushort id, out int current, out int max) {
         if (_others.TryGetValue(id, out var h)) {
             current = h.Health + h.Lifeblood;
-            max = System.Math.Max(1, h.MaxHealth + h.Lifeblood);
+            int minFloor = h.MaxHealth <= 1 ? 7 : h.MaxHealth; // Joni's Blessing reports MaxHealth=1 (min vanilla Joni is 7)
+            int peak = _peakTotal.TryGetValue(id, out var recorded) ? recorded : current;
+            max = System.Math.Max(1, System.Math.Max(minFloor, peak));
             return true;
         }
         current = 0;
@@ -129,6 +135,8 @@ internal class FriendHealth {
 
         _rows.Clear();
         _others.Clear();
+        _peakTotal.Clear();
+        _lastMaxHealth.Clear();
         UiManager.HealthList?.SetRows([]);
         UiManager.HealthList?.SetPlayerTwo(null, null, 0, 0);
     }
@@ -139,6 +147,16 @@ internal class FriendHealth {
     public void OnHealth(PlayerHealth health) {
         if (!_others.TryGetValue(health.Id, out var known) || known.Number < health.Number) {
             _others[health.Id] = health;
+            int total = health.Health + health.Lifeblood;
+            bool maxChanged = !_lastMaxHealth.TryGetValue(health.Id, out var prevMax) || prevMax != health.MaxHealth;
+            _lastMaxHealth[health.Id] = health.MaxHealth;
+
+            if (maxChanged || (health.Lifeblood == 0 && health.MaxHealth > 1)) {
+                _peakTotal[health.Id] = System.Math.Max(health.MaxHealth, total);
+            } else {
+                int prevPeak = _peakTotal.TryGetValue(health.Id, out var p) ? p : health.MaxHealth;
+                _peakTotal[health.Id] = System.Math.Max(prevPeak, total);
+            }
             _nextShowTime = 0f;
         }
     }
@@ -148,6 +166,8 @@ internal class FriendHealth {
     /// </summary>
     public void OnPlayerDisconnect(ushort id) {
         _others.Remove(id);
+        _peakTotal.Remove(id);
+        _lastMaxHealth.Remove(id);
         RemoveRow(id);
     }
 
@@ -159,9 +179,10 @@ internal class FriendHealth {
     }
 
     private void OnUpdate() {
-        // With two players at one screen, both always need to see their health
+        // With two players at one screen, or in HybridCoop (diegetic partner aura), keep health sync active.
         var coop = CoopHost.Current;
-        if (!_serverSettings.ShowHealth && coop == null && !SecondCopy.IsOn) {
+        bool syncAllowed = _serverSettings.ShowHealth || OwnBosses.IsHybrid || coop != null || SecondCopy.IsOn;
+        if (!syncAllowed) {
             if (_own != null) {
                 Hide();
                 _own = null;
@@ -182,7 +203,9 @@ internal class FriendHealth {
             return;
         }
 
-        var display = (coop != null || SuppressDisplay) ? HealthDisplay.Off : _modSettings.HealthDisplay;
+        var display = (coop != null || SuppressDisplay || !_serverSettings.ShowHealth)
+            ? HealthDisplay.Off
+            : _modSettings.HealthDisplay;
         UpdateRows(display is HealthDisplay.AboveHeads or HealthDisplay.Both);
 
         UiManager.HealthList.SetRows(display is not (HealthDisplay.List or HealthDisplay.Both)

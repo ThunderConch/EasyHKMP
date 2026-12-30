@@ -31,6 +31,7 @@ public sealed class BossAggroEvaluator {
     public const float FatigueStartSeconds = 6.0f;
     public const float FatigueRatePerSecond = 14.0f;
     public const float FatigueMaxPenalty = 36.0f;
+    public const float ThreatCap = 28.0f;
     public const float FocusHealBonus = 14.0f;
     public const float ReviveProtectionPenalty = 1000.0f;
     public const float SwitchMargin = 4.5f;
@@ -48,6 +49,7 @@ public sealed class BossAggroEvaluator {
     }
 
     private readonly List<DamageSample> _samples = new();
+    private int _prevAliveCount;
     public int? CurrentTarget { get; private set; }
     public float LockedUntil { get; private set; } = float.NegativeInfinity;
     public float TrackingSince { get; private set; } = float.NegativeInfinity;
@@ -99,6 +101,13 @@ public sealed class BossAggroEvaluator {
             return null;
         }
 
+        // When a partner revives (alive count rises 1 -> 2+), reset continuous tracking start
+        // so solo survival time does not instantly max out fatigue on the survivor.
+        if (hasCurrent && aliveCount >= 2 && _prevAliveCount == 1) {
+            TrackingSince = now;
+        }
+        _prevAliveCount = aliveCount;
+
         // Stage 1: Minimum 2.0s hold (unless current target became downed/absent or just revived).
         if (hasCurrent && !currentCand.IsReviveProtected && now < LockedUntil) {
             return currentCand.PlayerKey;
@@ -146,9 +155,9 @@ public sealed class BossAggroEvaluator {
     }
 
     private float ScoreCandidate(AggroCandidate c, float now, float continuousTrackedSeconds) {
-        // Stage 2: Proximity + Recent 3s Burst Damage Threat
+        // Stage 2: Proximity + Recent 3s Burst Damage Threat (capped below FatigueMaxPenalty so rotation still works late-game)
         float proximity = 100f / (Math.Max(0f, c.Distance) + 2.5f);
-        float threat = Math.Min(45f, GetRecentThreatDamage(c.PlayerKey, now) * 0.45f);
+        float threat = Math.Min(ThreatCap, GetRecentThreatDamage(c.PlayerKey, now) * 0.45f);
 
         // Stage 3: Continuous Target Fatigue after 6s (reaches strong shift by 7.5~8.5s)
         float fatiguePenalty = continuousTrackedSeconds > FatigueStartSeconds
@@ -174,5 +183,6 @@ public sealed class BossAggroEvaluator {
         CurrentTarget = null;
         LockedUntil = float.NegativeInfinity;
         TrackingSince = float.NegativeInfinity;
+        _prevAliveCount = 0;
     }
 }
