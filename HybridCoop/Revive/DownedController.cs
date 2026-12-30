@@ -588,10 +588,13 @@ namespace EasyHKMP.HybridCoop.Revive
         }
 
         // Bounces the cracked shell in a short 0.35s parabolic arc from a hazard/airborne death spot
-        // onto the nearest safe platform instead of snapping instantaneously.
+        // onto the nearest safe platform, followed by a tiny 0.12s ceramic settle bounce.
         private IEnumerator BounceShellArc(HeroController hero, Vector2 destination)
         {
             const float duration = 0.35f;
+            const float settleDuration = 0.12f;
+            const float settleHeight = 0.25f;
+
             Vector2 start = hero.transform.position;
             float apex = Mathf.Clamp(Mathf.Abs(destination.x - start.x) * 0.22f + 1.15f, 1.0f, 2.4f);
             float elapsed = 0f;
@@ -608,6 +611,20 @@ namespace EasyHKMP.HybridCoop.Revive
             {
                 PlaceHero(hero, destination);
                 NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.32f, 1.28f);
+
+                float settleElapsed = 0f;
+                while (settleElapsed < settleDuration && hero && IsDowned)
+                {
+                    settleElapsed += Time.deltaTime;
+                    float st = Mathf.Clamp01(settleElapsed / settleDuration);
+                    PlaceHero(hero, destination + Vector2.up * (Mathf.Sin(Mathf.PI * st) * settleHeight));
+                    yield return null;
+                }
+                if (hero && IsDowned)
+                {
+                    PlaceHero(hero, destination);
+                    NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.18f, 1.46f);
+                }
             }
             _shellBounce = null;
         }
