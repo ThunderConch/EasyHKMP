@@ -250,17 +250,29 @@ internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
         _router.SendReliable(HybridPacketId.ReviveState, packet.Serialize());
     }
 
-    private void OnDestroy() => _flare?.Dispose();
+    private void OnDestroy() {
+        ShadeVoidOrb.ClearAll();
+        _flare?.Dispose();
+    }
 
     private sealed class ShadeVoidOrb : MonoBehaviour {
+        private static readonly System.Collections.Generic.List<ShadeVoidOrb> Active = new();
         private Vector3 _vel;
         private SoulFlare _flare;
         private float _born;
+
+        internal static void ClearAll() {
+            for (int i = Active.Count - 1; i >= 0; i--) {
+                if (Active[i]) Destroy(Active[i].gameObject);
+            }
+            Active.Clear();
+        }
 
         internal void Launch(Vector3 velocity, Renderer refBody) {
             _vel = velocity;
             _born = Time.time;
             _flare = new SoulFlare(gameObject, refBody);
+            Active.Add(this);
         }
 
         private void Update() {
@@ -281,6 +293,9 @@ internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
             }
         }
 
-        private void OnDestroy() => _flare?.Dispose();
+        private void OnDestroy() {
+            Active.Remove(this);
+            _flare?.Dispose();
+        }
     }
 }

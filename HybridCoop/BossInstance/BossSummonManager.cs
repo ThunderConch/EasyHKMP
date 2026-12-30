@@ -77,6 +77,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
             public Bench RequesterBench;
             public Phase Phase;
             public bool StartedInRoom;
+            public Vector3 OriginPosition;
             public float StartedAt;
             public float Deadline;
             public bool PartnerArrivalShown;
@@ -142,10 +143,13 @@ namespace EasyHKMP.HybridCoop.BossInstance
                 if (summon.Phase == Phase.OutgoingOffer)
                 {
                     var cfg = HybridCoopManager.Instance?.Config;
-                    if (CoopInput.DeclinePressed(cfg != null ? cfg.DeclineKey : KeyCode.N))
+                    bool walkedAway = summon.StartedInRoom && HeroController.SilentInstance &&
+                        ((Vector2)(HeroController.SilentInstance.transform.position - summon.OriginPosition)).sqrMagnitude
+                        > (EntranceRange + 2.5f) * (EntranceRange + 2.5f);
+                    if (walkedAway || CoopInput.DeclinePressed(cfg != null ? cfg.DeclineKey : KeyCode.N))
                     {
                         SendEvent(BossInstanceEvent.Cancel, summon.Id);
-                        CancelPendingRequest("Boss summon cancelled.");
+                        CancelPendingRequest(walkedAway ? "Walked away from entrance." : "Boss summon cancelled.");
                         return;
                     }
                 }
@@ -215,8 +219,10 @@ namespace EasyHKMP.HybridCoop.BossInstance
 
         private TransitionPoint FindBossEntranceGate()
         {
-            string scene = UnitySceneManager.GetActiveScene().name;
-            if (!OrdinaryBossDestinations.Contains(scene) || IsPartnerInLocalScene()) return null;
+            var activeScene = UnitySceneManager.GetActiveScene();
+            string scene = activeScene.name;
+            if (!OrdinaryBossDestinations.Contains(scene) || IsPartnerInLocalScene() ||
+                !BossArenaDetector.HasLiveRegularBoss(activeScene)) return null;
 
             Vector3 position = HeroController.instance.transform.position;
             TransitionPoint nearest = null;
@@ -284,6 +290,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
                 RequesterBench = Bench.Capture(PlayerData.instance),
                 Phase = Phase.OutgoingOffer,
                 StartedInRoom = startedInRoom,
+                OriginPosition = HeroController.SilentInstance ? HeroController.SilentInstance.transform.position : Vector3.zero,
                 StartedAt = Time.realtimeSinceStartup,
                 Deadline = Time.realtimeSinceStartup + SummonTimeoutSeconds
             };

@@ -36,6 +36,7 @@ namespace UnityEngine {
     }
     public struct Vector3(float a,float b,float c) {
         public float x=a,y=b,z=c;
+        public static Vector3 zero => new(0,0,0);
         public static Vector3 operator -(Vector3 a,Vector3 b)=>new(a.x-b.x,a.y-b.y,a.z-b.z);
     }
     public static class Mathf {
@@ -174,6 +175,7 @@ namespace EasyHKMP.HybridCoop.Core {
     }
     public static class BossArenaDetector {
         public static bool IsReviveRuleScene()=>false;
+        public static bool HasLiveRegularBoss(Scene s)=>true;
         public static bool IsDreamEncounter(string s)=>false;
         public static bool IsColosseumScene(string s)=>false;
     }

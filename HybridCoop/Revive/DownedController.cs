@@ -297,7 +297,11 @@ namespace EasyHKMP.HybridCoop.Revive
             {
                 // Boss/Pantheon revive HP tapers with down count:
                 // 1st: full, 2nd: half (min 2), 3rd: 2 masks, 4th+: 1 mask.
-                int maxHp = PlayerData.instance != null ? Math.Max(1, PlayerData.instance.maxHealth) : 5;
+                var data = PlayerData.instance;
+                bool joni = data != null && data.equippedCharm_27;
+                int maxHp = data == null ? 5
+                    : joni ? Math.Max(1, data.joniHealthBlue > 0 ? data.joniHealthBlue : data.maxHealthBase)
+                    : Math.Max(1, data.maxHealth);
                 int targetHp = downCount <= 1 ? maxHp
                     : downCount == 2 ? Math.Max(2, maxHp / 2)
                     : downCount == 3 ? 2
@@ -310,7 +314,19 @@ namespace EasyHKMP.HybridCoop.Revive
 
         private static void RestoreHealthTo(HeroController hero, int targetHp)
         {
-            int current = PlayerData.instance != null ? Math.Max(0, PlayerData.instance.health) : 0;
+            var data = PlayerData.instance;
+            if (data != null && data.equippedCharm_27)
+            {
+                // Joni's Blessing keeps 1 normal mask and stores extra masks in healthBlue.
+                if (data.health <= 0) hero.AddHealth(1);
+                int desiredBlue = Math.Max(0, targetHp - 1);
+                int toAddBlue = desiredBlue - Math.Max(0, data.healthBlue);
+                for (int i = 0; i < toAddBlue; i++)
+                    EventRegister.SendEvent("ADD BLUE HEALTH");
+                return;
+            }
+
+            int current = data != null ? Math.Max(0, data.health) : 0;
             int delta = targetHp - current;
             if (delta > 0) hero.AddHealth(delta);
         }
@@ -490,6 +506,7 @@ namespace EasyHKMP.HybridCoop.Revive
             if (!game || data == null || data.visitedDirtmouth ||
                 UnitySceneManager.GetActiveScene().name != AwakeningScene ||
                 game.gameState != GlobalEnums.GameState.PLAYING || game.IsInSceneTransition ||
+                hero.controlReqlinquished || game.inputHandler?.acceptingInput != true ||
                 !hero.cState.onGround || hero.cState.dead || hero.cState.transitioning ||
                 !HasPartnerInScene())
                 return;
