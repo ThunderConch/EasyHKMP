@@ -24,11 +24,11 @@ internal static class PanelStyle {
     /// </summary>
     public const float HeaderHeight = 78f;
 
-    public static readonly Color BackgroundColor = new(0f, 0f, 0f, 0.7f);
-    public static readonly Color LineColor = new(1f, 1f, 1f, 0.25f);
-    public static readonly Color ExplanationColor = new(0.75f, 0.75f, 0.75f);
-    public static readonly Color PositiveColor = new(0.55f, 0.9f, 0.55f);
-    public static readonly Color NegativeColor = new(1f, 0.55f, 0.5f);
+    public static readonly Color BackgroundColor = new(0.02f, 0.025f, 0.055f, 0.82f);
+    public static readonly Color LineColor = new(0.88f, 0.94f, 1f, 0.30f);
+    public static readonly Color ExplanationColor = new(0.78f, 0.84f, 0.90f);
+    public static readonly Color PositiveColor = new(0.72f, 0.94f, 0.82f);
+    public static readonly Color NegativeColor = new(0.95f, 0.56f, 0.48f);
 
     /// <summary>
     /// Create the heading of a panel, with the line below it.

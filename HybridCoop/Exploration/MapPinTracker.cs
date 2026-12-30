@@ -135,15 +135,15 @@ namespace EasyHKMP.HybridCoop.Exploration
                 return;
 
             if (!_partnerPin && _partnerMapPosition.HasValue)
-                _partnerPin = CreatePin(_map.compassIcon, "HybridCoop Partner", new Color(0.35f, 0.95f, 1f));
+                _partnerPin = CreatePin(_map.compassIcon, "HybridCoop Partner", new Color(0.76f, 0.91f, 1f));
             if (!_shadePin && _shadeMapPosition.HasValue)
-                _shadePin = CreatePin(_map.shadeMarker, "HybridCoop Partner Shade", new Color(0.85f, 0.55f, 1f));
+                _shadePin = CreatePin(_map.shadeMarker, "HybridCoop Partner Shade", new Color(0.72f, 0.68f, 0.88f));
 
             PlacePin(_partnerPin, _partnerMapPosition);
             bool echo = HybridCoopManager.Instance?.PartnerWarp?.EchoVisible == true;
             if (echo && !_echo && _partnerPin)
             {
-                _echo = CreatePin(_map.compassIcon, "HybridCoop Bench Echo", new Color(0.65f, 1f, 1f, 0.48f));
+                _echo = CreatePin(_map.compassIcon, "HybridCoop Bench Echo", new Color(0.96f, 0.99f, 1f, 0.48f));
                 if (_echo) _echo.sortingOrder = _partnerPin.sortingOrder - 1;
             }
             if (_echo)

@@ -85,13 +85,21 @@ namespace EasyHKMP.HybridCoop.Infra
             if (!_visible) return;
 
             var scale = Hkmp.Ui.CoopHud.Scale;
-            GUILayout.BeginArea(new Rect(20, Mathf.Max(20, Screen.height - 20 - 196 * scale), 312 * scale, 196 * scale), GUI.skin.box);
-            Hkmp.Ui.CoopHud.Label(CoopText.Pick("HybridCoop host settings (F10)", "HybridCoop 호스트 설정 (F10)"));
+            float w = 320f * scale;
+            float h = 216f * scale;
+            var rect = new Rect(20f * scale, Mathf.Max(20f * scale, Screen.height - 20f * scale - h), w, h);
+            Hkmp.Ui.CoopHud.DrawPanel(rect);
+
+            float pad = 14f * scale;
+            GUILayout.BeginArea(new Rect(rect.x + pad, rect.y + pad, rect.width - pad * 2f, rect.height - pad * 2f));
+            Hkmp.Ui.CoopHud.Header(CoopText.Pick("Host settings (F10)", "호스트 설정 (F10)"));
             Hkmp.Ui.CoopHud.Label(CoopText.Pick($"Boss health ×{_config.BossHpMultiplier:F1}", $"보스 체력 {_config.BossHpMultiplier:F1}배"));
             _config.BossHpMultiplier = Mathf.Round(GUILayout.HorizontalSlider(_config.BossHpMultiplier, 1f, 3f) * 10f) / 10f;
-            Hkmp.Ui.CoopHud.Label(CoopText.Pick($"SOUL per boss hit ×{_config.BossSoulGainMultiplier:F1}", $"보스전 대못 영혼 획득량 {_config.BossSoulGainMultiplier:F1}배"));
+            GUILayout.Space(4f * scale);
+            Hkmp.Ui.CoopHud.Label(CoopText.Pick($"SOUL per boss hit ×{_config.BossSoulGainMultiplier:F1}", $"보스전 영혼 획득량 {_config.BossSoulGainMultiplier:F1}배"));
             _config.BossSoulGainMultiplier = Mathf.Round(GUILayout.HorizontalSlider(_config.BossSoulGainMultiplier, 0.5f, 1.5f) * 10f) / 10f;
-            _config.AllowUnvisitedBenchWarp = GUILayout.Toggle(_config.AllowUnvisitedBenchWarp,
+            GUILayout.Space(6f * scale);
+            _config.AllowUnvisitedBenchWarp = Hkmp.Ui.CoopHud.Toggle(_config.AllowUnvisitedBenchWarp,
                 CoopText.Pick("Allow unvisited bench warp", "미방문 벤치 워프 허용"));
             GUILayout.EndArea();
         }

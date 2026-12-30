@@ -8,6 +8,8 @@ namespace Hkmp.Ui;
 internal static class CoopHud {
     private static GUIStyle _box;
     private static GUIStyle _label;
+    private static GUIStyle _header;
+    private static GUIStyle _toggle;
     private static GUIStyle _whisper;
     private static GUIStyle _caption;
     private static Texture2D _glowTex;
@@ -49,6 +51,37 @@ internal static class CoopHud {
 
     internal static void Label(string text) =>
         GUILayout.Label(text, Style(ref _label, GUI.skin.label, TextAnchor.MiddleLeft));
+
+    internal static void Header(string text) {
+        var style = Style(ref _header, GUI.skin.label, TextAnchor.MiddleCenter, 1.08f);
+        style.font = UiFonts.MenuFont ?? UiFonts.HudFont;
+        GUILayout.Label(text, style);
+        var line = GUILayoutUtility.GetRect(1f, 2f * Scale, GUILayout.ExpandWidth(true));
+        var old = GUI.color;
+        GUI.color = PanelStyle.LineColor;
+        GUI.DrawTexture(line, Texture2D.whiteTexture);
+        GUI.color = old;
+        GUILayout.Space(6f * Scale);
+    }
+
+    internal static bool Toggle(bool value, string text) {
+        var style = Style(ref _toggle, GUI.skin.toggle, TextAnchor.MiddleLeft);
+        return GUILayout.Toggle(value, "  " + text, style);
+    }
+
+    // Draws a Hollow Knight Void-ink translucent panel with a crisp 1px Soul-ivory border matching PanelStyle.
+    internal static void DrawPanel(Rect rect) {
+        var old = GUI.color;
+        GUI.color = PanelStyle.BackgroundColor;
+        GUI.DrawTexture(rect, Texture2D.whiteTexture);
+        GUI.color = PanelStyle.LineColor;
+        float b = Mathf.Max(1f, Mathf.Round(Scale));
+        GUI.DrawTexture(new Rect(rect.x, rect.y, rect.width, b), Texture2D.whiteTexture);
+        GUI.DrawTexture(new Rect(rect.x, rect.yMax - b, rect.width, b), Texture2D.whiteTexture);
+        GUI.DrawTexture(new Rect(rect.x, rect.y, b, rect.height), Texture2D.whiteTexture);
+        GUI.DrawTexture(new Rect(rect.xMax - b, rect.y, b, rect.height), Texture2D.whiteTexture);
+        GUI.color = old;
+    }
 
     internal static void Whisper(string hint, float age) {
         var style = Style(ref _whisper, GUI.skin.label, TextAnchor.MiddleCenter);
@@ -132,12 +165,14 @@ internal static class CoopHud {
     }
 
     internal static void Box(Rect anchor, string text) {
-        var style = Style(ref _box, GUI.skin.box, TextAnchor.MiddleCenter);
+        var style = Style(ref _box, GUI.skin.label, TextAnchor.MiddleCenter);
         var content = new GUIContent(text);
-        var width = Mathf.Min(Screen.width - 16f, Mathf.Max(anchor.width * Scale, style.CalcSize(content).x + 24f * Scale));
-        var height = Mathf.Max(anchor.height * Scale, style.CalcHeight(content, width) + 10f * Scale);
+        var width = Mathf.Min(Screen.width - 16f, Mathf.Max(anchor.width * Scale, style.CalcSize(content).x + 28f * Scale));
+        var height = Mathf.Max(anchor.height * Scale, style.CalcHeight(content, width) + 14f * Scale);
         var x = Mathf.Clamp(anchor.center.x - width / 2f, 8f, Screen.width - width - 8f);
         var y = Mathf.Clamp(anchor.y, 8f, Screen.height - height - 8f);
-        GUI.Box(new Rect(x, y, width, height), content, style);
+        var rect = new Rect(x, y, width, height);
+        DrawPanel(rect);
+        GUI.Label(rect, content, style);
     }
 }
