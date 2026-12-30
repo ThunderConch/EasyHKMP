@@ -240,6 +240,7 @@ internal class ClientManager : IClientManager {
 
     private bool _trialPvpOverrideActive;
     private bool _trialSavedPvpEnabled;
+    private readonly Dictionary<int, bool> _trialSavedDamageHero = new();
 
     internal void SetTrialPvpOverride(bool enabled) {
         if (enabled && !_trialPvpOverrideActive) {
@@ -257,7 +258,15 @@ internal class ClientManager : IClientManager {
     internal void SetRemotePlayerPvpBodySuppressed(ushort playerId, bool suppressed) {
         if (!_playerData.TryGetValue(playerId, out var data) || !data.PlayerObject) return;
         foreach (var dmg in data.PlayerObject.GetComponentsInChildren<DamageHero>(true)) {
-            if (dmg) dmg.enabled = !suppressed;
+            if (!dmg) continue;
+            int id = dmg.GetInstanceID();
+            if (suppressed) {
+                if (!_trialSavedDamageHero.ContainsKey(id)) _trialSavedDamageHero[id] = dmg.enabled;
+                dmg.enabled = false;
+            } else if (_trialSavedDamageHero.TryGetValue(id, out bool prev)) {
+                dmg.enabled = prev;
+                _trialSavedDamageHero.Remove(id);
+            }
         }
     }
 

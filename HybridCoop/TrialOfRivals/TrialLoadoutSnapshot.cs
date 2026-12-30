@@ -6,7 +6,8 @@ namespace EasyHKMP.HybridCoop.TrialOfRivals;
 // Captures a lossless snapshot of PlayerData before entering Trial of Rivals, applies
 // standardized PvP stats (9 masks, Pure Nail 21, all abilities/spells/charms, 11 notches)
 // using SetBoolInternal (never firing ModHooks.SetPlayerBoolHook), and restores 100% of
-// the player's real save state on exit—zero save pollution.
+// the player's real save state on exit—restoring health/soul AFTER CharmUpdate() because
+// CharmUpdate() internally invokes MaxHealth().
 internal sealed class TrialLoadoutSnapshot {
     private bool _captured;
     private int _maxHealth;
@@ -14,10 +15,15 @@ internal sealed class TrialLoadoutSnapshot {
     private int _health;
     private int _healthBlue;
     private int _joniHealthBlue;
+    private int _mpCharge;
+    private int _mpReserve;
+    private int _mpReserveMax;
     private int _nailDamage;
     private int _nailSmithUpgrades;
     private int _charmSlots;
-    private int _mpReserveMax;
+    private int _charmSlotsFilled;
+    private int _royalCharmState;
+    private int _grimmChildLevel;
     private int _fireballLevel;
     private int _quakeLevel;
     private int _screamLevel;
@@ -43,10 +49,15 @@ internal sealed class TrialLoadoutSnapshot {
         _health = data.health;
         _healthBlue = data.healthBlue;
         _joniHealthBlue = data.joniHealthBlue;
+        _mpCharge = data.MPCharge;
+        _mpReserve = data.MPReserve;
+        _mpReserveMax = data.MPReserveMax;
         _nailDamage = data.nailDamage;
         _nailSmithUpgrades = data.nailSmithUpgrades;
         _charmSlots = data.charmSlots;
-        _mpReserveMax = data.MPReserveMax;
+        _charmSlotsFilled = data.charmSlotsFilled;
+        _royalCharmState = data.royalCharmState;
+        _grimmChildLevel = data.grimmChildLevel;
         _fireballLevel = data.fireballLevel;
         _quakeLevel = data.quakeLevel;
         _screamLevel = data.screamLevel;
@@ -117,12 +128,12 @@ internal sealed class TrialLoadoutSnapshot {
 
         data.maxHealthBase = _maxHealthBase;
         data.maxHealth = _maxHealth;
-        data.health = Mathf.Clamp(_health, 1, Mathf.Max(1, _maxHealth));
-        data.healthBlue = _healthBlue;
         data.joniHealthBlue = _joniHealthBlue;
         data.nailDamage = _nailDamage;
         data.nailSmithUpgrades = _nailSmithUpgrades;
         data.charmSlots = _charmSlots;
+        data.royalCharmState = _royalCharmState;
+        data.grimmChildLevel = _grimmChildLevel;
         data.MPReserveMax = _mpReserveMax;
         data.fireballLevel = _fireballLevel;
         data.quakeLevel = _quakeLevel;
@@ -157,10 +168,18 @@ internal sealed class TrialLoadoutSnapshot {
                 data.SetBoolInternal($"equippedCharm_{id}", true);
             }
         }
+        data.CalculateNotchesUsed();
+        data.charmSlotsFilled = _charmSlotsFilled;
 
         if (hero) {
+            // CharmUpdate() calls MaxHealth() internally, so restore exact health & soul AFTER it!
             hero.CharmUpdate();
             PlayMakerFSM.BroadcastEvent("UPDATE NAIL DAMAGE");
         }
+
+        data.health = Mathf.Clamp(_health, 1, Mathf.Max(1, _maxHealth));
+        data.healthBlue = Mathf.Max(0, _healthBlue);
+        data.MPCharge = Mathf.Clamp(_mpCharge, 0, 99);
+        data.MPReserve = Mathf.Clamp(_mpReserve, 0, Mathf.Max(0, _mpReserveMax));
     }
 }

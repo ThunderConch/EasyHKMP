@@ -171,6 +171,7 @@ public sealed class TrialArmorBucket {
 public sealed class TrialJarState {
     public const int MaxHits = 4;
     public const float HitCooldown = 0.25f;
+    public const float LandingDelaySeconds = 0.67f; // 0.55s drop + 0.12s glass micro-bounce
     public const float DespawnSeconds = 15f;
     public const float MinSpawnInterval = 20f;
     public const float MaxSpawnInterval = 25f;
@@ -202,7 +203,7 @@ public sealed class TrialJarState {
     }
 
     public bool CheckExpired(float now, float nextInterval) {
-        if (!Active || now - SpawnedAt < DespawnSeconds) return false;
+        if (!Active || now - SpawnedAt < LandingDelaySeconds + DespawnSeconds) return false;
         ScheduleNext(now, nextInterval);
         return true;
     }

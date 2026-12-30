@@ -164,6 +164,30 @@ Gameplay.Run(Check);
           cfg.PickRandomEnabledBoss(0) == EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind.None &&
           !pureJar.TrySpawn(50f, bossActive: false, 100f, pureKnightMode: cfg.IsPureKnightMode),
         "all bosses OFF activates Pure Knight mode and suppresses boss jar spawns");
+
+    // 5. Jar 15s despawn timer counts from landing (0.67s drop+bounce + 15.0s)
+    var timerJar = new EasyHKMP.HybridCoop.TrialOfRivals.TrialJarState();
+    timerJar.ScheduleNext(0f, 5f);
+    Check(timerJar.TrySpawn(10f, bossActive: false, 100f), "timer jar spawns at t=10");
+    Check(!timerJar.CheckExpired(25.2f, 20f), "jar does not expire before 15s post-landing");
+    Check(timerJar.CheckExpired(25.7f, 20f) && !timerJar.Active, "jar expires cleanly 15s after landing");
+
+    // 6. All HybridPacketId values (including TrialOfRivals = 208) pass enum validation and router dispatch
+    var (pHost, pGuest) = Peer.Pair();
+    pHost.Link(pGuest);
+    var rHost = new HybridPacketRouter(pHost);
+    var rGuest = new HybridPacketRouter(pGuest);
+    int receivedIds = 0;
+    foreach (HybridPacketId pid in Enum.GetValues(typeof(HybridPacketId))) {
+        Check(Enum.IsDefined(typeof(HybridPacketId), (HybridPacketId)(byte)pid),
+            $"HybridPacketId.{pid} ({(byte)pid}) is accepted by Enum.IsDefined filter");
+        rGuest.RegisterHandler(pid, (sender, data) => {
+            if (sender == 0 && data.Length == 1 && data[0] == (byte)pid) receivedIds++;
+        });
+        rHost.SendReliable(pid, new byte[] { (byte)pid });
+    }
+    Check(receivedIds == Enum.GetValues(typeof(HybridPacketId)).Length,
+        "every HybridPacketId including TrialOfRivals (208) routes end-to-end from host (ID 0) to guest");
 }
 
 static void Check(bool condition, string name) {
