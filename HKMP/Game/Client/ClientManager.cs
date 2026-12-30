@@ -238,6 +238,29 @@ internal class ClientManager : IClientManager {
     /// </summary>
     public SkinPicker SkinPicker { get; }
 
+    private bool _trialPvpOverrideActive;
+    private bool _trialSavedPvpEnabled;
+
+    internal void SetTrialPvpOverride(bool enabled) {
+        if (enabled && !_trialPvpOverrideActive) {
+            _trialPvpOverrideActive = true;
+            _trialSavedPvpEnabled = _serverSettings.IsPvpEnabled;
+            _serverSettings.IsPvpEnabled = true;
+            _playerManager.OnServerSettingsUpdated(true, false);
+        } else if (!enabled && _trialPvpOverrideActive) {
+            _trialPvpOverrideActive = false;
+            _serverSettings.IsPvpEnabled = _trialSavedPvpEnabled;
+            _playerManager.OnServerSettingsUpdated(true, false);
+        }
+    }
+
+    internal void SetRemotePlayerPvpBodySuppressed(ushort playerId, bool suppressed) {
+        if (!_playerData.TryGetValue(playerId, out var data) || !data.PlayerObject) return;
+        foreach (var dmg in data.PlayerObject.GetComponentsInChildren<DamageHero>(true)) {
+            if (dmg) dmg.enabled = !suppressed;
+        }
+    }
+
     /// <summary>
     /// The skin manager instance.
     /// </summary>

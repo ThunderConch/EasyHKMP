@@ -1,24 +1,68 @@
 using System;
+using System.Collections;
 using EasyHKMP.HybridCoop.Core;
+using Hkmp.Util;
 using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnitySceneManager = UnityEngine.SceneManagement.SceneManager;
 
 namespace EasyHKMP.HybridCoop.TrialOfRivals;
 
 // 4th Soul Signpost spawned in Room_Colosseum_01 ("Trial of Rivals").
-// Reaching this room once permanently unlocks the Multiplayer -> Trial of Rivals shortcut.
+// Reaching this room once—even in solo play—permanently unlocks the Multiplayer -> Trial of Rivals shortcut.
 internal sealed class TrialSignpost : MonoBehaviour {
     internal const string ColosseumLobbyScene = "Room_Colosseum_01";
     private const float InteractRadius = 2.4f;
+
+    private static bool _sceneHookRegistered;
+    private static TrialSignpost _activeSignpost;
 
     private SoulFlare _flare;
     private Action _onInteract;
     private float _nextPromptAt;
     private bool _wasNearby;
 
+    internal static void RegisterSceneHook() {
+        if (_sceneHookRegistered) return;
+        _sceneHookRegistered = true;
+        UnitySceneManager.activeSceneChanged += OnAnySceneChanged;
+    }
+
+    private static void OnAnySceneChanged(Scene from, Scene to) {
+        if (_activeSignpost) {
+            Destroy(_activeSignpost.gameObject);
+            _activeSignpost = null;
+        }
+        if (to.name != ColosseumLobbyScene) return;
+
+        TrialUnlockStore.MarkUnlocked();
+        if (MonoBehaviourUtil.Instance) {
+            MonoBehaviourUtil.Instance.StartCoroutine(SpawnNextFrame());
+        }
+    }
+
+    private static IEnumerator SpawnNextFrame() {
+        yield return null;
+        if (_activeSignpost) yield break;
+        var hero = HeroController.SilentInstance;
+        if (!hero) yield break;
+        var refBody = hero.GetComponent<Renderer>();
+        if (!refBody) yield break;
+
+        _activeSignpost = SpawnInLobby(refBody, () => {
+            var mgr = HybridCoopManager.Instance?.TrialOfRivals;
+            if (mgr != null && HybridCoopManager.Instance.Transport?.IsConnected == true) {
+                mgr.RequestEntry();
+            } else {
+                // Solo play feedback: chime + visual burst signaling the mode is unlocked in Multiplayer menu.
+                NativeFx.PlayBeaconChime(true);
+            }
+        });
+    }
+
     internal static TrialSignpost SpawnInLobby(Renderer refBody, Action onInteract) {
         if (!refBody) return null;
 
-        // Anchor beside the 3 existing Trial boards in Room_Colosseum_01; fall back to lobby floor.
         Vector3 pos = FindSignpostAnchor();
         var go = new GameObject("TrialOfRivals Signpost");
         go.transform.position = pos;
@@ -31,7 +75,6 @@ internal sealed class TrialSignpost : MonoBehaviour {
 
     private static Vector3 FindSignpostAnchor() {
         var hero = HeroController.SilentInstance;
-        // Look for existing Colosseum trial board objects to place the 4th signpost right beside them.
         var all = FindObjectsOfType<GameObject>();
         float rightmostBoardX = float.NegativeInfinity;
         float boardY = hero ? hero.transform.position.y - 0.8f : 6.4f;
@@ -80,5 +123,8 @@ internal sealed class TrialSignpost : MonoBehaviour {
         }
     }
 
-    private void OnDestroy() => _flare?.Dispose();
+    private void OnDestroy() {
+        _flare?.Dispose();
+        if (_activeSignpost == this) _activeSignpost = null;
+    }
 }

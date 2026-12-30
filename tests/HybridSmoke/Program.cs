@@ -78,7 +78,7 @@ Gameplay.Run(Check);
 
 // Trial of Rivals Phase 1 pure-C# deterministic state machine tests
 {
-    // 1. 2-float leaky bucket (0.14s hold) 40% single-cast burst cap
+    // 1. 2-float leaky bucket (0.14s hold) 40% single-cast burst cap + Quick Slash unclipped drain
     var bucket = new EasyHKMP.HybridCoop.TrialOfRivals.TrialArmorBucket();
     bucket.Reset(136); // Pure Nail 21 * 6.5 (Hornet) -> 40% cap = 54.4 -> 54 max per burst
     int t1 = bucket.ApplyDamage(30, 1.00f);
@@ -91,20 +91,32 @@ Gameplay.Run(Check);
     Check(later == 32 && bucket.CurrentHp == 50,
         "boss armor leaky bucket drains cleanly after 0.14s hold for follow-up hits");
 
-    // 2. Host-authoritative 4-hit Boss Soul Glass Jar
+    // Quick Slash + Unbreakable Strength (32 dmg every 0.25s) must never be clipped
+    var qsBucket = new EasyHKMP.HybridCoop.TrialOfRivals.TrialArmorBucket();
+    qsBucket.Reset(136);
+    int q1 = qsBucket.ApplyDamage(32, 1.00f);
+    int q2 = qsBucket.ApplyDamage(32, 1.25f);
+    int q3 = qsBucket.ApplyDamage(32, 1.50f);
+    int q4 = qsBucket.ApplyDamage(32, 1.75f);
+    Check(q1 == 32 && q2 == 32 && q3 == 32 && q4 == 32 && qsBucket.CurrentHp == 8,
+        "Quick Slash + Strength (32 dmg / 0.25s) is never clipped by leaky bucket");
+
+    // 2. Host-authoritative 4-hit Boss Soul Glass Jar with per-player cooldown & steal support
     var jar = new EasyHKMP.HybridCoop.TrialOfRivals.TrialJarState();
     jar.ScheduleNext(0f, 20f);
     Check(!jar.TrySpawn(22f, bossActive: true, 100f), "boss jar pauses while a boss is active");
     Check(jar.TrySpawn(22f, bossActive: false, 100f) && jar.HitsRemaining == 4,
         "boss jar spawns with 4 hits once timer elapses and no boss is active");
-    bool broke1 = jar.TryRegisterHit(jar.JarId, 23.0f, out bool acc1);
-    bool brokeSpam = jar.TryRegisterHit(jar.JarId, 23.1f, out bool accSpam); // < 0.25s cooldown
+    bool broke1 = jar.TryRegisterHit(jar.JarId, 1, 23.00f, out bool acc1);
+    bool brokeSpam = jar.TryRegisterHit(jar.JarId, 1, 23.10f, out bool accSpam); // Same player < 0.25s
     Check(acc1 && !broke1 && !accSpam && !brokeSpam && jar.HitsRemaining == 3,
-        "boss jar enforces 0.25s hit cooldown against multi-hit spam");
-    jar.TryRegisterHit(jar.JarId, 23.3f, out _);
-    jar.TryRegisterHit(jar.JarId, 23.6f, out _);
-    bool broke4 = jar.TryRegisterHit(jar.JarId, 23.9f, out bool acc4);
-    Check(acc4 && broke4 && !jar.Active, "boss jar breaks on the 4th valid hit with single winner");
+        "boss jar enforces 0.25s hit cooldown per player against multi-hit spam");
+    jar.TryRegisterHit(jar.JarId, 1, 23.30f, out _);
+    jar.TryRegisterHit(jar.JarId, 1, 23.60f, out _);
+    // Player 2 steals 4th hit just 0.05s after Player 1's 3rd hit -> must succeed!
+    bool brokeSteal = jar.TryRegisterHit(jar.JarId, 2, 23.65f, out bool accSteal);
+    Check(accSteal && brokeSteal && !jar.Active,
+        "boss jar allows Player B to steal the 4th hit immediately after Player A's 3rd hit");
 
     // 3. 3-stock consumption and final finish detection
     var stocks = new EasyHKMP.HybridCoop.TrialOfRivals.TrialStockState();

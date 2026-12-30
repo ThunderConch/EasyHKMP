@@ -135,6 +135,8 @@ internal class ConnectInterface {
 
     private ComponentGroup _updateGroup;
     private ButtonComponent _updateButton;
+    private ComponentGroup _trialGroup;
+    private bool _trialShown;
 
     private ButtonComponent _savesButton;
     private ButtonComponent _enemiesButton;
@@ -431,6 +433,10 @@ internal class ConnectInterface {
         page.SetActive(true);
         _currentPage = page;
 
+        if (page == _homePage) {
+            RefreshTrialUnlockButton();
+        }
+
         if (page == _hostPage) {
             UpdateSaveMode();
         }
@@ -495,24 +501,34 @@ internal class ConnectInterface {
 #endif
 
         y = CreatePageButton(y, CoopText.Pick("Use an IP address (advanced)", "IP 주소로 연결 (고급)"), _directPage);
-
-        if (EasyHKMP.HybridCoop.TrialOfRivals.TrialUnlockStore.IsUnlocked) {
-            var trialBtn = CreateButtonComponent(_homePage, y, InnerWidth,
-                CoopText.Pick("Trial of Rivals", "결투의 시련"),
-                OnTrialOfRivalsPressed);
-            trialBtn.SetTextColor(PanelStyle.PositiveColor);
-            y -= ButtonComponent.DefaultHeight + Spacing;
-        }
-
         _firstItems[_homePage] = _pageButtons[_hostPage];
         y += Spacing;
 
         _pageBottoms[_homePage] = y;
 
+        // Dynamically shown as soon as Room_Colosseum_01 has been reached (no game restart needed).
+        _trialGroup = new ComponentGroup(false, _homePage);
+        float trialY = y - Spacing;
+        var trialBtn = CreateButtonComponent(_trialGroup, trialY, InnerWidth,
+            CoopText.Pick("Trial of Rivals", "결투의 시련"),
+            OnTrialOfRivalsPressed);
+        trialBtn.SetTextColor(PanelStyle.PositiveColor);
+
         _updateGroup = new ComponentGroup(false, _homePage);
-        y = CreateLine(_updateGroup, y);
-        _updateButton = CreateButtonComponent(_updateGroup, y, InnerWidth, "", OnUpdatePressed);
+        float updateY = CreateLine(_updateGroup, trialY - ButtonComponent.DefaultHeight - Spacing);
+        _updateButton = CreateButtonComponent(_updateGroup, updateY, InnerWidth, "", OnUpdatePressed);
         _updateButton.SetTextColor(PanelStyle.PositiveColor);
+
+        RefreshTrialUnlockButton();
+    }
+
+    private void RefreshTrialUnlockButton() {
+        if (_trialShown || _trialGroup == null || !EasyHKMP.HybridCoop.TrialOfRivals.TrialUnlockStore.IsUnlocked) {
+            return;
+        }
+        _trialShown = true;
+        _trialGroup.SetActive(true);
+        _pageBottoms[_homePage] -= ButtonComponent.DefaultHeight + Spacing;
     }
 
     private void OnTrialOfRivalsPressed() {

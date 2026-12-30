@@ -77,8 +77,10 @@ namespace EasyHKMP.HybridCoop.Exploration
             || (HasCoopSlot && GameManager.UnsafeInstance && GameManager.instance.gameState == GameState.PLAYING
                 && !GameManager.instance.IsInSceneTransition);
 
-        private bool CanTrackProgress => HasCoopSlot && (_transport is EasyHKMPTransportAdapter adapter
-            ? adapter.ClientManager.IsHybridRoom : _transport.IsConnected);
+        private bool CanTrackProgress => HasCoopSlot
+            && HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive != true
+            && (_transport is EasyHKMPTransportAdapter adapter
+                ? adapter.ClientManager.IsHybridRoom : _transport.IsConnected);
 
         private void OnTakeGeo(On.HeroController.orig_TakeGeo orig, HeroController self, int amount)
         {

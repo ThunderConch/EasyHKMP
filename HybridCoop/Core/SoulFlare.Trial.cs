@@ -122,6 +122,60 @@ internal sealed partial class SoulFlare {
         Submit();
     }
 
+    // Hornet's gleaming needle blade + taut trailing white silk thread back toward Hornet.
+    internal void DrawHornetNeedle(Vector3 pos, Vector3 threadEndLocal, float facing, float clock) {
+        BeginFrame();
+        float dirAngle = facing >= 0f ? 0f : PI;
+        // Taut silk line connecting needle eye back to Hornet's hand.
+        Vector3 toOrigin = threadEndLocal - pos;
+        float threadLen = toOrigin.magnitude;
+        if (threadLen > 0.1f) {
+            float threadAng = Atan2(toOrigin.y, toOrigin.x);
+            Streak(pos, threadAng, threadLen, 0.022f, Pearl, 0.68f);
+            Streak(pos, threadAng, threadLen, 0.048f, Blue, 0.25f);
+        }
+
+        // Sleek silver-white needle blade with dark ink backing for crisp contrast.
+        var tail = pos - new Vector3(facing * 0.95f, 0f, 0f);
+        Streak(tail, dirAngle, 1.95f, 0.11f, Ink, 0.72f);
+        Streak(tail, dirAngle, 1.85f, 0.068f, Pearl, 0.96f);
+        Glow(pos + new Vector3(facing * 0.75f, 0f, 0f), 0.35f + 0.06f * Sin(clock * 22f), Pearl, 0.82f);
+        Halo(tail, 0.16f, Pearl, 0.85f); // Needle eye ring
+        Submit();
+    }
+
+    // Hornet's Gossamer Storm (air Spell): swirling silver-white silk thread sphere.
+    internal void DrawGossamerStorm(Vector3 pos, float clock) {
+        BeginFrame();
+        float pulse = 0.88f + 0.12f * Sin(clock * 28f);
+        Glow(pos, 2.85f * pulse, Ink, 0.26f);
+        Halo(pos, 2.75f * pulse, Pearl, 0.88f);
+        Halo(pos, 2.15f * pulse, Blue, 0.62f, 1.04f, clock * 3.2f);
+        Halo(pos, 1.45f * pulse, Pearl, 0.75f, 0.94f, -clock * 4.5f);
+
+        // Crisscrossing whipping gossamer silk strands across the sphere.
+        for (int i = 0; i < 10; i++) {
+            float a = i * (PI / 5f) + clock * (i % 2 == 0 ? 5.2f : -4.4f);
+            var start = pos + Dir(a + PI) * 2.55f;
+            Streak(start, a, 5.10f * pulse, i % 2 == 0 ? 0.042f : 0.026f,
+                i % 3 == 0 ? Blue : Pearl, 0.82f);
+        }
+        Glow(pos, 0.95f, Pearl, 0.52f);
+        Submit();
+    }
+
+    // Local 1.5s Groggy fracture aura after Boss Armor breaks.
+    internal void DrawGroggyAura(Vector3 pos, float clock) {
+        BeginFrame();
+        float pulse = 0.7f + 0.3f * Sin(clock * 14f);
+        Glow(pos, 1.15f, Ink, 0.45f);
+        for (int i = 0; i < 6; i++) {
+            float a = i * (PI / 3f) + clock * 1.1f;
+            Streak(pos + Dir(a) * 0.2f, a, 0.95f * pulse, 0.04f, Pearl, 0.72f * pulse);
+        }
+        Submit();
+    }
+
     // 4th Soul Signpost in Room_Colosseum_01 ("Trial of Rivals").
     internal void DrawTrialSignpost(Vector3 pos, float clock, bool nearby) {
         BeginFrame();

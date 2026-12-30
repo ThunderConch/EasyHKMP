@@ -315,6 +315,14 @@ namespace EasyHKMP.HybridCoop.Infra
         private void OnSaveGame(On.GameManager.orig_SaveGame_int_Action1 orig, GameManager game,
             int slotId, Action<bool> callback)
         {
+            // Never persist temporary standardized Trial of Rivals loadout onto any save file.
+            if (HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive == true)
+            {
+                if (callback != null)
+                    MonoBehaviourUtil.Instance.StartCoroutine(CompleteSave(callback, false));
+                return;
+            }
+
             if (UsesDedicatedProfiles)
             {
                 var bossSummon = HybridCoopManager.Instance?.BossSummon;
@@ -347,6 +355,7 @@ namespace EasyHKMP.HybridCoop.Infra
 
         internal void RecordBench(BenchVisit visit)
         {
+            if (HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive == true) return;
             if (!HasLoadedSlot || Benches.ContainsKey(visit.Key)) return;
             Benches.Add(visit.Key, visit);
             // The native bench save can complete before PlayerData.atBench becomes true.

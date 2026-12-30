@@ -107,6 +107,7 @@ internal class HkmpMod : Mod, IGlobalSettings<ModSettings>, ILocalSettings<ModSa
         var gameObject = new GameObject("HKMP Persistent GameObject");
         Object.DontDestroyOnLoad(gameObject);
         gameObject.AddComponent<MonoBehaviourUtil>();
+        EasyHKMP.HybridCoop.TrialOfRivals.TrialSignpost.RegisterSceneHook();
 
         if (!SecondCopy.IsOn) {
             Updater.RemoveOldFiles();

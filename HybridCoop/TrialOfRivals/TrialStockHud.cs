@@ -1,15 +1,19 @@
+using Hkmp.Ui;
 using UnityEngine;
 using static UnityEngine.Mathf;
 
 namespace EasyHKMP.HybridCoop.TrialOfRivals;
 
-// Zero-text Trial of Rivals HUD:
-// - Top-left (below local masks, Geo slot): local stock diamonds (◆ ◆ ◇) + Soul Shield border when Boss-locked.
-// - Top-right: opponent's remaining stock diamonds ONLY (subtle 0.55 alpha at rest; bright flash +
-//   shatter shards when a stock breaks; micro-tremor when opponent is at 1~2 masks).
+// Minimal zero-text combat HUD for Trial of Rivals:
+// - Top-left (below local masks, Geo slot): local stock diamonds (◆ ◆ ◇) + dynamic Soul Shield
+//   border scaling to actual mask count (including Joni's Blessing) when Boss-locked.
+// - Top-right: opponent's remaining stock diamonds ONLY (quiet 0.55 alpha at rest; bright flash +
+//   4 shatter shards when a stock breaks; micro-tremor when opponent is at 1~2 masks).
+// - Non-combat prep/offer banner (Ink & Soul minimal text, zero grey boxes) only before fight starts.
 internal sealed class TrialStockHud : MonoBehaviour {
     private static Texture2D _diamondTex;
     private static Texture2D _diamondHollowTex;
+    private static GUIStyle _promptStyle;
 
     private int _prevRemoteStocks = 3;
     private int _shatterSlot = -1;
@@ -21,6 +25,7 @@ internal sealed class TrialStockHud : MonoBehaviour {
     internal int RemoteStocks { get; set; } = 3;
     internal int RemoteMasks { get; set; } = 9;
     internal bool LocalBossLocked { get; set; }
+    internal string PrepPrompt { get; set; }
 
     internal void ResetTracker(int stocks) {
         _prevRemoteStocks = stocks;
@@ -31,7 +36,7 @@ internal sealed class TrialStockHud : MonoBehaviour {
     private void Update() {
         if (!Active) return;
         if (RemoteStocks < _prevRemoteStocks) {
-            _shatterSlot = RemoteStocks; // Index of the diamond that just broke
+            _shatterSlot = RemoteStocks;
             _shatterTimer = 0.45f;
         }
         _prevRemoteStocks = RemoteStocks;
@@ -65,12 +70,35 @@ internal sealed class TrialStockHud : MonoBehaviour {
     }
 
     private void OnGUI() {
-        if (!Active || Event.current.type != EventType.Repaint) return;
+        if (Event.current.type != EventType.Repaint) return;
+
+        float s = CoopHud.Scale;
+        var old = GUI.color;
+
+        // Optional non-combat offer / ready prompt (only shown before the match begins).
+        if (!string.IsNullOrEmpty(PrepPrompt)) {
+            _promptStyle ??= new GUIStyle(GUI.skin.label) {
+                alignment = TextAnchor.MiddleCenter,
+                fontStyle = FontStyle.Bold,
+                richText = false
+            };
+            _promptStyle.fontSize = RoundToInt(17f * s);
+            float w = 520f * s;
+            float h = 34f * s;
+            var rect = new Rect((Screen.width - w) * 0.5f, 44f * s, w, h);
+            GUI.color = new Color(0.05f, 0.06f, 0.09f, 0.72f);
+            GUI.DrawTexture(rect, Texture2D.whiteTexture);
+            GUI.color = new Color(0.92f, 0.97f, 1f, 0.95f);
+            GUI.Label(rect, PrepPrompt, _promptStyle);
+        }
+
+        if (!Active) {
+            GUI.color = old;
+            return;
+        }
+
         _diamondTex ??= BuildDiamond(true);
         _diamondHollowTex ??= BuildDiamond(false);
-
-        float s = Hkmp.Ui.CoopHud.Scale;
-        var old = GUI.color;
 
         // Top-left: local stock diamonds directly below the native mask row (Geo slot).
         float lx = 112f * s;
@@ -84,9 +112,15 @@ internal sealed class TrialStockHud : MonoBehaviour {
         }
 
         // Pure-white Soul Shield frame locking the local mask row while transformed into a Boss.
+        // Dynamically sized to the player's actual total mask count (including Joni's Blessing).
         if (LocalBossLocked) {
+            var data = PlayerData.instance;
+            int totalMasks = data != null
+                ? (data.equippedCharm_27 ? Max(1, data.joniHealthBlue) : Clamp(data.maxHealth, 1, 14))
+                : 9;
+            float shieldW = Clamp(totalMasks * 27.5f + 14f, 140f, 430f) * s;
             float pulse = 0.65f + 0.35f * Sin(Time.unscaledTime * 6f);
-            var shieldRect = new Rect(102f * s, 26f * s, 248f * s, 48f * s);
+            var shieldRect = new Rect(102f * s, 26f * s, shieldW, 48f * s);
             float b = Max(1.5f, 2f * s);
             GUI.color = new Color(0.92f, 0.98f, 1f, 0.78f * pulse);
             GUI.DrawTexture(new Rect(shieldRect.x, shieldRect.y, shieldRect.width, b), Texture2D.whiteTexture);
@@ -96,7 +130,6 @@ internal sealed class TrialStockHud : MonoBehaviour {
         }
 
         // Top-right: opponent stock diamonds ONLY (mirrored right-to-left).
-        // Quiet 0.55 alpha at rest; bright flash + shatter shards on break; micro-tremor at 1~2 masks.
         float rx = Screen.width - 30f * s;
         float ry = 36f * s;
         float flashT = Clamp01(_shatterTimer / 0.45f);
@@ -107,7 +140,6 @@ internal sealed class TrialStockHud : MonoBehaviour {
             float x = rx - (i + 1) * dGap;
             float y = ry;
 
-            // Micro-tremor on the opponent's outermost active diamond when at 1~2 masks.
             if (opponentCritical && i == RemoteStocks - 1) {
                 x += Sin(Time.unscaledTime * 54f) * 1.6f * s;
                 y += Cos(Time.unscaledTime * 63f) * 1.3f * s;
@@ -119,7 +151,6 @@ internal sealed class TrialStockHud : MonoBehaviour {
                 : new Color(0.75f, 0.85f, 0.95f, baseAlpha);
             GUI.DrawTexture(new Rect(x, y, dSize, dSize), lit ? _diamondTex : _diamondHollowTex);
 
-            // Bright shatter flash + 4 diamond shards on the slot that just broke.
             if (i == _shatterSlot && flashT > 0.01f) {
                 float p = 1f - flashT;
                 float shardSize = dSize * (0.48f * flashT);

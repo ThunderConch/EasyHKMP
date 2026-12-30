@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace EasyHKMP.HybridCoop.TrialOfRivals;
 
@@ -38,9 +39,11 @@ public enum BossAttackSlot : byte {
 }
 
 // 2-float leaky bucket (0.14s hold) enforcing a 40% single-cast burst damage cap on Boss Armor.
-// Pure C# so it is deterministically unit-testable in HybridSmoke without Unity.
+// Drains at cap / 0.14s after the hold window so Quick Slash + Unbreakable Strength (32 dmg / 0.25s)
+// never gets clipped, while multi-hit spell bursts (Abyss Shriek / Flukenest) stay capped at 40%.
 public sealed class TrialArmorBucket {
     public const float HoldSeconds = 0.14f;
+    public const float DrainWindowSeconds = 0.14f;
     public const float BurstCapFraction = 0.40f;
 
     public int MaxHp { get; private set; }
@@ -67,8 +70,7 @@ public sealed class TrialArmorBucket {
         } else {
             float dt = Math.Max(0f, now - _lastHitAt);
             if (dt > HoldSeconds) {
-                // Drain smoothly after the 0.14s multi-hit burst hold window expires.
-                float drain = (dt - HoldSeconds) * (cap / 0.25f);
+                float drain = (dt - HoldSeconds) * (cap / DrainWindowSeconds);
                 _recentBurst = Math.Max(0f, _recentBurst - drain);
             }
         }
@@ -85,7 +87,8 @@ public sealed class TrialArmorBucket {
     }
 }
 
-// Host-authoritative 4-hit Boss Soul Jar state machine (pure C# for deterministic smoke testing).
+// Host-authoritative 4-hit Boss Soul Jar state machine with per-player 0.25s hit cooldown
+// so Player B can legitimately steal the 4th hit immediately after Player A's 3rd hit.
 public sealed class TrialJarState {
     public const int MaxHits = 4;
     public const float HitCooldown = 0.25f;
@@ -98,12 +101,13 @@ public sealed class TrialJarState {
     public int HitsRemaining { get; private set; }
     public float SpawnedAt { get; private set; }
     public float NextSpawnAt { get; private set; }
-    public float LastHitAt { get; private set; } = float.NegativeInfinity;
     public float SpawnX { get; private set; }
+    private readonly Dictionary<ushort, float> _lastHitByPlayer = new();
 
     public void ScheduleNext(float now, float offsetSeconds) {
         Active = false;
         HitsRemaining = 0;
+        _lastHitByPlayer.Clear();
         NextSpawnAt = now + Math.Max(1f, offsetSeconds);
     }
 
@@ -113,7 +117,7 @@ public sealed class TrialJarState {
         Active = true;
         HitsRemaining = MaxHits;
         SpawnedAt = now;
-        LastHitAt = float.NegativeInfinity;
+        _lastHitByPlayer.Clear();
         SpawnX = spawnX;
         return true;
     }
@@ -125,13 +129,15 @@ public sealed class TrialJarState {
     }
 
     // Returns true if this hit broke the jar (caller becomes the single authoritative boss winner).
-    public bool TryRegisterHit(int jarId, float now, out bool accepted) {
+    public bool TryRegisterHit(int jarId, ushort playerId, float now, out bool accepted) {
         accepted = false;
         if (!Active || jarId != JarId || HitsRemaining <= 0) return false;
-        if (now - LastHitAt < HitCooldown) return false;
+        if (_lastHitByPlayer.TryGetValue(playerId, out float lastAt) && now - lastAt < HitCooldown) {
+            return false;
+        }
 
         accepted = true;
-        LastHitAt = now;
+        _lastHitByPlayer[playerId] = now;
         HitsRemaining--;
         if (HitsRemaining == 0) {
             Active = false;
