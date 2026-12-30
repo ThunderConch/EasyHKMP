@@ -277,21 +277,42 @@ namespace EasyHKMP.HybridCoop.Revive
         private void Revive(HeroController hero)
         {
             StopShellBounce();
-            bool fieldRevive = !IsAwakening && _downedEncounter == EncounterType.Field;
+            bool awakening = IsAwakening;
+            bool fieldRevive = !awakening && _downedEncounter == EncounterType.Field;
+            int downCount = DownCount;
             IsDowned = false;
             IsAwakening = false;
             _protectedUntil = Time.unscaledTime + ReviveProtection;
-            if (fieldRevive)
-            {
-                // Field revives restore only 1 mask to prevent platforming full-heal cheese.
-                if (PlayerData.instance == null || PlayerData.instance.health <= 0)
-                    hero.AddHealth(1);
-            }
-            else
+
+            if (awakening)
             {
                 hero.MaxHealth();
             }
+            else if (fieldRevive)
+            {
+                // Field revives restore only 1 mask to prevent platforming full-heal cheese.
+                RestoreHealthTo(hero, 1);
+            }
+            else
+            {
+                // Boss/Pantheon revive HP tapers with down count:
+                // 1st: full, 2nd: half (min 2), 3rd: 2 masks, 4th+: 1 mask.
+                int maxHp = PlayerData.instance != null ? Math.Max(1, PlayerData.instance.maxHealth) : 5;
+                int targetHp = downCount <= 1 ? maxHp
+                    : downCount == 2 ? Math.Max(2, maxHp / 2)
+                    : downCount == 3 ? 2
+                    : 1;
+                if (targetHp >= maxHp) hero.MaxHealth();
+                else RestoreHealthTo(hero, Math.Min(targetHp, maxHp));
+            }
             SendLocalState(ReviveEventType.Revived);
+        }
+
+        private static void RestoreHealthTo(HeroController hero, int targetHp)
+        {
+            int current = PlayerData.instance != null ? Math.Max(0, PlayerData.instance.health) : 0;
+            int delta = targetHp - current;
+            if (delta > 0) hero.AddHealth(delta);
         }
 
         private void CheckPartyWipe()
