@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -9,6 +10,7 @@ namespace EasyHKMP.HybridCoop.TrialOfRivals;
 // the player's real save state on exit—restoring health/soul AFTER CharmUpdate() because
 // CharmUpdate() internally invokes MaxHealth().
 internal sealed class TrialLoadoutSnapshot {
+    private static int _reconcileGen;
     private bool _captured;
     private int _capturedProfileId;
     private int _maxHealth;
@@ -46,6 +48,7 @@ internal sealed class TrialLoadoutSnapshot {
         if (data == null || !hero || _captured) return;
 
         _captured = true;
+        _reconcileGen++;
         _capturedProfileId = GameManager.UnsafeInstance ? GameManager.UnsafeInstance.profileID : 0;
         NeedsDeferredRestore = false;
         Core.HybridCoopManager.Instance?.SaveManager?.BumpTrialSaveEpoch();
@@ -122,9 +125,10 @@ internal sealed class TrialLoadoutSnapshot {
             data.SetBoolInternal($"gotCharm_{i}", true);
         }
 
-        hero.MaxHealth();
         hero.CharmUpdate();
         RefreshMaskSlots();
+        PlayMakerFSM.BroadcastEvent("CHARM EQUIP CHECK");
+        EventRegister.SendEvent("UPDATE BLUE HEALTH");
         PlayMakerFSM.BroadcastEvent("UPDATE NAIL DAMAGE");
     }
 
@@ -215,6 +219,7 @@ internal sealed class TrialLoadoutSnapshot {
         data.MPReserve = targetRes;
 
         // Core PlayerData restoration is now guaranteed complete -> safe to release save lock.
+        int restoredProfileId = _capturedProfileId;
         _captured = false;
         NeedsDeferredRestore = false;
         _capturedProfileId = 0;
@@ -222,21 +227,46 @@ internal sealed class TrialLoadoutSnapshot {
         if (hero) {
             // CharmUpdate() calls MaxHealth() internally, so sync exact health/blue/soul HUD AFTER it.
             hero.CharmUpdate();
-            PlayMakerFSM.BroadcastEvent("UPDATE NAIL DAMAGE");
-            SyncHudVitals(hero, data, targetHp, targetBlue, targetMp, targetRes);
             RefreshMaskSlots();
+            PlayMakerFSM.BroadcastEvent("CHARM EQUIP CHECK");
+            PlayMakerFSM.BroadcastEvent("UPDATE NAIL DAMAGE");
+            SyncHudVitals(hero, data, targetHp, targetBlue, targetMp, targetRes, restoredProfileId);
         }
     }
 
-    internal static void SyncHudVitals(HeroController hero, PlayerData data, int targetHp, int targetBlue, int targetMp, int targetRes) {
+    internal static void SyncHudVitals(HeroController hero, PlayerData data, int targetHp, int targetBlue, int targetMp, int targetRes, int expectedProfileId = 0) {
         if (!hero || data == null) return;
-        // TakeHealth consumes blue masks first; clear them so the HUD event sees the exact target health.
-        data.healthBlue = 0;
-        int excess = data.health - targetHp;
-        if (excess > 0) hero.TakeHealth(excess);
-        data.health = targetHp;
-        data.healthBlue = targetBlue;
-        EventRegister.SendEvent("UPDATE BLUE HEALTH");
+        int gen = ++_reconcileGen;
+
+        if (data.equippedCharm_27) {
+            // Joni's Blessing: PlayerData.UpdateBlueHealth() (just run by CharmUpdate()) left data.healthBlue
+            // at the clean non-Joni baseline (0/2/4/6). Keep that baseline when firing UPDATE BLUE HEALTH so
+            // PlayMaker clears old Trial masks and spawns ONLY one vanilla Joni set (never 2x doubling!).
+            int excess = data.health - targetHp;
+            if (excess > 0) {
+                int savedBaselineBlue = data.healthBlue;
+                data.healthBlue = 0;
+                for (int i = 0; i < excess; i++) hero.TakeHealth(1);
+                data.healthBlue = savedBaselineBlue;
+            }
+            data.health = targetHp;
+            EventRegister.SendEvent("UPDATE BLUE HEALTH");
+            if (Hkmp.Util.MonoBehaviourUtil.Instance) {
+                Hkmp.Util.MonoBehaviourUtil.Instance.StartCoroutine(
+                    ReconcileJoniBlueHealthRoutine(gen, expectedProfileId, data, targetBlue));
+            }
+        } else {
+            // Non-Joni: TakeHealth consumes blue masks first; clear them so TakeHealth(1) trims exact white masks,
+            // then rebuild exact saved Lifeblood masks via UPDATE BLUE HEALTH.
+            data.healthBlue = 0;
+            int excess = data.health - targetHp;
+            for (int i = 0; i < excess; i++) {
+                hero.TakeHealth(1);
+            }
+            data.health = targetHp;
+            data.healthBlue = targetBlue;
+            EventRegister.SendEvent("UPDATE BLUE HEALTH");
+        }
 
         hero.SetMPCharge(targetMp);
         data.MPReserve = targetRes;
@@ -245,6 +275,44 @@ internal sealed class TrialLoadoutSnapshot {
             GameCameras.instance?.soulVesselFSM?.SendEvent("MP RESERVE DOWN");
         } catch {
             // Optional HUD FSM refresh.
+        }
+    }
+
+    private static IEnumerator ReconcileJoniBlueHealthRoutine(int gen, int expectedProfileId, PlayerData expectedData, int targetBlue) {
+        // Wait 0.15s for PlayMaker's UPDATE BLUE HEALTH to settle (before ReturnToOriginRoutine's 0.25s EntryDelay).
+        yield return new WaitForSecondsRealtime(0.15f);
+
+        // If a scene transition is already underway, wait briefly until the destination scene settles.
+        float waited = 0f;
+        bool settled = false;
+        while (waited < 10f) {
+            if (gen != _reconcileGen) yield break;
+            var gm = GameManager.UnsafeInstance;
+            if (gm && gm.gameState == GlobalEnums.GameState.MAIN_MENU) yield break;
+            var h = HeroController.SilentInstance;
+            if (gm && h && !gm.IsInSceneTransition && !h.cState.transitioning &&
+                gm.gameState == GlobalEnums.GameState.PLAYING) {
+                settled = true;
+                break;
+            }
+            waited += Time.unscaledDeltaTime;
+            yield return null;
+        }
+        if (!settled || gen != _reconcileGen) yield break;
+
+        var data = PlayerData.instance;
+        var hero = HeroController.SilentInstance;
+        if (data == null || !ReferenceEquals(data, expectedData) || !hero || !data.equippedCharm_27) yield break;
+        if (Core.HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive == true) yield break;
+        int currentProfile = GameManager.UnsafeInstance ? GameManager.UnsafeInstance.profileID : 0;
+        if (expectedProfileId > 0 && currentProfile > 0 && currentProfile != expectedProfileId) yield break;
+
+        int diff = targetBlue - Mathf.Max(0, data.healthBlue);
+        if (diff < 0) {
+            for (int i = 0; i < -diff; i++) hero.TakeHealth(1);
+            try { Modding.ReflectionHelper.SetField(hero, "joniBeam", false); } catch { }
+        } else if (diff > 0) {
+            for (int i = 0; i < diff; i++) EventRegister.SendEvent("ADD BLUE HEALTH");
         }
     }
 }

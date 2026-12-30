@@ -148,14 +148,15 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
             case BossAttackSlot.GroundAttack:
                 PlayAnim("G Dash", "Dash", "Idle");
                 NativeFx.PlaySfx(NativeFx.TryGetDashClip(), 0.65f, 1.18f);
-                // Follow Hornet's actual moving Transform along the lunge path.
-                SpawnRemoteStrikeZone(_host, new Vector2(_facing * 0.75f, 0.1f), new Vector2(2.6f, 1.5f), 0.36f, 1, false);
+                // Follow Hornet's moving Transform and match local 0.14s windup before damage activates.
+                SpawnRemoteStrikeZone(_host, new Vector2(_facing * 0.75f, 0.1f), new Vector2(2.6f, 1.5f), 0.36f, 0.14f, 1, false);
                 break;
 
             case BossAttackSlot.AirAttack:
                 PlayAnim("A Dash", "Dash", "Idle");
                 NativeFx.PlaySfx(NativeFx.TryGetDashClip(), 0.65f, 1.28f);
-                SpawnRemoteStrikeZone(_host, new Vector2(_facing * 0.6f, -0.45f), new Vector2(2.4f, 2.2f), 0.40f, 1, false);
+                // Match local 0.12s dive anticipation before damage activates.
+                SpawnRemoteStrikeZone(_host, new Vector2(_facing * 0.6f, -0.45f), new Vector2(2.4f, 2.2f), 0.40f, 0.12f, 1, false);
                 break;
 
             case BossAttackSlot.GroundSpell:
@@ -169,7 +170,7 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
                 PlayAnim("Sphere", "Sphere Antic", "Idle");
                 NativeFx.SpawnFocusBurst(pos, 1.55f, 0.9f);
                 NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.72f, 1.18f);
-                SpawnRemoteStrikeZone(_host, Vector2.zero, new Vector2(5.6f, 5.6f), 0.55f, 2, true);
+                SpawnRemoteStrikeZone(_host, Vector2.zero, new Vector2(5.6f, 5.6f), 0.55f, 0f, 2, true);
                 break;
 
             case BossAttackSlot.Backstep:
@@ -186,6 +187,8 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
         IsActive = false;
 
         RestoreLocalGravity();
+        RemoteBossStrikeZone.ClearAll();
+        HornetNeedleProjectile.ClearAll();
         if (_localStormFx) {
             UnityEngine.Object.Destroy(_localStormFx);
             _localStormFx = null;
@@ -374,6 +377,7 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
             var srcSprite = prefab.GetComponent<tk2dSprite>();
             if (srcSprite && srcSprite.Collection) {
                 _bossSprite = tk2dSprite.AddComponent(_visualRoot, srcSprite.Collection, srcSprite.spriteId);
+                NativeFx.DisableSpriteColliders(_bossSprite);
                 if (_bossSprite.TryGetComponent<Renderer>(out var rend) && _refBody) {
                     rend.sortingLayerID = _refBody.sortingLayerID;
                     rend.sortingOrder = _refBody.sortingOrder + 5;
@@ -444,11 +448,11 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
     }
 
     private void SpawnRemoteStrikeZone(Transform followTarget, Vector2 localOffset, Vector2 size,
-        float duration, int damage, bool silkSphere) {
+        float duration, float windupDelay, int damage, bool silkSphere) {
         var go = new GameObject("TrialOfRivals BossStrikeZone");
         go.transform.position = followTarget ? followTarget.position + (Vector3)localOffset : Vector3.zero;
         var zone = go.AddComponent<RemoteBossStrikeZone>();
-        zone.Initialize(followTarget, localOffset, size, duration, silkSphere, _refBody,
+        zone.Initialize(followTarget, localOffset, size, duration, windupDelay, silkSphere, _refBody,
             p => _onRemoteAttackHitLocal?.Invoke(damage, p));
     }
 
@@ -573,20 +577,31 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
     }
 
     private sealed class RemoteBossStrikeZone : MonoBehaviour {
+        private static readonly System.Collections.Generic.List<RemoteBossStrikeZone> Active = new();
         private Transform _followTarget;
         private Vector2 _localOffset;
         private Vector2 _size;
+        private float _activeAt;
         private float _endAt;
         private bool _hitOnce;
         private bool _silkSphere;
         private Action<Vector2> _onHitHero;
         private SoulFlare _flare;
 
+        internal static void ClearAll() {
+            for (int i = Active.Count - 1; i >= 0; i--) {
+                if (Active[i]) UnityEngine.Object.Destroy(Active[i].gameObject);
+            }
+            Active.Clear();
+        }
+
         internal void Initialize(Transform followTarget, Vector2 localOffset, Vector2 size, float duration,
-            bool silkSphere, Renderer refBody, Action<Vector2> onHitHero) {
+            float windupDelay, bool silkSphere, Renderer refBody, Action<Vector2> onHitHero) {
+            Active.Add(this);
             _followTarget = followTarget;
             _localOffset = localOffset;
             _size = size;
+            _activeAt = Time.time + Max(0f, windupDelay);
             _endAt = Time.time + duration;
             _silkSphere = silkSphere;
             _onHitHero = onHitHero;
@@ -604,7 +619,7 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
             if (_silkSphere) {
                 _flare?.DrawGossamerStorm(Vector3.zero, Time.time);
             }
-            if (_hitOnce) return;
+            if (_hitOnce || Time.time < _activeAt) return;
 
             var hero = HeroController.SilentInstance;
             if (!hero) return;
@@ -615,10 +630,14 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
             }
         }
 
-        private void OnDestroy() => _flare?.Dispose();
+        private void OnDestroy() {
+            Active.Remove(this);
+            _flare?.Dispose();
+        }
     }
 
     private sealed class HornetNeedleProjectile : MonoBehaviour {
+        private static readonly System.Collections.Generic.List<HornetNeedleProjectile> Active = new();
         private Vector3 _origin;
         private float _facing;
         private float _spawnTime;
@@ -627,11 +646,19 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
         private Action<Vector2> _onHitHero;
         private SoulFlare _flare;
 
+        internal static void ClearAll() {
+            for (int i = Active.Count - 1; i >= 0; i--) {
+                if (Active[i]) UnityEngine.Object.Destroy(Active[i].gameObject);
+            }
+            Active.Clear();
+        }
+
         internal static void Spawn(Vector2 origin, float facing, Renderer refBody,
             bool harmLocalHero, Action<Vector2> onHitHero) {
             var go = new GameObject("TrialOfRivals HornetNeedle");
             go.transform.position = new Vector3(origin.x, origin.y, 0f);
             var proj = go.AddComponent<HornetNeedleProjectile>();
+            Active.Add(proj);
             proj._origin = go.transform.position;
             proj._facing = facing >= 0f ? 1f : -1f;
             proj._spawnTime = Time.time;
@@ -663,6 +690,9 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
             }
         }
 
-        private void OnDestroy() => _flare?.Dispose();
+        private void OnDestroy() {
+            Active.Remove(this);
+            _flare?.Dispose();
+        }
     }
 }
