@@ -1,302 +1,81 @@
 <p align="center">
-  <img src="docs/images/banner.png" alt="Easy HKMP: Hollow Knight with friends" width="100%">
+  <img src="docs/images/banner.png" alt="Easy HKMP: Hollow Knight HybridCoop" width="100%">
 </p>
 
-<h3 align="center">Hollow Knight co-op where you and your friends fight the same boss.<br>Free, through Steam, no VPN or port forwarding.</h3>
+<h3 align="center">
+  할로우 나이트 2인 협동 모드 (HybridCoop · 그림자 부활 · 1-Click 설치기)<br>
+  Hollow Knight 2-Player Co-op Mod over Steam — No VPN, No Port Forwarding.
+</h3>
 
 <p align="center">
-  Built on <a href="https://github.com/Extremelyd1/HKMP">HKMP</a> by Extremelyd1 and contributors, whose public code the shared bosses started from.<br>
-  The Steam connection is based on work by sysHashira. This is not an official HKMP release.
+  Steam 최신판 <b>Hollow Knight 1.5.12620</b> 지원 (Windows · macOS · Linux / Steam Deck)<br>
+  Built on <a href="https://github.com/Extremelyd1/HKMP">HKMP</a>, <a href="https://github.com/Connor-Kasper/EasyHKMP">EasyHKMP</a>, and Steam P2P by sysHashira.
 </p>
 
-<p align="center">
-  <a href="https://github.com/ThunderConch/EasyHKMP/releases/latest/download/EasyHKMP.zip"><img src="docs/images/download.png" alt="Download EasyHKMP.zip" width="260"></a>
-</p>
+---
 
-<p align="center">
-  Hollow Knight on Steam, on Windows, <a href="#steam-deck-and-linux">Steam Deck and Linux</a>, <a href="#mac">Mac</a> (new), or from the <a href="#microsoft-store-and-xbox-app">Microsoft Store</a> on PC (no phone, console or GOG) &nbsp;·&nbsp; newest Hollow Knight, 1.5.12620 &nbsp;·&nbsp; you don't need Lumafly<br>
-  📐 <a href="docs/design/README.md">설계 문서 인덱스 (Design Docs)</a>
-</p>
+## 주요 기능 (Highlights)
 
-**On your phone?** This is a PC mod, so send yourself this page and open it on your PC later. Or send it to the friend you want to play with, you both need it anyway:
+| 기능 | 설명 |
+|---|---|
+| **HybridCoop 탐험 & 전용 프로필** | 각자 개인 세이브를 건드리지 않는 코옵 전용 프로필, 중요 아이템·지오·NPC 투표 동기화, `F10` 호스트 설정창(Ink & Soul 스타일) |
+| **그림자 부활 (Shade Revive)** | 보스전 빈사 시 원작 죽음 연출 직후 바닥 껍질에서 원작 그림자(`Hollow Shade`)가 빠져나와 동료와 교전 — 제압 시 순백 영혼 실크 리본 귀환과 함께 부활(회차별 체력 체감·3~4회차 보이드 영혼 탄 폭주). `F10`으로 일반 필드 빈사 ON/OFF 지원 |
+| **원격 원작 그림자 대리 처치** | 일반 필드 사망 후 남은 파트너의 원작 그림자를 대신 처치해 어느 방에 있든 깨진 영혼 그릇과 지오를 원격 복구 |
+| **4단계 보스 어그로 & 보스방 소환** | 보스방 입구 엘든링식 영혼 빛기둥 소환(`B` / `G`), 최소 2초 유지·폭딜 위협도·지속 피로도·힐 견제/부활 보호 4단계 보스 어그로, 보스 체력 기본 `1.5x` |
+| **필드 잡몹 공유 (기본 ON)** | 일반 필드 잡몹도 원작 체력 `1.0x` + 개인 지오 드랍으로 함께 사냥(`F10`에서 다음 방부터 토글 가능, 생명혈 고치는 개인 유지) |
+| **원작 톤 미감 & 다이이제틱 HUD** | 청록 유령 염색 제거, 닉네임·체력 숫자 기본 OFF(설정에서 ON 가능), 파트너 몸체 다이이제틱 체력 오라, 왕의 길 첫 조우 각성 연출, 업기(`G`)·벤치 워프(`V` 홀드) |
 
-```
-wanna play Hollow Knight together? there's a mod where we fight the same bosses
-https://github.com/ThunderConch/EasyHKMP
-we both need it, on pc or steam deck (steam version). install it, then Start Multiplayer > Join a Steam friend
-```
+---
 
-<p align="center">
-  <img src="docs/images/boss.webp" alt="Four knights fight Hornet" width="100%"><br>
-  <sub>Test footage: four copies of the game on one PC, played by a script.</sub>
-</p>
+## 1-Click 설치 (Installation)
 
-## Three steps to play
+별도 압축 해제나 Lumafly 없이 **OS별 파일 1개만 받아 실행**하면 기존 세이브 백업 + Modding API `v78` + EasyHKMP 설치가 자동으로 완료됩니다.
 
-| 1. Install | 2. Host | 3. Join |
-| --- | --- | --- |
-| [Download the zip](https://github.com/ThunderConch/EasyHKMP/releases/latest/download/EasyHKMP.zip), right-click it and choose **Extract All**, then double-click **Install**. Windows warns you because the installer isn't signed: click **More info**, then **Run anyway**. It copies your saves first.<br>**Steam Deck, Linux or Mac?** [Steam Deck / Linux](#steam-deck-and-linux) · [Mac](#mac). | **Start Multiplayer > Host a game > My Steam friends**, then pick a save. Starting fresh? Pick an empty slot. Both beaten the game already? Set **Saves** to **Own files** and you each keep your own. | Your friend presses **Start Multiplayer > Join a Steam friend**, or types your join code. |
+> **지원 게임 버전**: Steam 최신판 **Hollow Knight `1.5.12620`** 단독 지원 (구버전 `1.5.78` 감지 시 Steam 베타를 **`없음(None)`** 으로 전환하도록 안내합니다).
 
-Everyone who plays needs Easy HKMP. There's a message for your friend at the top of this page.
+- **Windows**: `EasyHKMP-Installer.exe` 다운로드 후 더블클릭 실행 *(Windows 10/11 기본 내장 .NET 4.7.2 사용)*
+  - 서명되지 않은 커뮤니티 모드이므로 Windows SmartScreen 파란 경고창이 뜨면 **`추가 정보(More info)` → `실행(Run anyway)`** 을 클릭하세요.
+- **macOS**: `EasyHKMP-Installer.command` 다운로드 후 **우클릭 → 열기(Open)** *(Gatekeeper 경고가 뜨면 `시스템 설정 > 개인정보 보호 및 보안`에서 열기 허용)*
+- **Linux / Steam Deck**: `EasyHKMP-Installer.sh` 다운로드 후 터미널에서 `chmod +x EasyHKMP-Installer.sh && ./EasyHKMP-Installer.sh` *(또는 파일 관리자에서 실행 권한 부여 후 더블클릭)*
 
-[More about installing](#installing)
+### 수동 제거 / 순정 복원 (Uninstall)
+- Hollow Knight 설치 폴더의 `hollow_knight_Data/Managed/Mods/HKMP` 폴더를 삭제하면 모드가 비활성화됩니다 *(자동 순정 복원 기능은 설치기 v2 예정)*.
+- 설치기는 실행 시 기존 세이브를 `문서(Documents)` 아래에 자동 백업합니다.
 
-<p align="center">
-  <img src="docs/images/join.webp" alt="You press Host a game and My Steam friends. Your friend presses Join a Steam friend and picks you. That is it." width="100%">
-</p>
+---
 
-Already playing? Open the pause menu and press **Invite Steam friends**, or press **Copy join code** and send it. Nothing opens? Then the Steam overlay is off, so use the code.
+## 기본 조작키 (Controls)
 
-**Updates come to you:** when a new version is out, the game tells you. Press **Update** under Start Multiplayer and start the game again. You never have to come back here.
+| 기능 | 키보드 | 게임패드 |
+|---|---|---|
+| **호스트 설정창 (Host 전용)** | `F10` | — |
+| **보스방 입구 소환** | `B` (입구 안쪽 `G`) | `↑ + 빠른 지도(LB/L1)` |
+| **업기 (Carry) / 합류 수락** | `G` / `Y` | `↑ + 빠른 지도(LB/L1)` |
+| **감정 표현 휠** | `G` 길게(`0.22초+`) | 왼쪽 스틱 클릭 |
+| **합류·투표 거절** | `N` | `↓ + 빠른 지도(LB/L1)` |
+| **파트너 벤치 워프** | `V` (`1.2초` 홀드) | `↓ + 빠른 지도(LB/L1)` 홀드 |
+| **채팅** | `T` | 설정에서 지정 가능 |
 
-## Fight bosses together, or each on your own
+---
 
-Everyone fights the same enemies and bosses, and every hit counts for all of you.
-Pantheons work together too. If somebody is behind, the mod brings everyone to the same boss.
+## 문서 · 설계 · 빌드 (Docs & Building)
 
-Would you rather beat every boss yourself? Choose **Everyone has their own** enemies, and you still explore side by side.
+- **전체 기획 · 설계 문서 인덱스**: [docs/design/README.md](docs/design/README.md)
+  - [HybridCoop 핵심 아키텍처](docs/design/01-hybrid-coop-core/overview.md)
+  - [그림자 부활 & 첫 조우 GDD](docs/design/02-shade-revive/shade-revive-gdd.md) · [미감 & 검증](docs/design/02-shade-revive/aesthetic-and-verification.md)
+  - [3-OS 1-Click 설치기 사양](docs/design/03-one-click-installer/installer-spec.md)
+- **HKMP 명령어 · 서버 설정 · 커스텀 스킨 · 개발 빌드 가이드**: [docs/HKMP.md](docs/HKMP.md) · [FORK_CHANGES.md](FORK_CHANGES.md)
+- **개인정보 / 텔레메트리**: 이 포크(`ThunderConch/EasyHKMP`)는 플레이어 수 집계 텔레메트리를 비활성화했으며, 게임 시작 시 GitHub 최신 릴리스 버전 확인만 수행합니다(`설정 > HKMP`에서 끌 수 있습니다).
+- **1-Click 패키징 명령**:
+  ```bash
+  python installer/package.py REFERENCES_1.5.12620
+  ```
 
-## On one screen
+---
 
-Two controllers, one PC, one game: press **Start Multiplayer > Local co-op** and pick a save. The camera keeps both of you in the picture.
-It is new, and only for Windows and Hollow Knight 1.5.12620 for now. It needs about 2.5 GB of free memory, and player 2 can't open the
-inventory, change charms, shop or talk to anyone yet.
+## Credits & License
 
-## Built-in skins
-
-Twelve characters and six cloak colors are built in, drawn across the knight's animations.
-Pick one when you join. Your friends see it right away and don't have to install anything.
-Each character has its own crystal dash and health masks: mushrooms, candles, ice or roses instead of crystals.
-
-<p align="center">
-  <img src="docs/images/characters.png" alt="The twelve characters: Ember, Frostbite, Sporeling, Mossling, Foxfire, Shadeborn, Gilded, Stargazer, Honeyguard, Waxwick, Needle and Thornrose" width="100%">
-</p>
-
-You have your own skins? Drop them into the Skins folder. They are sent to your friends while you play.
-Skins also work when you play alone.
-
-## Emotes
-
-Hold **G**, point at an emote and let go. Your knight acts it out.
-
-<p align="center">
-  <img src="docs/images/emotes.gif" alt="Four players show emotes: jumping for joy, love and laughing" width="100%">
-</p>
-
-## Host settings
-
-| The host chooses | |
-| --- | --- |
-| **One world for everyone** | Everyone plays in the host's save. It remembers each friend's charms, items and place for next time. Friends' own saves are not changed. |
-| **Everyone's own save** | Everyone keeps their own progress, in the same Hallownest. |
-| **Shared or own enemies** | Beat bosses as a team, or let everyone do it themselves. |
-| **More boss health** | Every extra friend in the room gives bosses 50% more health. Off unless the host turns it on. |
-| **Shared items, Geo and Essence** | What one finds, everyone has. Or not. |
-| **Co-op or PvP** | Turn on damage between players, with teams. |
-
-You also see your friends' health and their shades, and there is a chat (**T**).
-In the pause menu, the host can invite, kick, or let friends change the rules.
-
-<p align="center">
-  <img src="docs/images/skin-picker.png" alt="The skin picker" width="49%">
-  <img src="docs/images/emote-wheel.png" alt="The emote wheel" width="49%">
-</p>
-
-## Installing
-
-1. **[Download EasyHKMP.zip](https://github.com/ThunderConch/EasyHKMP/releases/latest/download/EasyHKMP.zip)**
-2. Right-click the zip and choose **Extract All**.
-3. In the extracted folder, double-click **Install** and follow the window.
-
-If Windows shows a blue warning, click **More info**, then **Run anyway**. It appears because the installer is new and not
-signed. You can read what it does in [`install.ps1`](installer/install.ps1). It copies your saves to Documents, installs the
-[Modding API](https://github.com/hk-modding/api) and the mod, and moves other copies of HKMP to `Mods\Disabled`. If you use Lumafly, it
-changes the entry of HKMP in its list.
-
-**It says "Steam is updating Hollow Knight" and nothing happens?** Open Steam > Downloads and start the update of Hollow Knight there.
-
-**Windows blocks it and there is no "Run anyway"?** That's probably Smart App Control, which some newer Windows 11 PCs
-have. It has no button to allow a single file.
-
-**Updates:** when there is a new version, an **Update** button appears under Start Multiplayer. Press it, then start the game again.
-
-**It can't find your game?** Then it asks for the folder. In Steam, right-click Hollow Knight and choose **Manage > Browse local files** to
-see where it is. If the installer doesn't work for you at all, use the [manual install](#manual-install).
-
-### Steam Deck and Linux
-
-1. On a Steam Deck, hold the power button and choose **Switch to Desktop**.
-2. Download **[EasyHKMP-Linux.desktop](https://github.com/ThunderConch/EasyHKMP/releases/latest/download/EasyHKMP-Linux.desktop)**
-   and double-click it. If Firefox saved it with `.download` at the end of its name, rename it and remove that part first.
-3. When it says it's done, go back to Gaming Mode and start the game.
-
-You can also open the terminal (on a Steam Deck it's called **Konsole**), paste this line and press Enter. It does the same:
-
-```
-curl -fsSL https://github.com/ThunderConch/EasyHKMP/releases/latest/download/install-linux.sh | bash
-```
-
-You don't need a password or launch options. It finds the game by itself, also on an SD card, and it copies your saves to
-Documents first. You can read what it does in [`install-linux.sh`](installer/install-linux.sh).
-
-Run it again if you change the **Compatibility** setting of the game in Steam, because the Windows and the Linux version of
-the game need different files. People on Windows, Linux and Steam Deck can all play together.
-
-**This part is new.** Somebody has installed it on a real Steam Deck and the game starts with it. If it doesn't work for you,
-[tell me](https://github.com/ThunderConch/EasyHKMP/issues) what it said.
-
-### Mac
-
-1. Open **Terminal** (press Command+Space, type Terminal and press Enter).
-2. Paste this line and press Enter:
-
-   ```
-   curl -fsSL https://github.com/ThunderConch/EasyHKMP/releases/latest/download/install-mac.sh | bash
-   ```
-3. When it says it's done, start Hollow Knight from Steam.
-
-You don't need `sudo` or launch options. It finds the Steam version of the game by itself and copies your saves to
-Documents first. You can read what it does in [`install-mac.sh`](installer/install-mac.sh).
-
-If macOS refuses to change files inside Hollow Knight, open **System Settings > Privacy & Security > App Management**,
-turn on **Terminal**, reopen Terminal and run the line again.
-
-**This part is new.** The installer is tested on a Mac, but nobody has told me yet how the game plays there. If something doesn't work,
-[tell me](https://github.com/ThunderConch/EasyHKMP/issues) what it said.
-
-### Microsoft Store and Xbox app
-
-This is for the PC version, not for an Xbox console. Install it like on Steam, the installer finds the game by itself. There is no Steam
-in this version, so you play together with a code instead:
-
-- **To host:** Start Multiplayer > Host a game > **Anyone with my code** (with the Steam version it's **People without Steam too**).
-  Pause, press **Copy join code** and send it to your friends.
-- **To join:** Start Multiplayer > **Join with a code**.
-
-People with the Steam version and people with the Microsoft Store version can play together. While you host, the mod asks your router to
-let your friends in, and it closes that again when you stop. If your router doesn't do that, let a friend host. If Windows asks about the
-firewall, press Allow. Your IP address is in the code, so only give it to friends.
-
-**This part is new**, and nobody has tried it on the real Microsoft Store version yet. If it doesn't work for you,
-[tell me](https://github.com/ThunderConch/EasyHKMP/issues) what it said.
-
-### Manual install
-
-For when the installer doesn't work, or if you'd rather copy the files yourself.
-
-1. Close the game and copy your saves first. On Windows they are in `%USERPROFILE%\AppData\LocalLow\Team Cherry\Hollow Knight`.
-2. In Steam, right-click Hollow Knight and choose **Manage > Browse local files**, then open `hollow_knight_Data`, then `Managed`.
-3. Get the Modding API from [its own page](https://github.com/hk-modding/api/releases): **1.5.12620-78** for the newest Hollow Knight (1.5.12620),
-   or **1.5.78.11833-77** for 1.5.78.11833. Extract it, copy all the files into `Managed` and say yes to replacing files.
-4. Download **[EasyHKMP-manual.zip](https://github.com/ThunderConch/EasyHKMP/releases/latest/download/EasyHKMP-manual.zip)**, extract it, and open the
-   folder with your version of the game. Copy the `HKMP` folder from there into `Managed/Mods`. If there is no `Mods` folder yet, make one.
-5. Start the game. It worked if there is a **Start Multiplayer** button in the main menu.
-
-To remove it, delete `Managed/Mods/HKMP`. The README in the zip has the same steps with more detail, also for Mac, Linux and Steam Deck.
-
-## Questions
-
-<details>
-<summary><b>Do we all need the same version?</b></summary>
-
-Yes, the same version of Easy HKMP and of Hollow Knight. The game tells you if they differ. It works with the newest version,
-1.5.12620, and with 1.5.78.11833. Most testing is done on the newest.
-</details>
-
-<details>
-<summary><b>Can I play with someone who has the regular HKMP?</b></summary>
-
-No. Everyone needs Easy HKMP. If you use Lumafly, don't update or reinstall HKMP there, because that puts the regular version back.
-</details>
-
-<details>
-<summary><b>What happens to my save?</b></summary>
-
-The installer makes a copy of your saves first. When you join a friend's world, your own save files are not written to.
-In the host's world, progress is saved when the host rests at a bench or quits to the menu.
-</details>
-
-<details>
-<summary><b>How many can play?</b></summary>
-
-Two or three works best, but more can join. If bosses die too fast, the host can turn on **More Boss Health** under
-Options > Mods > HKMP Options > Game Rules. Bosses then have 1.5x health with two players, 2x with three, 2.5x with four and
-so on. It's mostly tested with two.
-</details>
-
-<details>
-<summary><b>Do we need the same HKMP add-ons?</b></summary>
-
-No. An add-on that only one of you has is off while you play together.
-</details>
-
-<details>
-<summary><b>How do I get an old save back?</b></summary>
-
-The mod keeps up to 10 copies of each save slot from before you played it, and the installer makes one too. The README in the zip
-says how to put one back. Those steps are for the Steam version. With the Microsoft Store version, keep the copies and
-[ask me](https://github.com/ThunderConch/EasyHKMP/issues).
-</details>
-
-<details>
-<summary><b>Playing with someone you don't know?</b></summary>
-
-Use an empty slot or **Own files**, because what they do in your world is saved. If you kick somebody, they can't come back until you
-host again. Your PCs connect through Steam, so the other person might be able to see your IP address.
-</details>
-
-<details>
-<summary><b>I got thrown back to the menu</b></summary>
-
-That happens when the connection is gone for more than 12 seconds. Join again, your place and your things are still there.
-</details>
-
-<details>
-<summary><b>Does it work with a controller?</b></summary>
-
-Yes, for everything: the menus, joining, skins and emotes. For emotes, hold the left stick in and point with the right stick.
-In the pause menu, press right to get to the list of players. The chat has no button at first, you can choose one under
-Options > Mods > HKMP > Your Settings.
-
-On a Steam Deck, a keyboard opens when you have to type something. If it doesn't, press the Steam button and X.
-</details>
-
-<details>
-<summary><b>The mod is gone after Steam updated the game</b></summary>
-
-Run the installer again.
-</details>
-
-<details>
-<summary><b>Does the mod send anything about me?</b></summary>
-
-No. It asks GitHub for the newest version when the game starts, and it counts how many people play: it downloads a
-[tiny text file](https://github.com/ThunderConch/EasyHKMP/releases/tag/player-count) from GitHub once per player, and one more on
-each day you host or join a game. I only see how often the files were downloaded, not your name, your Steam account or anything else about
-you. To turn the counting off, set **Count Me** to Off under Options > Mods > HKMP Options > Your Settings.
-</details>
-
-<details>
-<summary><b>Where do I change keys and what is shown?</b></summary>
-
-Options > Mods > HKMP > Your Settings. You can turn off friends' health, skins and emotes there, or only show the skins that come with
-the mod. Names are up to the host, under Game Rules.
-</details>
-
-## Something broke?
-
-This is an early version, so things will. **[Open an issue](https://github.com/ThunderConch/EasyHKMP/issues)** and say which room
-or boss it was, and who hosted.
-
-## Credits
-
-Easy HKMP is a modified version of [HKMP](https://github.com/Extremelyd1/HKMP) by **Extremelyd1** and contributors, who made
-multiplayer in Hollow Knight possible. The Steam connection builds on work by **sysHashira**. It is not an official HKMP
-release, so please report problems here and not to them. Hollow Knight is made by Team Cherry, who have nothing to do with this mod.
-
-- [What's different from HKMP](FORK_CHANGES.md)
-- [Commands, server settings, skin folders and building](docs/HKMP.md)
-- License: LGPL-2.1, like HKMP, see [LICENSE](LICENSE)
-
-To make both zips with the builds for both versions of the game, run
-`python installer/package.py REFERENCES_1.5.78 REFERENCES_1.5.12620`, each a folder with the assemblies of that version.
+- Built on **[HKMP](https://github.com/Extremelyd1/HKMP)** by Extremelyd1 and contributors, and **[EasyHKMP](https://github.com/Connor-Kasper/EasyHKMP)** by Connor-Kasper.
+- Steam P2P transport builds on work by **sysHashira**.
+- This is an unofficial community fork (`ThunderConch/EasyHKMP`). Please report issues on **[ThunderConch/EasyHKMP Issues](https://github.com/ThunderConch/EasyHKMP/issues)**, not to upstream HKMP or Team Cherry.
+- Licensed under **LGPL-2.1** — see [LICENSE](LICENSE).

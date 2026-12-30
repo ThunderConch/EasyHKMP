@@ -10,17 +10,16 @@ using Logger = Hkmp.Logging.Logger;
 namespace Hkmp.Util;
 
 /// <summary>
-/// Counts how many people use the mod. It downloads a file of a few bytes from GitHub, which shows how often a file was
-/// downloaded: one file once per player, and one file per day for the days on which they play. Nothing about the player
-/// is sent, and players can turn it off.
+/// Player-count telemetry is disabled in this fork (ThunderConch/EasyHKMP).
+/// Kept as a no-op entry point so callers remain compatible without making external tracking requests.
 /// </summary>
 internal static class UserCount {
     private const string PersonFile = "person.txt";
 
     /// <summary>
-    /// Where the files are. Not constant, so it can be tested without counting.
+    /// Disabled by default (empty URL sends no telemetry requests).
     /// </summary>
-    private static string _url = "https://github.com/Connor-Kasper/EasyHKMP/releases/download/player-count/";
+    private static string _url = "";
 
     /// <summary>
     /// The company name of the real game. Copies of the game for testing have another one, and are not counted.
@@ -37,7 +36,8 @@ internal static class UserCount {
     private static bool _countingDay;
 
     private static bool IsOn =>
-        _settings is { CountMe: true, CheckForUpdates: true } && Application.companyName == _company;
+        !string.IsNullOrEmpty(_url) && _settings is { CountMe: true, CheckForUpdates: true } &&
+        Application.companyName == _company;
 
     /// <summary>
     /// Count this player, if they were not counted before.
