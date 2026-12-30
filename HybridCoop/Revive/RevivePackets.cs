@@ -23,6 +23,9 @@ namespace EasyHKMP.HybridCoop.Revive
         public ushort RemainingHits;
         public uint Episode;
         public string Scene;
+        public bool HasShadePos;
+        public float ShadeX;
+        public float ShadeY;
 
         public byte[] Serialize()
         {
@@ -35,6 +38,12 @@ namespace EasyHKMP.HybridCoop.Revive
                 bw.Write(RemainingHits);
                 bw.Write(Episode);
                 bw.Write(Scene ?? string.Empty);
+                bw.Write(HasShadePos);
+                if (HasShadePos)
+                {
+                    bw.Write(ShadeX);
+                    bw.Write(ShadeY);
+                }
                 return ms.ToArray();
             }
         }
@@ -44,7 +53,7 @@ namespace EasyHKMP.HybridCoop.Revive
             using (var ms = new MemoryStream(data))
             using (var br = new BinaryReader(ms))
             {
-                return new ReviveStatePacket
+                var p = new ReviveStatePacket
                 {
                     TargetPlayerId = br.ReadUInt16(),
                     EventType = (ReviveEventType)br.ReadByte(),
@@ -53,6 +62,16 @@ namespace EasyHKMP.HybridCoop.Revive
                     Episode = br.ReadUInt32(),
                     Scene = br.ReadString()
                 };
+                if (ms.Position < ms.Length)
+                {
+                    p.HasShadePos = br.ReadBoolean();
+                    if (p.HasShadePos && ms.Position + 8 <= ms.Length)
+                    {
+                        p.ShadeX = br.ReadSingle();
+                        p.ShadeY = br.ReadSingle();
+                    }
+                }
+                return p;
             }
         }
     }

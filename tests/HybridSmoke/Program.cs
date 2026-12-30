@@ -155,15 +155,20 @@ Gameplay.Run(Check);
     };
     Check(aggroSolo.SelectTarget(10.5f, p2Revived) == 1, "stage 3b: fatigue resets on 1->2 revive transition");
 
-    // Stage 3c: Late-game Pure Nail threat cap (28) cannot permanently lock out fatigue (36)
+    // Stage 3c: Late-game Pure Nail threat cap (25) cannot permanently lock out fatigue (36),
+    // and after switching, fatigue recovers gradually (-8/s) instead of snapping to 0 (prevents 2s ping-pong).
     var aggroLate = new EasyHKMP.HybridCoop.BossInstance.BossAggroEvaluator();
     var latePair = new[] {
         new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(1, 3.0f, false, false, false),
         new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(2, 3.5f, false, false, false)
     };
     Check(aggroLate.SelectTarget(0.0f, latePair) == 1, "stage 3c: initial lock on p1");
-    aggroLate.RecordDamage(1, 120, 8.0f); // Max threat cap (28)
-    Check(aggroLate.SelectTarget(9.0f, latePair) == 2, "stage 3c: fatigue (36) still rotates aggro even at max threat cap (28)");
+    aggroLate.RecordDamage(1, 120, 8.0f); // Max threat cap (25)
+    Check(aggroLate.SelectTarget(9.0f, latePair) == 2, "stage 3c: fatigue (36) rotates aggro even at max threat cap (25)");
+    Check(aggroLate.GetFatiguePenalty(1) > 30f, "stage 3c: old target fatigue remains high immediately after switch");
+    Check(aggroLate.SelectTarget(11.1f, latePair) == 2, "stage 3c: gradual -8/s fatigue decay prevents instant 2s ping-pong back to p1");
+    Check(aggroLate.GetFatiguePenalty(1) < 25f && aggroLate.GetFatiguePenalty(1) > 10f,
+        "stage 3c: old target fatigue decays smoothly at -8/s after switch");
 }
 
 static void Check(bool condition, string name) {

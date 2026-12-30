@@ -1644,8 +1644,7 @@ internal class Entity {
             Logger.Debug("  Entity has parent, only setting local transform");
 
             var targetLocal = Object.Client.transform.localPosition;
-            ApplyHandoffPosition(Object.Host, targetLocal);
-            _lastPosition = targetLocal;
+            Object.Host.transform.localPosition = _lastPosition = targetLocal;
             Object.Host.transform.localScale = _lastScale = Object.Client.transform.localScale;
         } else {
             Logger.Debug("  Entity has no parent, calculating transform");
@@ -1661,8 +1660,7 @@ internal class Entity {
             var newPosZ = clientPos.z - parentPos.z;
 
             var targetLocal = new Vector3(newPosX, newPosY, newPosZ);
-            ApplyHandoffPosition(Object.Host, targetLocal);
-            _lastPosition = targetLocal;
+            Object.Host.transform.localPosition = _lastPosition = targetLocal;
             
             // Since the scale of the client object is the entire scale we have and the host object scale can be in a
             // hierarchy, we need to calculate what the new local scale of the host will be to match the client scale
@@ -2065,49 +2063,6 @@ internal class Entity {
         }
 
         positionInterpolation.SetNewPosition(unityPos);
-    }
-
-    // Smooths scene-host handoff over ~0.12s when local host position diverges moderately from the last
-    // received remote position, snapping only for tiny deltas or huge teleports (> 6 units).
-    private static void ApplyHandoffPosition(GameObject hostObj, Vector3 targetLocalPos) {
-        if (!hostObj) return;
-        Vector3 prevLocal = hostObj.transform.localPosition;
-        float dist = UnityEngine.Vector2.Distance(
-            new UnityEngine.Vector2(prevLocal.x, prevLocal.y),
-            new UnityEngine.Vector2(targetLocalPos.x, targetLocalPos.y));
-        if (dist <= 0.05f || dist > 6.0f) {
-            hostObj.transform.localPosition = targetLocalPos;
-            return;
-        }
-        var smoother = hostObj.GetComponent<HandoffPositionSmoother>() ?? hostObj.AddComponent<HandoffPositionSmoother>();
-        smoother.Begin(prevLocal, targetLocalPos, 0.12f);
-    }
-
-    private sealed class HandoffPositionSmoother : MonoBehaviour {
-        private Vector3 _from;
-        private Vector3 _to;
-        private float _duration;
-        private float _elapsed;
-
-        internal void Begin(Vector3 from, Vector3 to, float duration) {
-            _from = from;
-            _to = to;
-            _duration = Mathf.Max(0.01f, duration);
-            _elapsed = 0f;
-            transform.localPosition = from;
-        }
-
-        private void Update() {
-            _elapsed += Time.deltaTime;
-            float t = Mathf.Clamp01(_elapsed / _duration);
-            float ease = t * (2f - t);
-            Vector3 next = Vector3.Lerp(_from, _to, ease);
-            transform.localPosition = next;
-            if (TryGetComponent<Rigidbody2D>(out var body) && transform.parent == null) {
-                body.position = new UnityEngine.Vector2(next.x, next.y);
-            }
-            if (t >= 1f) Destroy(this);
-        }
     }
 
     /// <summary>

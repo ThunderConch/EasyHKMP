@@ -62,6 +62,23 @@ internal class EnemyTargeting {
     /// <summary>
     /// Per-boss 4-stage aggro evaluator keyed by boss GameObject instance ID.
     /// </summary>
+    /// <summary>
+    /// Exact remote player object currently applying a HelperHit (set by HelperHits.Apply so boss aggro
+    /// threat attribution uses the known sender directly instead of guessing by proximity).
+    /// </summary>
+    internal static GameObject ActiveRemoteAttacker;
+
+    private static EnemyTargeting _activeInstance;
+
+    internal static void RecordBossThreat(GameObject enemy, GameObject attacker, int damage) {
+        if (_activeInstance == null || !enemy || !attacker || damage <= 0 || !BossHealth.IsBossObject(enemy)) return;
+        int bossId = enemy.GetInstanceID();
+        if (!_activeInstance._bossAggro.TryGetValue(bossId, out var aggro)) {
+            _activeInstance._bossAggro[bossId] = aggro = new BossAggroEvaluator();
+        }
+        aggro.RecordDamage(attacker.GetInstanceID(), damage, Time.unscaledTime);
+    }
+
     private readonly Dictionary<int, BossAggroEvaluator> _bossAggro = new();
 
     /// <summary>
@@ -95,21 +112,26 @@ internal class EnemyTargeting {
     }
 
     public void RegisterHooks() {
+        _activeInstance = this;
         On.LineOfSightDetector.Update += OnLineOfSightUpdate;
         On.AlertRange.OnTriggerEnter2D += OnAlertRangeEnter;
         On.AlertRange.OnTriggerExit2D += OnAlertRangeExit;
         On.EnemyWakeRegion.OnTriggerEnter2D += OnWakeRegionEnter;
         On.EnemyWakeRegion.OnTriggerExit2D += OnWakeRegionExit;
         On.HealthManager.TakeDamage += OnHealthManagerTakeDamage;
+        On.HealthManager.ApplyExtraDamage += OnHealthManagerApplyExtraDamage;
     }
 
     public void DeregisterHooks() {
+        if (_activeInstance == this) _activeInstance = null;
+        ActiveRemoteAttacker = null;
         On.LineOfSightDetector.Update -= OnLineOfSightUpdate;
         On.AlertRange.OnTriggerEnter2D -= OnAlertRangeEnter;
         On.AlertRange.OnTriggerExit2D -= OnAlertRangeExit;
         On.EnemyWakeRegion.OnTriggerEnter2D -= OnWakeRegionEnter;
         On.EnemyWakeRegion.OnTriggerExit2D -= OnWakeRegionExit;
         On.HealthManager.TakeDamage -= OnHealthManagerTakeDamage;
+        On.HealthManager.ApplyExtraDamage -= OnHealthManagerApplyExtraDamage;
 
         Clear();
     }
@@ -326,30 +348,29 @@ internal class EnemyTargeting {
 
         int attackerKey = ResolveAttackerKey(hit.Source);
         if (attackerKey != 0) {
-            aggro.RecordDamage(attackerKey, hit.DamageDealt, Time.unscaledTime);
+            int dealt = Mathf.Max(1, Mathf.RoundToInt(hit.DamageDealt * (hit.Multiplier > 0f ? hit.Multiplier : 1f)));
+            aggro.RecordDamage(attackerKey, dealt, Time.unscaledTime);
+        }
+    }
+
+    private void OnHealthManagerApplyExtraDamage(On.HealthManager.orig_ApplyExtraDamage orig, HealthManager self, int damageAmount) {
+        orig(self, damageAmount);
+        if (!self || damageAmount <= 0 || !BossHealth.IsBossObject(self.gameObject)) return;
+
+        var attacker = ActiveRemoteAttacker
+            ? ActiveRemoteAttacker
+            : (HeroController.SilentInstance ? HeroController.SilentInstance.gameObject : null);
+        if (attacker) {
+            RecordBossThreat(self.gameObject, attacker, damageAmount);
         }
     }
 
     private int ResolveAttackerKey(GameObject source) {
+        // Direct attribution from HelperHits.Apply (exact known player ID, zero distance guessing).
+        if (ActiveRemoteAttacker) return ActiveRemoteAttacker.GetInstanceID();
+
         var hero = HeroController.SilentInstance ? HeroController.SilentInstance.gameObject : null;
         if (!source) return hero ? hero.GetInstanceID() : 0;
-
-        var remoteNail = source.GetComponentInParent<RemoteNail>();
-        if (remoteNail != null) {
-            // Attribute remote slash/spell to the nearest remote player in the room.
-            GameObject bestRemote = null;
-            float bestDist = float.PositiveInfinity;
-            Vector2 srcPos = source.transform.position;
-            foreach (var p in _otherPlayers) {
-                if (!p) continue;
-                float d = Vector2.Distance(srcPos, p.transform.position);
-                if (d < bestDist) {
-                    bestDist = d;
-                    bestRemote = p;
-                }
-            }
-            if (bestRemote) return bestRemote.GetInstanceID();
-        }
 
         foreach (var p in _otherPlayers) {
             if (!p) continue;

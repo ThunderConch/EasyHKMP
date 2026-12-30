@@ -245,7 +245,10 @@ internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
             EventType = ReviveEventType.ReviveHit,
             RemainingHits = (ushort)Clamp(damage, 1, ushort.MaxValue),
             Episode = _episode,
-            Scene = coop.Downed.PartnerDownScene
+            Scene = coop.Downed.PartnerDownScene,
+            HasShadePos = true,
+            ShadeX = transform.position.x,
+            ShadeY = transform.position.y
         };
         _router.SendReliable(HybridPacketId.ReviveState, packet.Serialize());
     }
