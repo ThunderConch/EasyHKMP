@@ -125,18 +125,20 @@ def make_self_extracting(out_path: pathlib.Path, script_name: str, pause_on_exit
     with zipfile.ZipFile(payload_buf, "w", zipfile.ZIP_DEFLATED) as uz:
         write_zip_entries(uz, unix_entries)
 
-    # On Linux/Steam Deck, GUI double-click runs without a TTY. Re-launch THIS self-extracting script
-    # inside a terminal BEFORE creating/cleaning TMPDIR_SETUP so daemonized terminal launchers never
-    # trigger trap cleanup EXIT and delete the extracted payload prematurely.
+    # On Linux/Steam Deck, GUI double-click runs without a TTY (with DISPLAY or WAYLAND_DISPLAY set).
+    # Re-launch THIS self-extracting script inside a terminal BEFORE creating/cleaning TMPDIR_SETUP so
+    # daemonized terminal launchers never trigger trap cleanup EXIT and delete the payload prematurely.
+    # Terminal list and flags mirror install-linux.sh:open_terminal() so no fallback race can occur.
     tty_relaunch_block = (
-        'if [ ! -t 0 ] && [ ! -t 1 ] && [ -z "${EASYHKMP_IN_TERM:-}" ]; then\n'
+        'if [ ! -t 0 ] && [ ! -t 1 ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && [ -z "${EASYHKMP_IN_TERM:-}" ]; then\n'
         '  SELF="$(readlink -f "$0" 2>/dev/null || realpath "$0" 2>/dev/null || echo "$0")"\n'
         '  export EASYHKMP_IN_TERM=1\n'
-        '  for term in konsole gnome-terminal xfce4-terminal kgx ptyxis mate-terminal tilix alacritty kitty xterm; do\n'
+        '  for term in konsole gnome-terminal ptyxis kgx xfce4-terminal mate-terminal kitty foot alacritty x-terminal-emulator xterm; do\n'
         '    if command -v "$term" >/dev/null 2>&1; then\n'
         '      case "$term" in\n'
-        '        gnome-terminal|kgx|ptyxis|mate-terminal) exec "$term" -- bash "$SELF" "$@" ;;\n'
-        '        xfce4-terminal) exec "$term" -x bash "$SELF" "$@" ;;\n'
+        '        gnome-terminal|ptyxis|kgx) exec "$term" -- bash "$SELF" "$@" ;;\n'
+        '        xfce4-terminal|mate-terminal) exec "$term" -x bash "$SELF" "$@" ;;\n'
+        '        kitty|foot) exec "$term" bash "$SELF" "$@" ;;\n'
         '        *) exec "$term" -e bash "$SELF" "$@" ;;\n'
         '      esac\n'
         '    fi\n'
@@ -163,7 +165,7 @@ def make_self_extracting(out_path: pathlib.Path, script_name: str, pause_on_exit
         'elif command -v bsdtar >/dev/null 2>&1; then\n'
         '  bsdtar -xf "$TMPDIR_SETUP/payload.zip" -C "$TMPDIR_SETUP"\n'
         'elif command -v python3 >/dev/null 2>&1; then\n'
-        '  python3 -m zipfile -e "$TMPDIR_SETUP/payload.zip" "$TMPDIR_SETUP"\n'
+        '  python3 -I -m zipfile -e "$TMPDIR_SETUP/payload.zip" "$TMPDIR_SETUP"\n'
         'else\n'
         '  echo "Error: unzip, bsdtar, or python3 is required to extract EasyHKMP." >&2\n'
         '  exit 1\n'
