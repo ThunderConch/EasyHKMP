@@ -126,6 +126,7 @@ internal sealed class CarryController : MonoBehaviour {
         }
 
         if (scene != _scene || hero.cState.dead || _coop.Downed.IsDowned || _coop.Downed.IsPartnerDowned ||
+            (_state is State.Carrying or State.Riding && BossArenaDetector.IsReviveRuleScene()) ||
             _state is State.Offering or State.Offered or State.Accepting && Time.unscaledTime > _deadline) {
             Cancel();
             return false;

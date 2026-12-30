@@ -59,6 +59,7 @@ namespace EasyHKMP.HybridCoop.Revive
         private Vector2? _lastSafePosition;
         private bool _runningHazardRespawn;
         private Coroutine _shellBounce;
+        private Coroutine _reviveBlink;
         private bool _encounterEnded;
         private bool _allowVanillaDeath;
         private bool _wasAtSpaBench;
@@ -309,7 +310,26 @@ namespace EasyHKMP.HybridCoop.Revive
                 if (targetHp >= maxHp) hero.MaxHealth();
                 else RestoreHealthTo(hero, Math.Min(targetHp, maxHp));
             }
+            if (!awakening) StartReviveBlink(hero);
             SendLocalState(ReviveEventType.Revived);
+        }
+
+        private void StartReviveBlink(HeroController hero)
+        {
+            if (_reviveBlink != null) StopCoroutine(_reviveBlink);
+            _reviveBlink = StartCoroutine(ReviveInvulnerabilityBlink(hero));
+        }
+
+        private IEnumerator ReviveInvulnerabilityBlink(HeroController hero)
+        {
+            var flash = hero ? hero.GetComponent<SpriteFlash>() : null;
+            var blinkColor = new Color(0.92f, 0.97f, 1f, 1f);
+            while (hero && !IsDowned && Time.unscaledTime < _protectedUntil)
+            {
+                if (flash) flash.flash(blinkColor, 0.55f, 0.04f, 0.05f, 0.09f);
+                yield return new WaitForSeconds(0.2f);
+            }
+            _reviveBlink = null;
         }
 
         private static void RestoreHealthTo(HeroController hero, int targetHp)

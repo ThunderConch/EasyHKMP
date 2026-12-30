@@ -174,7 +174,8 @@ namespace EasyHKMP.HybridCoop.Core {
         public void BossArrival(GameObject obj,bool partner)=>arrivals++;
     }
     public static class BossArenaDetector {
-        public static bool IsReviveRuleScene()=>false;
+        public static bool InReviveRuleScene;
+        public static bool IsReviveRuleScene()=>InReviveRuleScene;
         public static bool HasLiveRegularBoss(Scene s)=>true;
         public static bool IsDreamEncounter(string s)=>false;
         public static bool IsColosseumScene(string s)=>false;

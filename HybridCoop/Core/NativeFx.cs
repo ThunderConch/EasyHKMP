@@ -167,7 +167,8 @@ internal static class NativeFx {
             var sprite = tk2dSprite.AddComponent(visual, srcSprite.Collection, srcSprite.spriteId);
             if (sprite.TryGetComponent<Renderer>(out var rend) && refBody) {
                 rend.sortingLayerID = refBody.sortingLayerID;
-                rend.sortingOrder = refBody.sortingOrder + 7;
+                // Ink (+4) < Vanilla Shade (+5) < SoulFlare Light/Pips/Eyes/Flash (+6)
+                rend.sortingOrder = refBody.sortingOrder + 5;
             }
 
             var srcAnim = prefab.GetComponent<tk2dSpriteAnimator>();

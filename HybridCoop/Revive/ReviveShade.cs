@@ -131,7 +131,7 @@ internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
                 _visual.localScale = new Vector3(sx, _baseVisualScale.y, _baseVisualScale.z) * Lerp(0.35f, 1f, e);
             }
             if (_emergeElapsed >= EmergeDuration && _collider) _collider.enabled = true;
-            _flare.DrawShade(transform.position, _shell.position, clock, 0f, (1f - e) * 0.55f,
+            _flare.DrawShade(Vector3.zero, transform.InverseTransformPoint(_shell.position), clock, 0f, (1f - e) * 0.55f,
                 _remaining, _maxHits, _facing, _isBoss && _downCount >= 4, _visual != null);
             return;
         }
@@ -195,7 +195,7 @@ internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
             _visual.localScale = new Vector3(sx, _baseVisualScale.y, _baseVisualScale.z);
         }
         float windupNorm = _windup > 0f ? Clamp01(1f - _windup / 0.65f) : 0f;
-        _flare.DrawShade(transform.position, _shell.position, clock, windupNorm, _hitFlash,
+        _flare.DrawShade(Vector3.zero, transform.InverseTransformPoint(_shell.position), clock, windupNorm, _hitFlash,
             _remaining, _maxHits, _facing, enraged, _visual != null);
     }
 
@@ -281,7 +281,7 @@ internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
                 return;
             }
             transform.position += _vel * Time.deltaTime;
-            _flare.DrawVoidOrb(transform.position, Time.time);
+            _flare.DrawVoidOrb(Vector3.zero, Time.time);
 
             var hero = HeroController.SilentInstance;
             if (hero && !hero.cState.dead && !hero.cState.invulnerable &&

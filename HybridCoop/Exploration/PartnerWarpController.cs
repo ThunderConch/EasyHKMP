@@ -42,6 +42,7 @@ namespace EasyHKMP.HybridCoop.Exploration
         private string _destScene;
         private Vector2 _destPosition;
         private ProxyShade _proxyShade;
+        private string _pendingShadeClear;
 
         public void Initialize(IHybridTransport transport, HybridPacketRouter router, HostConfigSettings config)
         {
@@ -74,6 +75,17 @@ namespace EasyHKMP.HybridCoop.Exploration
             {
                 _nextPosition = Time.unscaledTime + PositionInterval;
                 PublishPosition();
+            }
+
+            if (!string.IsNullOrEmpty(_pendingShadeClear))
+            {
+                var game = GameManager.UnsafeInstance;
+                if (game && !game.IsInSceneTransition && game.gameState == GameState.PLAYING && HeroController.SilentInstance)
+                {
+                    string pending = _pendingShadeClear;
+                    _pendingShadeClear = null;
+                    RecoverLocalShade(pending);
+                }
             }
 
             SyncPartnerProxyShade();
@@ -123,10 +135,16 @@ namespace EasyHKMP.HybridCoop.Exploration
 
         private void RecoverLocalShade(string clearedScene)
         {
+            if (string.IsNullOrEmpty(clearedScene)) return;
+            var game = GameManager.UnsafeInstance;
             var data = PlayerData.instance;
             var hero = HeroController.SilentInstance;
-            if (data == null || !hero || string.IsNullOrEmpty(clearedScene) ||
-                string.IsNullOrEmpty(data.shadeScene) || data.shadeScene == "None" ||
+            if (!game || game.IsInSceneTransition || game.gameState != GameState.PLAYING || !hero)
+            {
+                _pendingShadeClear = clearedScene;
+                return;
+            }
+            if (data == null || string.IsNullOrEmpty(data.shadeScene) || data.shadeScene == "None" ||
                 data.shadeScene != clearedScene)
                 return;
 
@@ -144,6 +162,7 @@ namespace EasyHKMP.HybridCoop.Exploration
             data.shadeMapZone = "";
             _lastShadeScene = "";
 
+            PlayMakerFSM.BroadcastEvent("END SOUL LIMITER");
             GameCameras.instance?.soulOrbFSM?.SendEvent("MP GAIN");
 
             var liveShade = GameObject.Find("Hollow Shade(Clone)");

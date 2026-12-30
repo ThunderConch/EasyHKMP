@@ -77,6 +77,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
             public Bench RequesterBench;
             public Phase Phase;
             public bool StartedInRoom;
+            public bool PartnerStartedInRoom;
             public Vector3 OriginPosition;
             public float StartedAt;
             public float Deadline;
@@ -308,6 +309,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
                 writer.Write(summon.RequesterBench.Marker ?? string.Empty);
                 writer.Write(summon.RequesterBench.Type);
                 writer.Write(summon.RequesterBench.FacingRight);
+                writer.Write(startedInRoom);
                 _router.SendReliable(HybridPacketId.BossInstance, stream.ToArray());
             }
         }
@@ -398,6 +400,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
                 Type = reader.ReadInt32(),
                 FacingRight = reader.ReadBoolean()
             };
+            bool partnerStartedInRoom = reader.BaseStream.Position < reader.BaseStream.Length && reader.ReadBoolean();
             if (!IsValidDestination(scene, gate) || !CanTransition() || BossArenaDetector.IsReviveRuleScene() ||
                 (_summon != null && (_summon.Phase != Phase.OutgoingOffer || _transport.IsHost)))
             {
@@ -412,6 +415,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
                 Gate = gate,
                 RequesterBench = bench,
                 Phase = Phase.IncomingOffer,
+                PartnerStartedInRoom = partnerStartedInRoom,
                 Deadline = Time.realtimeSinceStartup + SummonTimeoutSeconds
             };
             _summon = summon;
@@ -502,7 +506,8 @@ namespace EasyHKMP.HybridCoop.BossInstance
                 return;
 
             // HKMP gives simulation ownership to the first player whose scene is registered on the server.
-            if (_transport.IsHost && _transport is EasyHKMPTransportAdapter adapter &&
+            // If the guest already started inside the boss room, they hold scene authority—do not deadlock waiting for host authority.
+            if (_transport.IsHost && !summon.PartnerStartedInRoom && _transport is EasyHKMPTransportAdapter adapter &&
                 adapter.SharesHkmpEnemies && !adapter.ClientManager.IsSceneHost)
                 return;
 

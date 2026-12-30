@@ -101,7 +101,7 @@ internal sealed class ProxyShade : MonoBehaviour, IHitResponder {
             _visual.localScale = new Vector3(sx, _baseVisualScale.y, _baseVisualScale.z);
         }
         float windupNorm = _windup > 0f ? Clamp01(1f - _windup / 0.44f) : 0f;
-        _flare.DrawShade(transform.position, transform.position, clock, windupNorm, _hitFlash,
+        _flare.DrawShade(Vector3.zero, Vector3.zero, clock, windupNorm, _hitFlash,
             _hp, MaxHp, _facing, enraged: false, hasVanillaVisual: _visual != null);
     }
 
@@ -153,17 +153,29 @@ internal sealed class ProxyShade : MonoBehaviour, IHitResponder {
         }
     }
 
-    private void OnDestroy() => _flare?.Dispose();
+    private void OnDestroy() {
+        ProxyVoidOrb.ClearAll();
+        _flare?.Dispose();
+    }
 
     private sealed class ProxyVoidOrb : MonoBehaviour {
+        private static readonly System.Collections.Generic.List<ProxyVoidOrb> Active = new();
         private Vector3 _vel;
         private SoulFlare _flare;
         private float _born;
+
+        internal static void ClearAll() {
+            for (int i = Active.Count - 1; i >= 0; i--) {
+                if (Active[i]) Destroy(Active[i].gameObject);
+            }
+            Active.Clear();
+        }
 
         internal void Launch(Vector3 velocity, Renderer refBody) {
             _vel = velocity;
             _born = Time.time;
             _flare = new SoulFlare(gameObject, refBody);
+            Active.Add(this);
         }
 
         private void Update() {
@@ -172,7 +184,7 @@ internal sealed class ProxyShade : MonoBehaviour, IHitResponder {
                 return;
             }
             transform.position += _vel * Time.deltaTime;
-            _flare.DrawVoidOrb(transform.position, Time.time);
+            _flare.DrawVoidOrb(Vector3.zero, Time.time);
 
             var hero = HeroController.SilentInstance;
             if (hero && !hero.cState.dead && !hero.cState.invulnerable &&
@@ -184,6 +196,9 @@ internal sealed class ProxyShade : MonoBehaviour, IHitResponder {
             }
         }
 
-        private void OnDestroy() => _flare?.Dispose();
+        private void OnDestroy() {
+            Active.Remove(this);
+            _flare?.Dispose();
+        }
     }
 }

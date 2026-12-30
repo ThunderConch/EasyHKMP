@@ -148,5 +148,46 @@ class Gameplay {
         check(h.scale<0.001f && g.game.pending?.SceneName==gate.targetScene,"guest can initiate too");
         Time.realtimeSinceStartup+=11;h.Tick();g.Tick();
         check(h.scale==1 && !g.boss.HasActiveEncounter && g.coop.arrivals==0,"loading timeout releases pause and cancels");
+
+        // Regression 1: Guest StartedInRoom summon must not deadlock when Host has IsSceneHost=false.
+        TransitionPoint.TransitionPoints.Clear();
+        TransitionPoint.TransitionPoints.Add(new TransitionPoint{name="left1",targetScene="Town",entryPoint="right1"});
+        h=new(true);g=new(false);h.net.other=g.net;g.net.other=h.net;
+        h.scene="Town";g.scene="Crossroads_10";
+        h.net.remote.IsInLocalScene=false;g.net.remote.IsInLocalScene=false;
+        h.net.IsSceneHost=false;
+        g.Tick(KeyCode.B);h.Tick();
+        check(h.ui.accept!=null,"guest inside boss room entrance can offer summon");
+        h.ui.accept();g.Tick();
+        Time.realtimeSinceStartup+=1.1f;h.Tick();
+        check(h.game.pending?.SceneName=="Crossroads_10" && g.game.pending==null,"host travels to guest boss room without guest reloading");
+        h.scene="Crossroads_10";h.net.remote.IsInLocalScene=true;g.net.remote.IsInLocalScene=true;
+        h.Tick();g.Tick();h.Tick();g.Tick();
+        Time.realtimeSinceStartup+=1.0f;h.Tick();g.Tick();
+        h.Select();
+        check(h.boss.HasActiveEncounter && h.scale==1,"guest-initiated in-room summon completes without host IsSceneHost deadlock");
+        g.Select();
+        check(g.boss.HasActiveEncounter && g.scale==1,"guest enters fighting state after host arrival");
+
+        // Regression 2: Carry auto-cancels upon entering a boss revive-rule scene.
+        h=new(true);g=new(false);h.net.other=g.net;g.net.other=h.net;
+        h.Tick(KeyCode.G);g.Tick(KeyCode.G);h.Tick();g.Tick();
+        check(g.hero.controlReqlinquished,"mounted before boss room check");
+        BossArenaDetector.InReviveRuleScene=true;
+        h.Tick();g.Tick();
+        BossArenaDetector.InReviveRuleScene=false;
+        check(!g.hero.controlReqlinquished && g.hero.gameObject.body.simulated,"carry auto-cancels in boss arena");
+
+        // Regression 3: Airborne HopOff (Jump while riding) dismounts immediately without waiting for landing.
+        h=new(true);g=new(false);h.net.other=g.net;g.net.other=h.net;
+        h.Tick(KeyCode.G);g.Tick(KeyCode.G);h.Tick();g.Tick();
+        Time.unscaledTime+=0.3f;
+        h.hero.onGround=false;
+        g.game.inputActions.jump.WasPressed=true;
+        g.Tick();
+        g.game.inputActions.jump.WasPressed=false;
+        h.Tick();g.Tick();
+        check(!g.hero.controlReqlinquished && g.hero.gameObject.body.simulated && h.coop.drops==1 && g.coop.drops==1,
+            "airborne HopOff dismounts immediately without waiting for landing");
     }
 }
