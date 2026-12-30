@@ -35,11 +35,11 @@
   - **B안**: macOS/Linux만 실행 비트가 보존되는 `.tar.gz`/`.zip`으로 감싸 배포 (단, "압축 해제 없는 1-Click" 원칙과 트레이드오프).
 - **결정**: `[ ] A안` / `[ ] B안`
 
-### `D-05` `README.md` / `installer/README.txt` 업스트림 링크 정리 수준
-- **배경**: 일부 루트 문서와 설치기 안내 텍스트에 업스트림(`Connor-Kasper`) 안내 링크가 남아 있습니다.
-- **선택지**:
-  - **A안 (추천)**: 포크 출처 크레딧(LGPL-2.1 준수)은 명확히 유지하되, 다운로드·이슈·문서 링크는 전부 `ThunderConch/EasyHKMP`로 통일.
-  - **B안**: 기존 업스트림 README 유지 + 상단 포크 배너만 추가.
+### `D-05` `README.md` / `installer/README.txt` 업스트림 링크 정리 수준 *(URL 통일 완료)*
+- **현재 상태**: `README.md`, `installer/README.txt`, `installer/README-manual.txt`, `docs/HKMP.md`의 모든 다운로드·이슈·문서 링크는 이미 `ThunderConch/EasyHKMP`로 통일 완료되었습니다 *(잔여 `Connor-Kasper` 참조는 `HKMP/Util/UserCount.cs:23` 1건뿐이며 `D-11`에서 별도 추적 중)*.
+- **남은 선택** *(본문 개편 범위는 `D-13`과 통합 결정)*:
+  - **A안 (추천)**: 포크 출처 크레딧(LGPL-2.1 준수)은 명확히 유지하면서, `README.md` 본문을 HybridCoop·그림자 부활·결투의 시련·1-Click 설치기 중심으로 개편(`D-13`).
+  - **B안**: 현재 링크만 통일된 업스트림 구조 README 유지 + 상단 포크 배너만 추가.
 - **결정**: `[ ] A안` / `[ ] B안`
 
 ### `D-06` 1-Click 설치기 순정 복원(Uninstall) 기능

@@ -110,6 +110,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
     private bool _groggyBonusAwarded;
     private int _lastSyncedHealth = -1;
     private int _lastSyncedStocks = -1;
+    private int _roundStartBlueMasks;
     private float _nextHudSyncAt;
 
     // Saved physics/coroutine handles for softlock-proof cleanup
@@ -307,7 +308,9 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
                 body.position = spawnPos;
                 SetVelocity(body, Vector2.zero);
             }
-            hero.MaxHealth();
+            hero.CharmUpdate();
+            PlayMakerFSM.BroadcastEvent("CHARM EQUIP CHECK");
+            EventRegister.SendEvent("UPDATE BLUE HEALTH");
         }
 
         IsPrepPhase = true;
@@ -461,6 +464,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         _awaitingHostMatchEnd = false;
         _lastSyncedHealth = -1;
         _lastSyncedStocks = -1;
+        _roundStartBlueMasks = 0;
 
         var data = PlayerData.instance;
         var hero = HeroController.SilentInstance;
@@ -468,23 +472,11 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
             data.atBench = false;
             // Both rivals begin every round at 0 Soul (fair neutral start), while Overcharming from the bench is allowed!
             hero.ClearMPSendEvents();
-            if (data.equippedCharm_27) {
-                // Joni's Blessing: apply ONLY the delta against existing HUD blue masks so live blue
-                // mask GameObjects (spawned by StandUpFromBench/MaxHealth) are never duplicated!
-                if (data.health <= 0) hero.AddHealth(1);
-                int desiredBlue = Max(0, Max(1, data.joniHealthBlue) - 1);
-                int diff = desiredBlue - Max(0, data.healthBlue);
-                if (diff > 0) {
-                    for (int i = 0; i < diff; i++) {
-                        EventRegister.SendEvent("ADD BLUE HEALTH");
-                    }
-                } else if (diff < 0) {
-                    _syncingHudVitals = true;
-                    try { hero.TakeHealth(-diff); } finally { _syncingHudVitals = false; }
-                }
-            } else {
-                hero.MaxHealth();
-            }
+            // Team Cherry's standard 3-step refresh (same as BossSequenceController) clears old HUD blue masks
+            // before rebuilding the exact vanilla counts for Joni's Blessing, Lifeblood Heart/Core, and Fragile Heart.
+            hero.CharmUpdate();
+            PlayMakerFSM.BroadcastEvent("CHARM EQUIP CHECK");
+            EventRegister.SendEvent("UPDATE BLUE HEALTH");
         }
 
         _hud.Active = true;
@@ -503,6 +495,10 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         for (int i = 0; i < 3; i++) {
             NativeFx.PlaySfx(NativeFx.TryGetNailArtChimeClip() ?? NativeFx.TryGetFocusHealClip(), 0.56f, pitches[i]);
             yield return new WaitForSeconds(0.60f);
+            if (i == 0 && data != null) {
+                // Latch the actual PlayMaker-populated blue mask count once UPDATE BLUE HEALTH has settled.
+                _roundStartBlueMasks = Max(0, data.healthBlue);
+            }
         }
 
         PlayColosseumCheerSfx();
@@ -763,13 +759,20 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
     private static int GetTotalHealth(PlayerData data) =>
         data == null ? 0 : Max(0, data.health) + Max(0, data.healthBlue);
 
-    private static int GetTargetRefillMasks(PlayerData data) =>
-        data == null ? 9 : (data.equippedCharm_27 ? Max(1, data.joniHealthBlue) : Clamp(data.maxHealth, 1, 12));
+    private int GetTargetRefillMasks(PlayerData data) {
+        if (data == null) return 9;
+        if (_roundStartBlueMasks > 0) {
+            return Max(1, data.maxHealth) + _roundStartBlueMasks;
+        }
+        int baseMasks = data.equippedCharm_27 ? Max(1, data.joniHealthBlue) : Clamp(data.maxHealth, 1, 12);
+        int blueBonus = (data.equippedCharm_8 ? 2 : 0) + (data.equippedCharm_9 ? 4 : 0);
+        return baseMasks + blueBonus;
+    }
 
     private void SyncLocalStockHud(bool force, bool shockwave) {
         var data = PlayerData.instance;
-        int hp = Clamp(GetTotalHealth(data), 0, 20);
-        int maxHp = Clamp(GetTargetRefillMasks(data), 1, 20);
+        int hp = Clamp(GetTotalHealth(data), 0, 30);
+        int maxHp = Clamp(GetTargetRefillMasks(data), 1, 30);
         if (!force && hp == _lastSyncedHealth && _stocks.LocalStocks == _lastSyncedStocks) return;
         _lastSyncedHealth = hp;
         _lastSyncedStocks = _stocks.LocalStocks;
@@ -855,31 +858,34 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         }
 
         bool isJoni = data != null && data.equippedCharm_27;
-        int totalMasks = GetTargetRefillMasks(data);
-        int refillSteps = isJoni ? Max(1, totalMasks - 1) : totalMasks;
+        int whiteTarget = data != null ? Clamp(data.maxHealth, 1, 12) : 9;
+        int blueTarget = _roundStartBlueMasks > 0
+            ? _roundStartBlueMasks
+            : (data != null
+                ? (isJoni ? Max(0, Max(1, data.joniHealthBlue) - 1) : 0)
+                  + (data.equippedCharm_8 ? 2 : 0) + (data.equippedCharm_9 ? 4 : 0)
+                : 0);
+        int totalSteps = Max(1, whiteTarget + blueTarget);
         if (data != null) {
-            if (isJoni) {
-                data.health = 1;
-                data.healthBlue = 0;
-            } else {
-                data.health = 0;
-            }
+            data.health = 0;
+            data.healthBlue = 0;
         }
-        float stepWait = RefillDuration / Max(1, refillSteps);
+        float stepWait = RefillDuration / totalSteps;
 
-        for (int i = 1; i <= refillSteps; i++) {
+        for (int i = 1; i <= totalSteps; i++) {
             if (hero) {
                 if (body) {
                     body.position = hoverPos;
                     SetVelocity(body, Vector2.zero);
                 }
-                if (isJoni && data != null) {
-                    // ADD BLUE HEALTH increments data.healthBlue internally; 1 white + (total-1) blue = exact joniHealthBlue.
-                    EventRegister.SendEvent("ADD BLUE HEALTH");
-                } else {
+                if (i <= whiteTarget) {
+                    // Use HeroController.AddHealth(1) so even Joni's 1st mask fires HeroCtrl-Healed and restores HUD.
                     hero.AddHealth(1);
+                } else if (data != null) {
+                    // ADD BLUE HEALTH increments data.healthBlue internally and spawns each blue mask on HUD.
+                    EventRegister.SendEvent("ADD BLUE HEALTH");
                 }
-                float pitch = Lerp(0.92f, 1.44f, (i - 1f) / Max(1, refillSteps - 1));
+                float pitch = Lerp(0.92f, 1.44f, (i - 1f) / Max(1, totalSteps - 1));
                 NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.44f, pitch);
             }
             SyncLocalStockHud(force: true, shockwave: false);
@@ -952,6 +958,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         _remoteGroggyUntil = 0f;
         _roarLockUntil = 0f;
         _knockbackUntil = 0f;
+        _roundStartBlueMasks = 0;
 
         if (_remoteGroggyHurtbox) {
             Destroy(_remoteGroggyHurtbox);
@@ -1293,6 +1300,9 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         int savedRes = data.MPReserve;
 
         if (suppress && !_bossCharmsSuppressed) {
+            bool anyRestricted = data.equippedCharm_12 || data.equippedCharm_38 ||
+                data.equippedCharm_39 || data.equippedCharm_40 || data.equippedCharm_22;
+            if (!anyRestricted) return;
             _bossCharmsSuppressed = true;
             _savedThorns = data.equippedCharm_12;
             _savedDreamshield = data.equippedCharm_38;
@@ -1594,6 +1604,14 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
                     NativeFx.PlaySfx(NativeFx.TryGetTakeHitClip(), 0.75f, 0.92f);
                     int incomingDamage = data.overcharmed ? 2 : 1;
                     if (GetTotalHealth(data) <= incomingDamage) {
+                        // Shatter remaining HUD white/blue masks cleanly via TakeHealth(1) before stock refill.
+                        int rem = GetTotalHealth(data);
+                        _syncingHudVitals = true;
+                        try {
+                            for (int i = 0; i < rem; i++) hero.TakeHealth(1);
+                        } finally {
+                            _syncingHudVitals = false;
+                        }
                         data.health = 0;
                         data.healthBlue = 0;
                         HandleLocalStockDepleted(hero);
@@ -1811,6 +1829,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         _wasLocalGroggy = false;
         _remoteGroggyUntil = 0f;
         _roarLockUntil = 0f;
+        _roundStartBlueMasks = 0;
 
         if (_remoteGroggyHurtbox) {
             Destroy(_remoteGroggyHurtbox);

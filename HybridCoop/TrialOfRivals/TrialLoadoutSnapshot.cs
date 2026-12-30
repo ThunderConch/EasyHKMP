@@ -122,8 +122,9 @@ internal sealed class TrialLoadoutSnapshot {
             data.SetBoolInternal($"gotCharm_{i}", true);
         }
 
-        hero.MaxHealth();
         hero.CharmUpdate();
+        PlayMakerFSM.BroadcastEvent("CHARM EQUIP CHECK");
+        EventRegister.SendEvent("UPDATE BLUE HEALTH");
         PlayMakerFSM.BroadcastEvent("UPDATE NAIL DAMAGE");
     }
 
@@ -210,6 +211,7 @@ internal sealed class TrialLoadoutSnapshot {
         if (hero) {
             // CharmUpdate() calls MaxHealth() internally, so sync exact health/blue/soul HUD AFTER it.
             hero.CharmUpdate();
+            PlayMakerFSM.BroadcastEvent("CHARM EQUIP CHECK");
             PlayMakerFSM.BroadcastEvent("UPDATE NAIL DAMAGE");
             SyncHudVitals(hero, data, targetHp, targetBlue, targetMp, targetRes);
         }
@@ -218,9 +220,12 @@ internal sealed class TrialLoadoutSnapshot {
     internal static void SyncHudVitals(HeroController hero, PlayerData data, int targetHp, int targetBlue, int targetMp, int targetRes) {
         if (!hero || data == null) return;
         // TakeHealth consumes blue masks first; clear them so the HUD event sees the exact target health.
+        // Call TakeHealth(1) per excess mask because HeroController.TakeHealth sends HeroCtrl-HeroDamaged once per call.
         data.healthBlue = 0;
         int excess = data.health - targetHp;
-        if (excess > 0) hero.TakeHealth(excess);
+        for (int i = 0; i < excess; i++) {
+            hero.TakeHealth(1);
+        }
         data.health = targetHp;
         data.healthBlue = targetBlue;
         EventRegister.SendEvent("UPDATE BLUE HEALTH");

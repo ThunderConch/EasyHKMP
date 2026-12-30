@@ -129,6 +129,8 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
         var hero = HeroController.SilentInstance;
         if (hero) {
             hero.CharmUpdate();
+            PlayMakerFSM.BroadcastEvent("CHARM EQUIP CHECK");
+            EventRegister.SendEvent("UPDATE BLUE HEALTH");
             int afterHash = ComputeCharmHash();
             if (afterHash != _benchCharmHash) {
                 _onBenchCharmsChanged?.Invoke();
