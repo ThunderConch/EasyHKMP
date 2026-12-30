@@ -9,12 +9,14 @@ internal sealed class MaskRattle : MonoBehaviour {
     private const int Rate = 44100;
     private AudioClip _fallbackTap, _fallbackBreak, _fallbackRise, _fallbackBurst;
 
-    internal void Fracture() {
+    internal void Fracture(bool localHit) {
         var hit = NativeFx.TryGetTakeHitClip();
         var tap = NativeFx.TryGetImpactTapClip();
-        if (hit || tap) {
-            if (hit) NativeFx.PlaySfx(hit, 0.72f, 0.82f);
-            if (tap) NativeFx.PlaySfx(tap, 0.28f, 1.38f);
+        var crack = NativeFx.FindClip("crystal_break_1");
+        if ((hit && !localHit) || tap || crack) {
+            if (hit && !localHit) NativeFx.PlaySfx(hit, 0.45f, 0.82f);
+            if (tap) NativeFx.PlaySfx(tap, 0.18f, 1.38f);
+            if (crack) NativeFx.PlaySfx(crack, 0.29f, 0.92f);
             return;
         }
         _fallbackBreak ??= BreakShell();

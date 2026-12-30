@@ -40,6 +40,7 @@ namespace EasyHKMP.HybridCoop.Revive
         internal uint PartnerDownEpisode { get; private set; }
         internal string PartnerDownScene { get; private set; }
         internal uint LocalDownEpisode => _episode;
+        internal bool IsReviveArriving => _reviveArriving;
         internal bool IsRemoteReviveProtected => Time.unscaledTime < _remoteProtectedUntil;
 
         public event Action<ushort, bool, int, int> OnPartnerDownStateChanged;
@@ -76,6 +77,43 @@ namespace EasyHKMP.HybridCoop.Revive
         private int _downedResendLeft;
         private int _downedRejectCount;
 
+        private AudioSource _hitVoice;
+        private HitHeadroomState _hitHeadroom;
+
+        private void PlayHeroSound(On.HeroAudioController.orig_PlaySound orig, HeroAudioController controller,
+            GlobalEnums.HeroSounds sound, bool vibration)
+        {
+            if (sound == GlobalEnums.HeroSounds.TAKE_HIT && controller)
+            {
+                var voice = controller.takeHit;
+                if (_transport != null && _transport.IsConnected && voice)
+                {
+                    if (_hitVoice && voice != _hitVoice) RestoreHitGain();
+                    if (_hitHeadroom.TryAttenuate(true, voice == _hitVoice, voice.volume, out float scaled))
+                    {
+                        _hitVoice = voice;
+                        voice.volume = scaled;
+                    }
+                }
+                else if (_transport == null || !_transport.IsConnected) RestoreHitGain();
+            }
+            orig(controller, sound, vibration);
+        }
+
+        private void RestoreHitGain()
+        {
+            if (_hitVoice)
+            {
+                if (_hitHeadroom.TryRestore(_hitVoice.volume, out float restored))
+                    _hitVoice.volume = restored;
+            }
+            else
+            {
+                _hitHeadroom.Reset();
+            }
+            _hitVoice = null;
+        }
+
         public void Initialize(IHybridTransport transport, HybridPacketRouter router)
         {
             _transport = transport;
@@ -83,6 +121,7 @@ namespace EasyHKMP.HybridCoop.Revive
             _router.RegisterHandler(HybridPacketId.ReviveState, Receive);
 
             On.HeroController.Die += OnHeroDie;
+            On.HeroAudioController.PlaySound += PlayHeroSound;
             On.HeroController.TakeDamage += OnHeroTakeDamage;
             On.HeroController.Move += OnMove;
             On.HeroController.CanAttack += CanAttack;
@@ -184,7 +223,7 @@ namespace EasyHKMP.HybridCoop.Revive
             _downedRejectCount = 0;
             _nextDownedResendAt = Time.unscaledTime + 1.0f;
             SendLocalState(ReviveEventType.EnteredDowned);
-            HybridCoopManager.Instance?.ReviveUI?.Fracture();
+            HybridCoopManager.Instance?.ReviveUI?.Fracture(localHit: true);
             CheckPartyWipe();
             return EmptyCoroutine();
         }
@@ -632,6 +671,7 @@ namespace EasyHKMP.HybridCoop.Revive
         private void Update()
         {
             var hero = HeroController.SilentInstance;
+            if (_hitVoice && (!_hitVoice.isPlaying || !_transport.IsConnected)) RestoreHitGain();
             if (!_transport.IsConnected || !hero) return;
 
             if (IsDowned && !HasPartnerInScene()) HandleAbandonedDown();
@@ -900,6 +940,8 @@ namespace EasyHKMP.HybridCoop.Revive
         private void OnDestroy()
         {
             On.HeroController.Die -= OnHeroDie;
+            On.HeroAudioController.PlaySound -= PlayHeroSound;
+            RestoreHitGain();
             On.HeroController.TakeDamage -= OnHeroTakeDamage;
             On.HeroController.Move -= OnMove;
             On.HeroController.CanAttack -= CanAttack;

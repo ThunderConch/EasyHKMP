@@ -84,7 +84,7 @@ internal sealed class BossSoulJar : MonoBehaviour, IHitResponder {
             _hitFlash = 1f;
             _wobble = 1f;
             int cracks = TrialJarState.MaxHits - remaining;
-            if (!CollectorGlass.Sound(0.12f + cracks * 0.045f, 0.84f + cracks * 0.11f)) {
+            if (!CollectorGlass.Contact(0.36f + cracks * 0.09f, 0.82f + cracks * 0.12f)) {
                 NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.36f + cracks * 0.08f, 1.55f + cracks * 0.12f);
             }
         }
@@ -104,7 +104,7 @@ internal sealed class BossSoulJar : MonoBehaviour, IHitResponder {
                 CollectorGlass.Emit(CollectorGlass.Source.ptBreakS, _glass.transform.position);
                 CollectorGlass.Emit(CollectorGlass.Source.ptBreakL, _glass.transform.position);
             }
-            playedBreak = CollectorGlass.Sound(0.85f, 1f);
+            playedBreak = CollectorGlass.Sound(0.72f, 1f);
         }
         if (!playedBreak) {
             NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.65f, 1.0f);
@@ -139,7 +139,7 @@ internal sealed class BossSoulJar : MonoBehaviour, IHitResponder {
             if (!_landed) {
                 _landed = true;
                 if (_trail) _trail.Stop();
-                if (!CollectorGlass.Sound(0.12f, 0.88f)) {
+                if (!CollectorGlass.Contact(0.34f, 0.84f)) {
                     NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.34f, 1.68f);
                 }
             }
@@ -150,7 +150,7 @@ internal sealed class BossSoulJar : MonoBehaviour, IHitResponder {
             } else {
                 if (!_bounced) {
                     _bounced = true;
-                    if (!CollectorGlass.Sound(0.06f, 1.16f)) {
+                    if (!CollectorGlass.Contact(0.18f, 1.22f)) {
                         NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.18f, 1.85f);
                     }
                 }

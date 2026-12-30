@@ -8,6 +8,13 @@ internal static class CollectorGlass {
     private static SpawnJarControl _source;
     private static bool _searched;
 
+    internal static bool Contact(float volume, float pitch) {
+        var clip = NativeFx.FindClip("sword_hit_window_1");
+        if (clip) NativeFx.PlaySfx(clip, volume, pitch);
+        else return Sound(volume * 0.45f, pitch);
+        return true;
+    }
+
     internal static SpawnJarControl Source {
         get {
             if (!_source && !_searched) {
@@ -40,8 +47,11 @@ internal static class CollectorGlass {
     internal static bool Sound(float volume, float pitch) {
         if (!Source) return false;
         var clips = Source.breakSound.Clips;
-        if (clips is not { Length: > 0 }) return false;
-        NativeFx.PlaySfx(clips[Random.Range(0, clips.Length)], volume, pitch);
+        if (clips == null || clips.Length == 0) return false;
+        // Both clients should hear the same shower of glass on the winning strike.
+        int index = CollectorGlassPolicy.SelectBreakClipIndex(clips.Length, i => clips[i] ? clips[i].name : null);
+        if (index < 0 || !clips[index]) return false;
+        NativeFx.PlaySfx(clips[index], volume, pitch);
         return true;
     }
 

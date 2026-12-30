@@ -1,6 +1,6 @@
 # 02-B. Ink & Soul 연출 원칙 & 검증 도구
 
-> **대상 브랜치**: `feat/shade-revive` (전 모듈 공통 적용)  
+> **대상 브랜치**: `easy-hkmp` (전 모듈 공통 적용)<br>
 > **관련 모듈**: `HybridCoop/Core/SoulFlare*.cs`, `HybridCoop/Core/NativeFx.cs`, `HybridCoop/Testing/VisualShowcase.cs`, `tests/HybridSmoke/`
 
 ---
@@ -21,8 +21,8 @@
 ## 2. 사운드 언어 — 100% 원작 네이티브 SFX 레이어링 (`NativeFx`)
 
 외부 MP3/WAV를 덧붙이지 않고, **할로우 나이트 본편에 이미 로드된 SFX 클립(Focus Heal, Dash, Shadow Dash, Take Hit, Impact Tap, Wall Jump 등)**의 볼륨과 피치를 조합해 새로운 효과음을 만듭니다.
-- 예: 가면 착지 잔바운스 = `ImpactTap` 높은 피치(`1.68` → `1.85`) 2연타 (`딸그랑… 톡!`)
-- 예: 스톡 순차 리필 = `FocusHeal` 피치를 `0.92 → 1.44`로 칸마다 상승 (`탁-탁-탁-탁!`)
+- 예: 가면 착지 잔바운스 = `ImpactTap` 피치 상승(`1.28` → `1.46`) 2연타 (`딸그랑… 톡!`, 보스 유리병 폴백은 `1.68` → `1.85`)
+- 예: 스톡 순차 리필 = `NailArtChime` (`0.14f`, 미존재 시 `FocusHeal` 폴백) 피치를 `0.92 → 1.44`로 칸마다 상승 (`탁-탁-탁-탁!`)
 
 ---
 

@@ -14,10 +14,13 @@ internal sealed class FallenMask : MonoBehaviour {
 
     private int _remaining, _maxHits;
 
-    internal static void Sync(ref FallenMask pose, Transform target, bool down, int remaining = 0, int maxHits = 0) {
+    internal static void Sync(ref FallenMask pose, Transform target, bool down, int remaining = 0, int maxHits = 0, bool arriving = false) {
         bool finishing = pose && pose._rising && !down && Time.time - pose._start < 1.25f;
         bool visible = (down || finishing) && target && target.gameObject.activeInHierarchy;
-        if (pose && (!visible || pose._target != target || (down && pose._rising))) {
+        // Local control stays locked during the 0.45 s SoulReturn arrival window; only that
+        // explicit arrival state preserves a rising pose while down == true, whereas any new
+        // local or remote downed episode resets a stale rising mask immediately.
+        if (pose && Core.FallenMaskPolicy.ShouldResetPose(visible, pose._target == target, down, arriving, pose._rising)) {
             pose.gameObject.SetActive(false);
             Destroy(pose.gameObject);
             pose = null;
