@@ -350,16 +350,18 @@ function Install-Everything {
 
     $version = Find-Version $gameDll
     if (-not $version) {
-        $oldest = $Versions[-1].Game
+        $hasOld = Test-Path -LiteralPath (Join-Path $PSScriptRoot 'HKMP\HKMP.dll')
+        $recommended = if ($hasOld) { $Versions[-1].Game } else { "'None' (1.5.12620)" }
+        $supportedList = if ($hasOld) { ($Versions | ForEach-Object { $_.Game }) -join ' or ' } else { $Versions[0].Game }
         if (-not $manifest) {
             $hint = if ($isStore) { ' Look for an update of the game in the Xbox app.' }
-            throw "The mod needs Hollow Knight $(($Versions | ForEach-Object { $_.Game }) -join ' or ').$hint"
+            throw "The mod needs Hollow Knight $supportedList.$hint"
         }
 
         Write-Step 'The mod does not work with this version of Hollow Knight yet'
         Write-Host 'Steam now opens the settings of Hollow Knight. There:'
         Write-Host '  1. Click "Game Versions & Betas" (or "Betas").'
-        Write-Host "  2. Choose $oldest."
+        Write-Host "  2. Choose $recommended."
         Write-Host '  3. Wait until Steam has downloaded it. This window then continues by itself.'
         Start-Process "steam://gameproperties/$AppId"
         while (-not $version) {

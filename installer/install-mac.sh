@@ -586,12 +586,18 @@ main() {
 
     entry=$(find_version)
     if [ -z "$entry" ]; then
-        oldest=${VERSIONS[${#VERSIONS[@]} - 1]%%|*}
-        [ -n "$MANIFEST" ] || fail "The mod needs Hollow Knight ${VERSIONS[0]%%|*} or $oldest."
+        if [ -f "$here/files/HKMP/HKMP.dll" ]; then
+            recommended=${VERSIONS[${#VERSIONS[@]} - 1]%%|*}
+            need_msg="${VERSIONS[0]%%|*} or $recommended"
+        else
+            recommended="'None' (1.5.12620)"
+            need_msg="${VERSIONS[0]%%|*}"
+        fi
+        [ -n "$MANIFEST" ] || fail "The mod needs Hollow Knight $need_msg."
         step 'The mod does not work with this version of Hollow Knight yet'
         echo 'In Steam, open the settings of Hollow Knight (the gear, then Properties). There:'
         echo '  1. Click "Game Versions & Betas" (or "Betas").'
-        echo "  2. Choose $oldest."
+        echo "  2. Choose $recommended."
         echo '  3. Wait until Steam has downloaded it. The installer then continues by itself.'
         echo 'If you already have one of these versions, a file of the game is damaged. In the same settings, click'
         echo '"Installed Files" and then "Verify integrity of game files".'
