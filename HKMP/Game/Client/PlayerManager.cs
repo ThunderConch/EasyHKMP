@@ -702,14 +702,17 @@ internal class PlayerManager {
     /// <param name="skinHash">The hash of the skin that they wear, or null.</param>
     /// <returns>The hash of the skin to show, or null for the default skin.</returns>
     private string GetShownSkin(string skinHash) {
-        // When remote files are hidden, use an installed mask to distinguish the two knights.
-        if (_isHybridRoom() && skinHash != null && _skinManager.LocalSkin == null &&
-            _modSettings.FriendSkins != FriendSkins.All) {
-            return BuiltInSkins.Skins.FirstOrDefault(s => s.Hash == skinHash)?.Hash ??
-                BuiltInSkins.Skins.First(s => s.Name == "Three Prongs").Hash;
-        }
         if (skinHash == null || !_serverSettings.AllowSkins || _modSettings.FriendSkins == FriendSkins.Off) {
             return null;
+        }
+
+        // When FriendSkins == BuiltIn hides custom remote files in a Hybrid room, show a built-in
+        // mask (Three Prongs) if the local player wears default so the two knights stay distinct.
+        if (_isHybridRoom() && _skinManager.LocalSkin == null && _modSettings.FriendSkins != FriendSkins.All) {
+            var builtIn = BuiltInSkins.Skins.FirstOrDefault(s => s.Hash == skinHash);
+            if (builtIn != null) return builtIn.Hash;
+            var fallback = BuiltInSkins.Skins.FirstOrDefault(s => s.Name == "Three Prongs") ?? BuiltInSkins.Skins.FirstOrDefault();
+            return fallback?.Hash;
         }
 
         return _modSettings.FriendSkins == FriendSkins.All || BuiltInSkins.Skins.Any(skin => skin.Hash == skinHash)

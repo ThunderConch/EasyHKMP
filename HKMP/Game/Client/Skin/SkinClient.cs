@@ -188,8 +188,12 @@ internal class SkinClient {
             _skinManager.MissingEvent += hash => OnMissing(hash, null);
             _skinManager.SpellsMissingEvent += OnMissing;
             _skinManager.HashedEvent += () => {
-                if (_pendingHash) UseChosenSkin();
-                else SendHash();
+                if (_pendingHash) {
+                    _pendingHash = false;
+                    if (ChosenSkin?.Hash != null) UseChosenSkin();
+                } else {
+                    SendHash();
+                }
             };
             _skinManager.ReloadedEvent += UseChosenSkin;
             MonoBehaviourUtil.Instance.OnUpdateEvent += OnUpdate;
@@ -222,12 +226,20 @@ internal class SkinClient {
     public void UseChosenSkin() {
         var skin = ChosenSkin;
         var id = skin?.Id ?? 0;
-        _pendingHash = IsActive && skin != null && skin.Hash == null;
 
         if (!IsActive) {
+            _pendingHash = false;
             _skinManager.UpdateLocalPlayerSkin(_netClient.IsConnected ? (byte) 0 : id);
             return;
         }
+
+        if (skin != null && skin.Hash == null) {
+            // Wait for background hashing to finish before transmitting so Hybrid rooms never
+            // reject an unhashed skin or spam chat.
+            _pendingHash = true;
+            return;
+        }
+        _pendingHash = false;
 
         // If the hash is not known yet, it is sent later
         if (id != _knownId || skin?.Hash != null && skin.Hash != _knownHash) {
@@ -263,7 +275,7 @@ internal class SkinClient {
     /// </summary>
     private void SendHash() {
         var hash = _skinManager.LocalSkin?.Hash;
-        if (IsActive && _knownId != 0 && hash != _knownHash) {
+        if (IsActive && _knownId != 0 && hash != null && hash != _knownHash) {
             _netClient.UpdateManager.AddPlayerSettingUpdate(skinId: _knownId, skinHash: hash);
         }
     }

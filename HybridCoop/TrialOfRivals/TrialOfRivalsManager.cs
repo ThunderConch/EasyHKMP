@@ -78,6 +78,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
     private float _arenaFloorY = 6.4f;
     private bool _arenaGeometryLatched;
     private readonly System.Collections.Generic.List<PlayMakerFSM> _disabledWaveFsms = new();
+    private bool _restoringWaves;
     private string _returnScene;
     private string _returnGate;
     private Vector2 _returnPosition;
@@ -110,6 +111,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
     private bool _groggyBonusAwarded;
     private int _lastSyncedHealth = -1;
     private int _lastSyncedStocks = -1;
+    private int _roundStartBlueMasks;
     private float _nextHudSyncAt;
 
     // Saved physics/coroutine handles for softlock-proof cleanup
@@ -324,7 +326,9 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
             // The vanilla entrance normally returns control after its scripted walk.
             if (hero.controlReqlinquished) hero.RegainControl();
             hero.StartAnimationControl();
-            hero.MaxHealth();
+            hero.CharmUpdate();
+            PlayMakerFSM.BroadcastEvent("CHARM EQUIP CHECK");
+            EventRegister.SendEvent("UPDATE BLUE HEALTH");
         }
 
         IsPrepPhase = true;
@@ -478,6 +482,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         _awaitingHostMatchEnd = false;
         _lastSyncedHealth = -1;
         _lastSyncedStocks = -1;
+        _roundStartBlueMasks = 0;
 
         var data = PlayerData.instance;
         var hero = HeroController.SilentInstance;
@@ -485,17 +490,11 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
             data.atBench = false;
             // Both rivals begin every round at 0 Soul (fair neutral start), while Overcharming from the bench is allowed!
             hero.ClearMPSendEvents();
-            if (data.equippedCharm_27) {
-                // Joni's Blessing: 1 white mask + (joniHealthBlue - 1) blue masks = exact joniHealthBlue total.
-                data.health = 1;
-                data.healthBlue = 0;
-                int blueCount = Max(0, Max(1, data.joniHealthBlue) - 1);
-                for (int i = 0; i < blueCount; i++) {
-                    EventRegister.SendEvent("ADD BLUE HEALTH");
-                }
-            } else {
-                hero.MaxHealth();
-            }
+            // Team Cherry's standard 3-step refresh (same as BossSequenceController) clears old HUD blue masks
+            // before rebuilding the exact vanilla counts for Joni's Blessing, Lifeblood Heart/Core, and Fragile Heart.
+            hero.CharmUpdate();
+            PlayMakerFSM.BroadcastEvent("CHARM EQUIP CHECK");
+            EventRegister.SendEvent("UPDATE BLUE HEALTH");
         }
 
         _hud.Active = true;
@@ -517,6 +516,10 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         for (int i = 0; i < 3; i++) {
             NativeFx.PlaySfx(beat ?? NativeFx.TryGetFocusHealClip(), 0.31f, pitches[i]);
             yield return new WaitForSeconds(0.52f);
+            if (i == 0 && data != null) {
+                // Latch the actual PlayMaker-populated blue mask count once UPDATE BLUE HEALTH has settled.
+                _roundStartBlueMasks = Max(0, data.healthBlue);
+            }
         }
 
         PlayColosseumCheerSfx();
@@ -564,8 +567,10 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
 
     private void OnWaveFsmEnabled(On.PlayMakerFSM.orig_OnEnable orig, PlayMakerFSM fsm) {
         orig(fsm);
-        // HKMP enables the authoritative copy after scene load and during host transfers.
-        if (!_loadout.IsActive || !IsWaveController(fsm) || !fsm.enabled) return;
+        // HKMP enables the authoritative copy after scene load and during host transfers;
+        // keep blocking until the arena exit warp actually leaves Room_Colosseum_Bronze.
+        if (_restoringWaves || (!_loadout.IsActive && _returnCoroutine == null && !_warpingOutOfTrial) ||
+            !IsWaveController(fsm) || !fsm.enabled) return;
         fsm.enabled = false;
         if (!_disabledWaveFsms.Contains(fsm)) _disabledWaveFsms.Add(fsm);
     }
@@ -585,11 +590,16 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
     }
 
     private void RestoreVanillaColosseumWaves() {
-        for (int i = 0; i < _disabledWaveFsms.Count; i++) {
-            var fsm = _disabledWaveFsms[i];
-            if (fsm) fsm.enabled = true;
+        _restoringWaves = true;
+        try {
+            for (int i = 0; i < _disabledWaveFsms.Count; i++) {
+                var fsm = _disabledWaveFsms[i];
+                if (fsm) fsm.enabled = true;
+            }
+            _disabledWaveFsms.Clear();
+        } finally {
+            _restoringWaves = false;
         }
-        _disabledWaveFsms.Clear();
     }
 
     private float SampleArenaCenterX(float refX, float floorY) {
@@ -791,13 +801,20 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
     private static int GetTotalHealth(PlayerData data) =>
         data == null ? 0 : Max(0, data.health) + Max(0, data.healthBlue);
 
-    private static int GetTargetRefillMasks(PlayerData data) =>
-        data == null ? 9 : (data.equippedCharm_27 ? Max(1, data.joniHealthBlue) : Clamp(data.maxHealth, 1, 12));
+    private int GetTargetRefillMasks(PlayerData data) {
+        if (data == null) return 9;
+        if (_roundStartBlueMasks > 0) {
+            return Max(1, data.maxHealth) + _roundStartBlueMasks;
+        }
+        int baseMasks = data.equippedCharm_27 ? Max(1, data.joniHealthBlue) : Clamp(data.maxHealth, 1, 12);
+        int blueBonus = (data.equippedCharm_8 ? 2 : 0) + (data.equippedCharm_9 ? 4 : 0);
+        return baseMasks + blueBonus;
+    }
 
     private void SyncLocalStockHud(bool force, bool shockwave) {
         var data = PlayerData.instance;
-        int hp = Clamp(GetTotalHealth(data), 0, 20);
-        int maxHp = Clamp(GetTargetRefillMasks(data), 1, 20);
+        int hp = Clamp(GetTotalHealth(data), 0, 30);
+        int maxHp = Clamp(GetTargetRefillMasks(data), 1, 30);
         if (!force && hp == _lastSyncedHealth && _stocks.LocalStocks == _lastSyncedStocks) return;
         _lastSyncedHealth = hp;
         _lastSyncedStocks = _stocks.LocalStocks;
@@ -815,7 +832,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
 
     private IEnumerator OnHeroDie(On.HeroController.orig_Die orig, HeroController self) {
         if (!IsMatchActive) return orig(self);
-        if (_refillingStock || _finishingMatch) return EmptyCoroutine();
+        if (IsLocalRefilling) return EmptyCoroutine();
 
         HandleLocalStockDepleted(self);
         return EmptyCoroutine();
@@ -858,7 +875,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         if (hero) {
             hero.CancelSuperDash();
             NativeFx.SpawnFocusBurst(hero.transform.position, 1.55f, 1.4f);
-            NativeFx.PlaySfx(NativeFx.TryGetTakeHitClip(), 0.39f, 0.85f);
+            // The local hero already plays TAKE_HIT on stock loss.
             NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.50f, 0.92f);
         }
 
@@ -883,32 +900,35 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         }
 
         bool isJoni = data != null && data.equippedCharm_27;
-        int totalMasks = GetTargetRefillMasks(data);
-        int refillSteps = isJoni ? Max(1, totalMasks - 1) : totalMasks;
+        int whiteTarget = data != null ? Clamp(data.maxHealth, 1, 12) : 9;
+        int blueTarget = _roundStartBlueMasks > 0
+            ? _roundStartBlueMasks
+            : (data != null
+                ? (isJoni ? Max(0, Max(1, data.joniHealthBlue) - 1) : 0)
+                  + (data.equippedCharm_8 ? 2 : 0) + (data.equippedCharm_9 ? 4 : 0)
+                : 0);
+        int totalSteps = Max(1, whiteTarget + blueTarget);
         if (data != null) {
-            if (isJoni) {
-                data.health = 1;
-                data.healthBlue = 0;
-            } else {
-                data.health = 0;
-            }
+            data.health = 0;
+            data.healthBlue = 0;
         }
-        float stepWait = RefillDuration / Max(1, refillSteps);
+        float stepWait = RefillDuration / totalSteps;
 
-        for (int i = 1; i <= refillSteps; i++) {
+        for (int i = 1; i <= totalSteps; i++) {
             if (hero) {
                 if (body) {
                     body.position = hoverPos;
                     SetVelocity(body, Vector2.zero);
                 }
-                if (isJoni && data != null) {
-                    // ADD BLUE HEALTH increments data.healthBlue internally; 1 white + (total-1) blue = exact joniHealthBlue.
-                    EventRegister.SendEvent("ADD BLUE HEALTH");
-                } else {
+                if (i <= whiteTarget) {
+                    // Use HeroController.AddHealth(1) so even Joni's 1st mask fires HeroCtrl-Healed and restores HUD.
                     hero.AddHealth(1);
+                } else if (data != null) {
+                    // ADD BLUE HEALTH increments data.healthBlue internally and spawns each blue mask on HUD.
+                    EventRegister.SendEvent("ADD BLUE HEALTH");
                 }
-                float pitch = Lerp(0.92f, 1.44f, (i - 1f) / Max(1, refillSteps - 1));
-                NativeFx.PlaySfx(NativeFx.TryGetNailArtChimeClip(), 0.10f, pitch);
+                float pitch = Lerp(0.92f, 1.44f, (i - 1f) / Max(1, totalSteps - 1));
+                NativeFx.PlaySfx(NativeFx.TryGetNailArtChimeClip() ?? NativeFx.TryGetFocusHealClip(), 0.14f, pitch);
             }
             SyncLocalStockHud(force: true, shockwave: false);
             yield return new WaitForSeconds(stepWait);
@@ -928,7 +948,6 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
             if (hero) {
                 NativeFx.SpawnFocusBurst(hero.transform.position, 1.85f, 1.6f);
                 if (localWon) PlayColosseumCheerSfx();
-                else NativeFx.PlaySfx(NativeFx.TryGetTakeHitClip(), 0.36f, 0.80f);
                 NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.55f, localWon ? 1.12f : 0.78f);
             }
 
@@ -981,6 +1000,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         _remoteGroggyUntil = 0f;
         _roarLockUntil = 0f;
         _knockbackUntil = 0f;
+        _roundStartBlueMasks = 0;
 
         if (_remoteGroggyHurtbox) {
             Destroy(_remoteGroggyHurtbox);
@@ -1245,7 +1265,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
 
     private void ApplyRemoteBossDamageToLocalHero(int damage, Vector2 sourcePos) {
         var hero = HeroController.SilentInstance;
-        if (!hero || IsLocalBoss || IsLocalRefilling || IsRoarLocked ||
+        if (!IsMatchActive || !hero || IsLocalBoss || IsLocalRefilling || IsRoarLocked ||
             hero.cState.invulnerable || hero.cState.shadowDashing) return;
         var side = hero.transform.position.x >= sourcePos.x
             ? GlobalEnums.CollisionSide.left
@@ -1314,15 +1334,18 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
     private void SuppressBossRestrictedCharms(bool suppress) {
         var data = PlayerData.instance;
         var hero = HeroController.SilentInstance;
-        if (data == null) return;
+        if (data == null) {
+            if (!suppress) _bossCharmsSuppressed = false;
+            return;
+        }
 
-        // Preserve health & soul across CharmUpdate() because CharmUpdate() internally calls MaxHealth()!
-        int savedHp = data.health;
-        int savedBlue = data.healthBlue;
-        int savedMp = data.MPCharge;
-        int savedRes = data.MPReserve;
-
+        // None of charms 12/22/38/39/40 modify maxHealth or blue health; toggling via SetBoolInternal +
+        // carefreeShieldEquipped + CHARM EQUIP CHECK despawns/respawns minions & Dreamshield cleanly
+        // without calling CharmUpdate()/UPDATE BLUE HEALTH (which would alter health or double Joni masks).
         if (suppress && !_bossCharmsSuppressed) {
+            bool anyRestricted = data.equippedCharm_12 || data.equippedCharm_38 ||
+                data.equippedCharm_39 || data.equippedCharm_40 || data.equippedCharm_22;
+            if (!anyRestricted) return;
             _bossCharmsSuppressed = true;
             _savedThorns = data.equippedCharm_12;
             _savedDreamshield = data.equippedCharm_38;
@@ -1330,39 +1353,26 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
             _savedGrimmchild = data.equippedCharm_40;
             _savedGlowingWomb = data.equippedCharm_22;
 
-            data.equippedCharm_12 = false;
-            data.equippedCharm_38 = false;
-            data.equippedCharm_39 = false;
-            data.equippedCharm_40 = false;
-            data.equippedCharm_22 = false;
-            hero?.CharmUpdate();
+            data.SetBoolInternal("equippedCharm_12", false);
+            data.SetBoolInternal("equippedCharm_38", false);
+            data.SetBoolInternal("equippedCharm_39", false);
+            data.SetBoolInternal("equippedCharm_40", false);
+            data.SetBoolInternal("equippedCharm_22", false);
         } else if (!suppress && _bossCharmsSuppressed) {
             _bossCharmsSuppressed = false;
-            data.equippedCharm_12 = _savedThorns;
-            data.equippedCharm_38 = _savedDreamshield;
-            data.equippedCharm_39 = _savedWeaversong;
-            data.equippedCharm_40 = _savedGrimmchild;
-            data.equippedCharm_22 = _savedGlowingWomb;
-            hero?.CharmUpdate();
+            data.SetBoolInternal("equippedCharm_12", _savedThorns);
+            data.SetBoolInternal("equippedCharm_38", _savedDreamshield);
+            data.SetBoolInternal("equippedCharm_39", _savedWeaversong);
+            data.SetBoolInternal("equippedCharm_40", _savedGrimmchild);
+            data.SetBoolInternal("equippedCharm_22", _savedGlowingWomb);
         } else {
             return;
         }
 
-        int targetHp = Clamp(savedHp, 1, Max(1, data.maxHealth));
-        int targetBlue = Max(0, savedBlue);
         if (hero) {
-            _syncingHudVitals = true;
-            try {
-                TrialLoadoutSnapshot.SyncHudVitals(hero, data, targetHp, targetBlue, savedMp, savedRes);
-            } finally {
-                _syncingHudVitals = false;
-            }
-        } else {
-            data.health = targetHp;
-            data.healthBlue = targetBlue;
-            data.MPCharge = savedMp;
-            data.MPReserve = savedRes;
+            hero.carefreeShieldEquipped = data.equippedCharm_40 && data.grimmChildLevel == 5;
         }
+        PlayMakerFSM.BroadcastEvent("CHARM EQUIP CHECK");
     }
 
     private void SpawnRemoteGroggyHurtbox(ushort partnerId) {
@@ -1625,6 +1635,14 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
                     NativeFx.PlaySfx(NativeFx.TryGetTakeHitClip(), 0.75f, 0.92f);
                     int incomingDamage = data.overcharmed ? 2 : 1;
                     if (GetTotalHealth(data) <= incomingDamage) {
+                        // Shatter remaining HUD white/blue masks cleanly via TakeHealth(1) before stock refill.
+                        int rem = GetTotalHealth(data);
+                        _syncingHudVitals = true;
+                        try {
+                            for (int i = 0; i < rem; i++) hero.TakeHealth(1);
+                        } finally {
+                            _syncingHudVitals = false;
+                        }
                         data.health = 0;
                         data.healthBlue = 0;
                         HandleLocalStockDepleted(hero);
@@ -1842,6 +1860,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         _wasLocalGroggy = false;
         _remoteGroggyUntil = 0f;
         _roarLockUntil = 0f;
+        _roundStartBlueMasks = 0;
 
         if (_remoteGroggyHurtbox) {
             Destroy(_remoteGroggyHurtbox);

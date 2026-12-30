@@ -52,7 +52,8 @@ internal sealed class BossSoulJar : MonoBehaviour, IHitResponder {
         col.offset = new Vector2(0, 1.22f);
         col.size = new Vector2(2.08f, 2.44f);
         jar._flare = new SoulFlare(go, refBody);
-        jar._glass = CollectorGlass.Make(go.GetComponent<MeshRenderer>(), 0.67f);
+        // Layer order: Bound soul (+2) < Collector glass (+3) < SoulFlare _ink cracks (+4) < _light rays (+6)
+        jar._glass = CollectorGlass.Make(go.GetComponent<MeshRenderer>(), 0.67f, orderOffset: -3);
         if (jar._glass) {
             jar._glass.transform.localPosition = Vector3.up * 1.04f;
             jar._trail = CollectorGlass.Emit(CollectorGlass.Source.dustTrail, jar._glass.transform.position);
@@ -65,12 +66,15 @@ internal sealed class BossSoulJar : MonoBehaviour, IHitResponder {
                 jar._soul = soul.transform;
                 soul.transform.SetParent(go.transform, false);
                 soul.transform.localScale = Vector3.one * 0.32f;
-                var sprite = tk2dSprite.AddComponent(soul,src.Collection,src.spriteId);
-                sprite.color = new Color(1,1,1,0.82f);
+                var sprite = tk2dSprite.AddComponent(soul, src.Collection, src.spriteId);
+                NativeFx.DisableSpriteColliders(sprite);
+                sprite.color = new Color(1, 1, 1, 0.82f);
                 var r = soul.GetComponent<Renderer>();
                 r.sortingLayerID = refBody.sortingLayerID;
-                r.sortingOrder = refBody.sortingOrder + 3;
+                r.sortingOrder = refBody.sortingOrder + 2;
             }
+        } else {
+            NativeFx.PlaySfx(NativeFx.TryGetShadowDashClip(), 0.25f, 1.35f);
         }
         return jar;
     }
@@ -80,7 +84,9 @@ internal sealed class BossSoulJar : MonoBehaviour, IHitResponder {
             _hitFlash = 1f;
             _wobble = 1f;
             int cracks = TrialJarState.MaxHits - remaining;
-            CollectorGlass.Contact(0.36f + cracks * 0.09f, 0.82f + cracks * 0.12f);
+            if (!CollectorGlass.Contact(0.36f + cracks * 0.09f, 0.82f + cracks * 0.12f)) {
+                NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.36f + cracks * 0.08f, 1.55f + cracks * 0.12f);
+            }
         }
         _hitsRemaining = Max(0, remaining);
     }
@@ -90,12 +96,19 @@ internal sealed class BossSoulJar : MonoBehaviour, IHitResponder {
         _brokenAt = Time.unscaledTime;
         GetComponent<BoxCollider2D>().enabled = false;
         NativeFx.SpawnFocusBurst(_groundPos + Vector3.up * 0.7f, 0.78f, 0.6f);
+        bool playedBreak = false;
         if (_glass) {
             _glass.enabled = false;
             if (_soul) _soul.gameObject.SetActive(false);
-            CollectorGlass.Emit(CollectorGlass.Source.ptBreakS, _glass.transform.position);
-            CollectorGlass.Emit(CollectorGlass.Source.ptBreakL, _glass.transform.position);
-            CollectorGlass.Sound(0.72f, 1f);
+            if (CollectorGlass.Source) {
+                CollectorGlass.Emit(CollectorGlass.Source.ptBreakS, _glass.transform.position);
+                CollectorGlass.Emit(CollectorGlass.Source.ptBreakL, _glass.transform.position);
+            }
+            playedBreak = CollectorGlass.Sound(0.72f, 1f);
+        }
+        if (!playedBreak) {
+            NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.65f, 1.0f);
+            NativeFx.PlaySfx(NativeFx.TryGetTakeHitClip(), 0.48f, 1.32f);
         }
     }
 
@@ -126,7 +139,9 @@ internal sealed class BossSoulJar : MonoBehaviour, IHitResponder {
             if (!_landed) {
                 _landed = true;
                 if (_trail) _trail.Stop();
-                CollectorGlass.Contact(0.34f, 0.84f);
+                if (!CollectorGlass.Contact(0.34f, 0.84f)) {
+                    NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.34f, 1.68f);
+                }
             }
             float bAge = age - DropDuration;
             if (bAge < BounceDuration) {
@@ -135,7 +150,9 @@ internal sealed class BossSoulJar : MonoBehaviour, IHitResponder {
             } else {
                 if (!_bounced) {
                     _bounced = true;
-                    CollectorGlass.Contact(0.18f, 1.22f);
+                    if (!CollectorGlass.Contact(0.18f, 1.22f)) {
+                        NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.18f, 1.85f);
+                    }
                 }
                 transform.position = _groundPos;
             }
@@ -145,7 +162,7 @@ internal sealed class BossSoulJar : MonoBehaviour, IHitResponder {
         float wobbleWave = _wobble * Sin(Time.time * 48f);
         if (_glass) _glass.transform.localRotation = Quaternion.Euler(0,0,-5f*wobbleWave);
         if (_soul) _soul.localPosition = Vector3.up * (1.04f + 0.08f*Sin(Time.time*4f));
-        _flare.DrawBossJar(Vector3.zero, Time.time, cracks, _hitFlash, wobbleWave);
+        _flare.DrawBossJar(Vector3.zero, Time.time, cracks, _hitFlash, wobbleWave, hasGlass: _glass != null);
     }
 
     public void Hit(HitInstance hit) {

@@ -1694,7 +1694,7 @@ internal abstract class ServerManager : IServerManager {
     /// <param name="reason">The reason if the skin could not be updated, otherwise null.</param>
     /// <returns>True if the player's skin was updated, false otherwise.</returns>
     public bool TryUpdatePlayerSkin(ushort id, byte skinId, out string reason) {
-        if (_playerData.TryGetValue(id, out var playerData) && ServerSettings.AllowSkins && playerData.SkinId == skinId) {
+        if (_playerData.TryGetValue(id, out var playerData) && (IsHybridRoom || ServerSettings.AllowSkins) && playerData.SkinId == skinId) {
             reason = "Skin is already in use";
             return false;
         }
@@ -1713,6 +1713,14 @@ internal abstract class ServerManager : IServerManager {
     /// <returns>True if the player's skin was updated, false otherwise.</returns>
     private bool TryUpdatePlayerSkin(ushort id, byte skinId, string skinHash, out string reason) {
         lock (_skinLock) return ApplySkin(id, skinId, skinHash, out reason);
+    }
+
+    private static string LocalizeServerText(string english, string korean) {
+        try {
+            return Hkmp.Ui.CoopText.Pick(english, korean);
+        } catch {
+            return english;
+        }
     }
 
     private void EchoSkin(ServerPlayerData player) {
@@ -1743,13 +1751,19 @@ internal abstract class ServerManager : IServerManager {
             skinHash = skinId == 0 ? null : builtIn?.Hash ?? skinHash;
             if (skinId != 0 && skinHash == null) {
                 EchoSkin(playerData);
-                reason = "외형 파일을 확인 중입니다.";
+                reason = LocalizeServerText(
+                    "Checking skin files. Use the skin picker for custom skins.",
+                    "외형 파일을 확인 중입니다. 사용자 외형은 외형 선택 메뉴에서 선택하세요."
+                );
                 return false;
             }
             if (_playerData.Values.Any(other => other.Id != id &&
                 SkinSharing.DuoAppearance.Matches(skinId, skinHash, other.SkinId, other.SkinHash))) {
                 EchoSkin(playerData);
-                reason = "동료가 이미 사용 중인 외형입니다.";
+                reason = LocalizeServerText(
+                    "Your partner is already wearing this appearance.",
+                    "동료가 이미 사용 중인 외형입니다."
+                );
                 return false;
             }
         }
@@ -2092,11 +2106,26 @@ internal abstract class ServerManager : IServerManager {
         lock (_skinLock) {
             // Reserve a different appearance before either client can enter a scene.
             if (IsHybridRoom && _playerData.Values.Any(p => p.Id != playerData.Id && p.SkinId == 0)) {
-                var spare = Client.Skin.BuiltInSkins.Skins.First(s => s.Name == "Three Prongs");
-                playerData.SkinId = spare.Id;
-                playerData.SkinHash = spare.Hash;
+                var spare = Client.Skin.BuiltInSkins.Skins.FirstOrDefault(s => s.Name == "Three Prongs")
+                    ?? Client.Skin.BuiltInSkins.Skins.FirstOrDefault();
+                if (spare != null) {
+                    playerData.SkinId = spare.Id;
+                    playerData.SkinHash = spare.Hash;
+                }
             }
             _playerData[netServerClient.Id] = playerData;
+
+            // Inform already-connected clients immediately so SkinPicker.Reserved() reflects the
+            // auto-assigned skin even before both knights meet in the same scene.
+            if (IsHybridRoom && playerData.SkinId != 0) {
+                foreach (var other in _playerData.Values.Where(p => p.Id != playerData.Id && p.KnowsSkins)) {
+                    _netServer.GetUpdateManagerForClient(other.Id)?.AddOtherPlayerSettingUpdateData(
+                        playerData.Id,
+                        skinId: playerData.SkinId,
+                        skinHash: playerData.SkinHash
+                    );
+                }
+            }
         }
         _sessionKeys[playerData.AuthKey] = true;
         

@@ -2,7 +2,7 @@ EASY HKMP, MANUAL INSTALL
 
 This is for when the installer doesn't work for you, or if you'd rather copy the files yourself.
 Everybody else: EasyHKMP.zip is easier, it does all of this for you.
-https://github.com/Connor-Kasper/EasyHKMP
+https://github.com/ThunderConch/EasyHKMP
 
 BEFORE YOU START
 Close the game and copy your saves somewhere safe. This is where they are:
@@ -50,6 +50,6 @@ REMOVE IT
 Delete Managed/Mods/HKMP. To get rid of the Modding API too, right-click Hollow Knight in Steam > Properties >
 Installed Files > Verify integrity of game files. If you use other mods, leave the Modding API there, they need it.
 
-If you get stuck, tell me where: https://github.com/Connor-Kasper/EasyHKMP/issues
+If you get stuck, tell me where: https://github.com/ThunderConch/EasyHKMP/issues
 This is a modified version of HKMP by Extremelyd1 and contributors (LGPL-2.1), not an official release. The licences are in
 the HKMP folder.

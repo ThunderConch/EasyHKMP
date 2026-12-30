@@ -31,7 +31,7 @@ namespace EasyHKMP.HybridCoop.Revive
             gameObject.AddComponent<AwakeningOverlay>();
         }
 
-        internal void Fracture() => _rattle.Fracture();
+        internal void Fracture(bool localHit = false) => _rattle.Fracture(localHit);
         internal void Release() => _rattle.Release();
 
         internal bool Covers(Transform root) =>

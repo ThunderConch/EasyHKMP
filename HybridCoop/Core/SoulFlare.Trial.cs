@@ -6,6 +6,7 @@ namespace EasyHKMP.HybridCoop.Core;
 internal sealed partial class SoulFlare {
     private static readonly Rect Solid = new(0.25f, 0.25f, 0, 0);
     private SpriteRenderer[] _jarIcons;
+    private bool _jarIconsInitialized;
 
     private void DrawCracks(Vector3 foot, float tilt, int cracks, float clock) {
         Vector3 P(float x, float y) => foot + new Vector3(x + y * tilt, y, 0) * 1.36f;
@@ -44,11 +45,24 @@ internal sealed partial class SoulFlare {
         }
     }
 
-    internal void DrawBossJar(Vector3 pos, float clock, int cracks, float hitFlash, float wobble) {
+    internal void DrawBossJar(Vector3 pos, float clock, int cracks, float hitFlash, float wobble, bool hasGlass = true) {
         BeginFrame();
-        Glow(pos,1.05f,Ink,0.78f,0.22f);
-        DrawCracks(pos,wobble*0.10f,cracks,clock);
-        if(hitFlash>0.01f) Halo(pos+Vector3.up*0.75f,1.45f-hitFlash*0.65f,Pearl,hitFlash);
+        if (hasGlass) {
+            // Subtle contact shadow strictly beneath the bottle base (never painting black over the glass body).
+            Glow(pos + Vector3.down * 0.08f, 0.82f, Ink, 0.45f, 0.12f);
+        } else {
+            // Procedural glass bottle fallback when Collector preload is unavailable.
+            float sway = Sin(clock * 3.8f) * 0.04f + wobble * 0.16f;
+            var center = pos + new Vector3(sway, 0.78f, 0f);
+            Glow(pos + Vector3.up * 0.05f, 0.95f, Ink, 0.48f, 0.30f);
+            Glow(center, 0.72f, Ink, 0.56f, 1.25f);
+            Halo(center, 0.58f, Blue, 0.58f + cracks * 0.12f, 1.28f, sway * 0.5f);
+            float soulPulse = 0.85f + 0.15f * Sin(clock * (4.5f + cracks * 2.2f));
+            Glow(center, (0.44f + cracks * 0.08f) * soulPulse, Blue, 0.58f + cracks * 0.12f);
+            Glow(center, (0.24f + cracks * 0.05f) * soulPulse, Pearl, 0.92f);
+        }
+        DrawCracks(pos, wobble * 0.10f, cracks, clock);
+        if (hitFlash > 0.01f) Halo(pos + Vector3.up * 0.75f, 1.45f - hitFlash * 0.65f, Pearl, hitFlash);
         Submit();
     }
 
@@ -214,9 +228,15 @@ internal sealed partial class SoulFlare {
             }
         } else {
             int jars = Clamp(value, 1, 3);
-            _jarIcons ??= new SpriteRenderer[3];
-            for (int i=0; i<_jarIcons.Length; i++) {
-                if (!_jarIcons[i]) _jarIcons[i] = TrialOfRivals.CollectorGlass.Make(_light.Renderer, 0.14f);
+            if (!_jarIconsInitialized) {
+                _jarIconsInitialized = true;
+                _jarIcons = new SpriteRenderer[3];
+                // Place icons at _light.sortingOrder - 1 (refBody + 5), strictly IN FRONT of the dark stone slab (_ink, refBody + 4).
+                for (int i = 0; i < _jarIcons.Length; i++) {
+                    _jarIcons[i] = TrialOfRivals.CollectorGlass.Make(_light.Renderer, 0.14f, orderOffset: -1);
+                }
+            }
+            for (int i = 0; i < _jarIcons.Length; i++) {
                 if (_jarIcons[i]) _jarIcons[i].enabled = i < jars;
             }
             float span = jars == 1 ? 0f : (jars == 2 ? 0.48f : 0.84f);
@@ -224,9 +244,14 @@ internal sealed partial class SoulFlare {
                 float u = jars > 1 ? (i / (float)(jars - 1) - 0.5f) : 0f;
                 var jPos = tabletCenter + new Vector3(u * span, 0.04f, 0f);
                 var icon = _jarIcons[i];
-                if (!icon) continue;
-                icon.transform.localPosition = jPos;
-                icon.color = new Color(1,1,1,alpha);
+                if (icon) {
+                    icon.transform.localPosition = jPos;
+                    icon.color = dimmed ? new Color(0.55f, 0.62f, 0.72f, alpha) : new Color(1f, 1f, 1f, alpha);
+                } else {
+                    // Procedural fallback when Collector preload is unavailable.
+                    Halo(jPos, 0.22f, dimmed ? Ink : Blue, alpha * 0.72f, 1.28f);
+                    Glow(jPos, 0.14f, dimmed ? Blue : Pearl, alpha * 0.88f * pulse);
+                }
             }
         }
 
@@ -344,7 +369,7 @@ internal sealed partial class SoulFlare {
         Submit();
     }
 
-    // Far-left Exit Tablet + Iron Nail Lever to leave the rematch loop and return to the origin scene.
+    // Far-right Exit Tablet + Iron Nail Lever to leave the rematch loop and return to the origin scene.
     internal void DrawExitTablet(Vector3 pos, float clock, float leverAngleDeg, float hitFlash) {
         BeginFrame();
         float pulse = 0.85f + 0.15f * Sin(clock * 2.4f);
@@ -352,10 +377,10 @@ internal sealed partial class SoulFlare {
         Glow(pos + Vector3.up * 0.08f, 1.15f, Ink, 0.48f, 0.28f);
         Glow(arch, 0.92f, Ink, 0.78f, 1.30f);
         Halo(arch, 0.76f, Blue, 0.44f * pulse, 1.35f);
-        // Outward exit chevron pointing left.
-        var tip = arch + new Vector3(-0.26f, 0f, 0f);
-        Streak(tip, 0.65f, 0.40f, 0.048f, Pearl, 0.88f);
-        Streak(tip, -0.65f, 0.40f, 0.048f, Pearl, 0.88f);
+        // Outward exit chevron pointing right (matching its safe right-side arena placement).
+        var tip = arch + new Vector3(0.26f, 0f, 0f);
+        Streak(tip, PI - 0.65f, 0.40f, 0.048f, Pearl, 0.88f);
+        Streak(tip, -(PI - 0.65f), 0.40f, 0.048f, Pearl, 0.88f);
         DrawIronLever(pos + new Vector3(0f, 0.32f, 0f), leverAngleDeg, hitFlash, true);
         Submit();
     }

@@ -626,7 +626,10 @@ internal class SkinPicker {
     private void OnSubmit() {
         switch (_row) {
             case Row.Wheel:
-                if (_skinClient.Reserved(SelectedSkin)) return;
+                if (_skinClient.Reserved(SelectedSkin)) {
+                    _view.SetMessage(CoopText.Pick("Your partner is wearing this.", "동료가 사용 중인 외형입니다."), true);
+                    return;
+                }
                 _skinClient.Choose(SelectedSkin);
                 Close();
                 break;

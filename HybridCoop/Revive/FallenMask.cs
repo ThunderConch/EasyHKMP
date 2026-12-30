@@ -45,9 +45,9 @@ internal sealed class FallenMask : MonoBehaviour {
         _pivot.SetParent(transform, false);
         var head = new GameObject("Cracked mask");
         head.transform.SetParent(_pivot, false);
-        tk2dSprite.AddComponent(head, frames[0].spriteCollection, frames[0].spriteId);
+        var headSprite = tk2dSprite.AddComponent(head, frames[0].spriteCollection, frames[0].spriteId);
         // tk2d can recreate the source sprite's physics shape on the visual copy.
-        foreach (var collider in head.GetComponents<Collider2D>()) collider.enabled = false;
+        Core.NativeFx.DisableSpriteColliders(headSprite);
         var mask = head.GetComponent<Renderer>();
         mask.sortingLayerID = body.sortingLayerID;
         mask.sortingOrder = body.sortingOrder + 10;

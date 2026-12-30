@@ -45,8 +45,8 @@
 - 경로: `tests/HybridSmoke/Program.cs`
 - 의도: 게임 실행 없이 `dotnet run` 1초 만에 핵심 상태 머신과 프로토콜을 검증.
 - 커버 범위:
-  - `HybridReadyLobby`, `DownedController` HP 스케일링·에스컬레이션·부활 체력 체감·엣지 케이스 회귀 테스트
-  - `TrialArmorBucket`(40% 리키 버킷), `TrialJarState`(4타 호스트 권위), `TrialStockState`, `TrialMatchConfig`(석판/레버 설정)
+  - Co-op 코어 (`feat/shade-revive` + `feat/trial-of-rivals`): `BenchVisit`(연속 착석·벤치 구분), `HybridReadyLobby`(준비 합의·재접속), `CarryController`(동행·공중 하차·보스방 자동 해제), `BossSummonManager`(입구 소환·게스트 시작 데드락 방지), `BossAggroEvaluator`(4단계 어그로·캡 `25`·피로도 `-8/s`·`1→2` 리셋), `VfxMath`(브러시·소환기둥·각성 비네트 알파 회귀)
+  - 결투의 시련 (`feat/trial-of-rivals`): `HybridPacketRouter`(패킷 `208` 필터 통합 검증), `TrialArmorBucket`(40% 리키 버킷), `TrialJarState`(4타 호스트 권위·개인 쿨다운), `TrialStockState`, `TrialMatchConfig`(64비트 마스크·석판/레버 설정), `TrialDiamondMask`(스톡 다이아몬드 알파 회귀)
 
 ### 4.2 `VisualShowcase` (`Ctrl + Shift + F11`, 개발 전용)
 - 경로: `HybridCoop/Testing/VisualShowcase.cs`
