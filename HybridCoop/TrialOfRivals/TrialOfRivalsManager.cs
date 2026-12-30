@@ -469,12 +469,18 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
             // Both rivals begin every round at 0 Soul (fair neutral start), while Overcharming from the bench is allowed!
             hero.ClearMPSendEvents();
             if (data.equippedCharm_27) {
-                // Joni's Blessing: 1 white mask + (joniHealthBlue - 1) blue masks = exact joniHealthBlue total.
-                data.health = 1;
-                data.healthBlue = 0;
-                int blueCount = Max(0, Max(1, data.joniHealthBlue) - 1);
-                for (int i = 0; i < blueCount; i++) {
-                    EventRegister.SendEvent("ADD BLUE HEALTH");
+                // Joni's Blessing: apply ONLY the delta against existing HUD blue masks so live blue
+                // mask GameObjects (spawned by StandUpFromBench/MaxHealth) are never duplicated!
+                if (data.health <= 0) hero.AddHealth(1);
+                int desiredBlue = Max(0, Max(1, data.joniHealthBlue) - 1);
+                int diff = desiredBlue - Max(0, data.healthBlue);
+                if (diff > 0) {
+                    for (int i = 0; i < diff; i++) {
+                        EventRegister.SendEvent("ADD BLUE HEALTH");
+                    }
+                } else if (diff < 0) {
+                    _syncingHudVitals = true;
+                    try { hero.TakeHealth(-diff); } finally { _syncingHudVitals = false; }
                 }
             } else {
                 hero.MaxHealth();
@@ -781,7 +787,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
 
     private IEnumerator OnHeroDie(On.HeroController.orig_Die orig, HeroController self) {
         if (!IsMatchActive) return orig(self);
-        if (_refillingStock || _finishingMatch) return EmptyCoroutine();
+        if (IsLocalRefilling) return EmptyCoroutine();
 
         HandleLocalStockDepleted(self);
         return EmptyCoroutine();
@@ -1209,7 +1215,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
 
     private void ApplyRemoteBossDamageToLocalHero(int damage, Vector2 sourcePos) {
         var hero = HeroController.SilentInstance;
-        if (!hero || IsLocalBoss || IsLocalRefilling || IsRoarLocked ||
+        if (!IsMatchActive || !hero || IsLocalBoss || IsLocalRefilling || IsRoarLocked ||
             hero.cState.invulnerable || hero.cState.shadowDashing) return;
         var side = hero.transform.position.x >= sourcePos.x
             ? GlobalEnums.CollisionSide.left

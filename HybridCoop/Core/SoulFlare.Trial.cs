@@ -326,7 +326,7 @@ internal sealed partial class SoulFlare {
         Submit();
     }
 
-    // Far-left Exit Tablet + Iron Nail Lever to leave the rematch loop and return to the origin scene.
+    // Far-right Exit Tablet + Iron Nail Lever to leave the rematch loop and return to the origin scene.
     internal void DrawExitTablet(Vector3 pos, float clock, float leverAngleDeg, float hitFlash) {
         BeginFrame();
         float pulse = 0.85f + 0.15f * Sin(clock * 2.4f);
@@ -334,10 +334,10 @@ internal sealed partial class SoulFlare {
         Glow(pos + Vector3.up * 0.08f, 1.15f, Ink, 0.48f, 0.28f);
         Glow(arch, 0.92f, Ink, 0.78f, 1.30f);
         Halo(arch, 0.76f, Blue, 0.44f * pulse, 1.35f);
-        // Outward exit chevron pointing left.
-        var tip = arch + new Vector3(-0.26f, 0f, 0f);
-        Streak(tip, 0.65f, 0.40f, 0.048f, Pearl, 0.88f);
-        Streak(tip, -0.65f, 0.40f, 0.048f, Pearl, 0.88f);
+        // Outward exit chevron pointing right (matching its safe right-side arena placement).
+        var tip = arch + new Vector3(0.26f, 0f, 0f);
+        Streak(tip, PI - 0.65f, 0.40f, 0.048f, Pearl, 0.88f);
+        Streak(tip, -(PI - 0.65f), 0.40f, 0.048f, Pearl, 0.88f);
         DrawIronLever(pos + new Vector3(0f, 0.32f, 0f), leverAngleDeg, hitFlash, true);
         Submit();
     }

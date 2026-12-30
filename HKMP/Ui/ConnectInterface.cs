@@ -403,6 +403,9 @@ internal class ConnectInterface {
             return false;
         }
 
+        if (_currentPage == _hostPage && !EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession) {
+            EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.PendingMenuLaunch = false;
+        }
         OpenPage(_homePage);
         return true;
     }
