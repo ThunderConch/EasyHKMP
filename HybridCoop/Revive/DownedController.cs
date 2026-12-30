@@ -50,6 +50,8 @@ namespace EasyHKMP.HybridCoop.Revive
         private uint _episode;
         private int _standardDownCount;
         private int _pantheonDownCount;
+        private int _fieldDownCount;
+        private EncounterType _downedEncounter;
         private int _soulGranted;
         private float _protectedUntil;
         private float _nextSafetySample;
@@ -145,10 +147,11 @@ namespace EasyHKMP.HybridCoop.Revive
             IsDowned = true;
             _episode++;
             _downedScene = UnitySceneManager.GetActiveScene().name;
+            _downedEncounter = encounter;
             if (encounter == EncounterType.Pantheon)
                 DownCount = _pantheonDownCount = Math.Min(_pantheonDownCount + 1, byte.MaxValue);
             else if (encounter == EncounterType.Field)
-                DownCount = 1; // Field Shades never escalate—constant vanilla Shade HP every time.
+                DownCount = _fieldDownCount = Math.Min(_fieldDownCount + 1, byte.MaxValue);
             else
                 DownCount = _standardDownCount = Math.Min(_standardDownCount + 1, byte.MaxValue);
 
@@ -274,10 +277,20 @@ namespace EasyHKMP.HybridCoop.Revive
         private void Revive(HeroController hero)
         {
             StopShellBounce();
+            bool fieldRevive = !IsAwakening && _downedEncounter == EncounterType.Field;
             IsDowned = false;
             IsAwakening = false;
             _protectedUntil = Time.unscaledTime + ReviveProtection;
-            hero.MaxHealth();
+            if (fieldRevive)
+            {
+                // Field revives restore only 1 mask to prevent platforming full-heal cheese.
+                if (PlayerData.instance == null || PlayerData.instance.health <= 0)
+                    hero.AddHealth(1);
+            }
+            else
+            {
+                hero.MaxHealth();
+            }
             SendLocalState(ReviveEventType.Revived);
         }
 
@@ -340,6 +353,8 @@ namespace EasyHKMP.HybridCoop.Revive
 
         private void CheckSpaBench(Scene scene)
         {
+            if (PlayerData.instance?.atBench == true) _fieldDownCount = 0;
+
             bool seated = BossArenaDetector.IsPantheonSpaScene(scene.name) && PlayerData.instance?.atBench == true;
             if (seated && !_wasAtSpaBench)
             {
@@ -390,7 +405,7 @@ namespace EasyHKMP.HybridCoop.Revive
         {
             if (IsPartnerDowned) SetPartnerState(partner, false, 0, 0);
             HandleAbandonedDown();
-            _standardDownCount = _pantheonDownCount = DownCount = 0;
+            _standardDownCount = _pantheonDownCount = _fieldDownCount = DownCount = 0;
             PartnerDownEpisode = 0;
             PartnerDownScene = null;
         }
