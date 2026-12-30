@@ -26,7 +26,7 @@ internal sealed class AwakeningOverlay : MonoBehaviour {
                 float dx = (x + 0.5f) / size * 2f - 1f;
                 float dy = (y + 0.5f) / size * 2f - 1f;
                 float r = Sqrt(dx * dx + dy * dy);
-                float a = SmoothStep(0.38f, 1.28f, r);
+                float a = VfxMath.AwakeningVignetteAlpha(r);
                 pixels[y * size + x] = new Color32(4, 5, 12, (byte)Clamp(RoundToInt(a * 225f), 0, 255));
             }
         }

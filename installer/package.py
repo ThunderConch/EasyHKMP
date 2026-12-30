@@ -119,11 +119,31 @@ win_exe_dst = installer_dir / "EasyHKMP-Installer.exe"
 shutil.copy2(win_exe_src, win_exe_dst)
 
 # ---- 2. macOS (.command) & Linux (.sh) Self-Extracting 1-Click Installers ----
-def make_self_extracting(out_path: pathlib.Path, script_name: str, pause_on_exit: bool):
+def make_self_extracting(out_path: pathlib.Path, script_name: str, pause_on_exit: bool, relaunch_tty: bool = False):
     payload_buf = io.BytesIO()
     unix_entries = {k: v for k, v in files.items() if k == script_name or (k.startswith("files/") and not k.endswith(".ps1"))}
     with zipfile.ZipFile(payload_buf, "w", zipfile.ZIP_DEFLATED) as uz:
         write_zip_entries(uz, unix_entries)
+
+    # On Linux/Steam Deck, GUI double-click runs without a TTY. Re-launch THIS self-extracting script
+    # inside a terminal BEFORE creating/cleaning TMPDIR_SETUP so daemonized terminal launchers never
+    # trigger trap cleanup EXIT and delete the extracted payload prematurely.
+    tty_relaunch_block = (
+        'if [ ! -t 0 ] && [ ! -t 1 ] && [ -z "${EASYHKMP_IN_TERM:-}" ]; then\n'
+        '  SELF="$(readlink -f "$0" 2>/dev/null || realpath "$0" 2>/dev/null || echo "$0")"\n'
+        '  export EASYHKMP_IN_TERM=1\n'
+        '  for term in konsole gnome-terminal xfce4-terminal kgx ptyxis mate-terminal tilix alacritty kitty xterm; do\n'
+        '    if command -v "$term" >/dev/null 2>&1; then\n'
+        '      case "$term" in\n'
+        '        gnome-terminal|kgx|ptyxis|mate-terminal) exec "$term" -- bash "$SELF" "$@" ;;\n'
+        '        xfce4-terminal) exec "$term" -x bash "$SELF" "$@" ;;\n'
+        '        *) exec "$term" -e bash "$SELF" "$@" ;;\n'
+        '      esac\n'
+        '    fi\n'
+        '  done\n'
+        'fi\n'
+        if relaunch_tty else ""
+    )
 
     pause_block = (
         '\necho ""\nread -r -p "Press Enter to close... / 창을 닫으려면 Enter를 누르세요... " _ || true\n'
@@ -132,12 +152,22 @@ def make_self_extracting(out_path: pathlib.Path, script_name: str, pause_on_exit
     header = (
         "#!/usr/bin/env bash\n"
         "set -e\n"
+        f"{tty_relaunch_block}"
         'TMPDIR_SETUP="$(mktemp -d /tmp/EasyHKMP-Setup-XXXXXX)"\n'
         'cleanup() { rm -rf -- "$TMPDIR_SETUP"; }\n'
         "trap cleanup EXIT\n"
         'ARCHIVE_LINE="$(awk \'/^__ARCHIVE__$/{print NR + 1; exit 0;}\' "$0")"\n'
         'tail -n "+$ARCHIVE_LINE" "$0" > "$TMPDIR_SETUP/payload.zip"\n'
-        'unzip -qo "$TMPDIR_SETUP/payload.zip" -d "$TMPDIR_SETUP"\n'
+        'if command -v unzip >/dev/null 2>&1; then\n'
+        '  unzip -qo "$TMPDIR_SETUP/payload.zip" -d "$TMPDIR_SETUP"\n'
+        'elif command -v bsdtar >/dev/null 2>&1; then\n'
+        '  bsdtar -xf "$TMPDIR_SETUP/payload.zip" -C "$TMPDIR_SETUP"\n'
+        'elif command -v python3 >/dev/null 2>&1; then\n'
+        '  python3 -m zipfile -e "$TMPDIR_SETUP/payload.zip" "$TMPDIR_SETUP"\n'
+        'else\n'
+        '  echo "Error: unzip, bsdtar, or python3 is required to extract EasyHKMP." >&2\n'
+        '  exit 1\n'
+        'fi\n'
         f'chmod +x "$TMPDIR_SETUP/{script_name}"\n'
         "set +e\n"
         f'bash "$TMPDIR_SETUP/{script_name}" "$@"\n'
@@ -153,8 +183,8 @@ def make_self_extracting(out_path: pathlib.Path, script_name: str, pause_on_exit
     except OSError:
         pass
 
-make_self_extracting(installer_dir / "EasyHKMP-Installer.command", "install-mac.sh", pause_on_exit=True)
-make_self_extracting(installer_dir / "EasyHKMP-Installer.sh", "install-linux.sh", pause_on_exit=False)
+make_self_extracting(installer_dir / "EasyHKMP-Installer.command", "install-mac.sh", pause_on_exit=True, relaunch_tty=False)
+make_self_extracting(installer_dir / "EasyHKMP-Installer.sh", "install-linux.sh", pause_on_exit=True, relaunch_tty=True)
 
 for artifact in [
     installer_dir / "EasyHKMP-Installer.exe",

@@ -174,6 +174,16 @@ internal class EnemyTargeting {
             (!OwnBosses.IsHybrid || HybridCoopManager.Instance?.Downed?.IsPartnerDowned != true)).ToList();
 
         if (_otherPlayers.Count == 0 && !hadOtherPlayers) {
+            if (_bossAggro.Count > 0) {
+                var downed = OwnBosses.IsHybrid ? HybridCoopManager.Instance?.Downed : null;
+                var solo = new[] {
+                    new AggroCandidate(hero.GetInstanceID(), 0f, downed?.IsDowned == true,
+                        downed?.IsReviveProtected == true, false)
+                };
+                foreach (var aggro in _bossAggro.Values) {
+                    aggro.SelectTarget(Time.unscaledTime, solo);
+                }
+            }
             return;
         }
 

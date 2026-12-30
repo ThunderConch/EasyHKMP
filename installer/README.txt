@@ -12,7 +12,7 @@ Manage > Browse local files to see where it is.
 INSTALL ON STEAM DECK AND LINUX
 1. On a Steam Deck, hold the power button and choose "Switch to Desktop".
 2. Open the terminal (Konsole), paste this line and press Enter:
-   curl -fsSL https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/install-linux.sh | bash
+   curl -fsSL https://github.com/ThunderConch/EasyHKMP/releases/latest/download/install-linux.sh | bash
    Or extract the zip, open a terminal in that folder and run: bash install-linux.sh
 3. When it's done, start the game. You don't need a password or launch options.
 Run it again if you change the Compatibility setting of the game in Steam.
@@ -22,7 +22,7 @@ INSTALL ON MAC (NEW)
 This part is new. The installer is tested on a Mac, but the game with the mod is not yet.
 1. Open Terminal (press Command+Space, type Terminal and press Enter).
 2. Paste this line and press Enter:
-   curl -fsSL https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/install-mac.sh | bash
+   curl -fsSL https://github.com/ThunderConch/EasyHKMP/releases/latest/download/install-mac.sh | bash
    Or extract the zip, open Terminal in that folder and run: bash install-mac.sh
 3. If macOS refuses to change Hollow Knight, allow Terminal under
    System Settings > Privacy & Security > App Management, reopen Terminal and run it again.
@@ -73,12 +73,12 @@ makes a copy too.
 3. Copy the files in there into the "Hollow Knight" folder from step 1 and replace the ones that are there.
 The copies of the installer are in Documents, in the folders called "Hollow Knight Backup".
 These steps are for the Steam version. The game from the Microsoft Store keeps its saves somewhere else, so they don't
-work there. Keep the copies and ask on github.com/Connor-Kasper/EasyHKMP/issues, and don't delete the save slot.
+work there. Keep the copies and ask on github.com/ThunderConch/EasyHKMP/issues, and don't delete the save slot.
 
 REMOVE
 Delete hollow_knight_Data/Managed/Mods/HKMP in the game folder
 (on Mac: hollow_knight.app/Contents/Resources/Data/Managed/Mods/HKMP).
 With Lumafly, click Update on HKMP there instead to go back to the regular HKMP.
 
-More help, source code and licences: https://github.com/Connor-Kasper/EasyHKMP
+More help, source code and licences: https://github.com/ThunderConch/EasyHKMP
 This is a modified version of HKMP by Extremelyd1 and contributors (LGPL-2.1), not an official release.

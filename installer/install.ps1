@@ -470,7 +470,7 @@ try {
     Install-Everything
 } catch [UnauthorizedAccessException] {
     Write-Host "`nWindows did not allow changing the game folder." -ForegroundColor Red
-    Write-Host 'Right-click Install.bat, choose "Run as administrator" and try again.'
+    Write-Host 'Right-click EasyHKMP-Installer.exe (or Install.bat), choose "Run as administrator" and try again.'
     exit 1
 } catch {
     Write-Host "`nNot installed: $($_.Exception.Message)" -ForegroundColor Red

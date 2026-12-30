@@ -116,13 +116,7 @@ internal sealed partial class SoulFlare {
                 if (lx > 0 && lx < half - 1 && ly > 0 && ly < half - 1) {
                     if (tx == 0 && ty == 0) {
                         // Tile (0,0): Soft painterly radial glow with subtle organic brush grain.
-                        float dx = u * 2f - 1f, dy = v * 2f - 1f;
-                        float r = Sqrt(dx * dx + dy * dy);
-                        if (r < 1f) {
-                            float ang = Atan2(dy, dx);
-                            float grain = 0.91f + 0.09f * Sin(ang * 3f + r * 4.5f) * Cos(ang * 5f - r * 3f);
-                            a = SmoothStep(1f, 0.02f, r) * Exp(-2.65f * r * r) * grain;
-                        }
+                        a = VfxMath.GlowBrushAlpha(u, v);
                     } else if (tx == 1 && ty == 0) {
                         // Tile (1,0): Feathered silk/soul ribbon (soft edges along V, smooth along U).
                         float edge = Sin(PI * v);
@@ -131,26 +125,10 @@ internal sealed partial class SoulFlare {
                         a = core * wisp;
                     } else if (tx == 0 && ty == 1) {
                         // Tile (0,1): Painterly tapered brush flick along U (rounded head, wispy tail).
-                        float width = u < 0.22f
-                            ? SmoothStep(0f, 1f, u / 0.22f)
-                            : Pow(Clamp01(1f - (u - 0.22f) / 0.78f), 1.35f);
-                        if (width > 0.002f) {
-                            float d = Abs(v - 0.5f) * 2f / width;
-                            if (d < 1f) {
-                                a = Pow(1f - d * d, 1.55f) * SmoothStep(0f, 0.14f, u) * SmoothStep(1f, 0.04f, u);
-                            }
-                        }
+                        a = VfxMath.StreakBrushAlpha(u, v);
                     } else {
                         // Tile (1,1): Delicate hand-painted halo ring with subtle brush thickness variation.
-                        float dx = u * 2f - 1f, dy = v * 2f - 1f;
-                        float r = Sqrt(dx * dx + dy * dy);
-                        if (r < 0.98f) {
-                            float ang = Atan2(dy, dx);
-                            float thickness = 0.095f + 0.026f * Sin(ang * 3f + 0.7f);
-                            float band = Exp(-Pow((r - 0.74f) / thickness, 2f));
-                            float brush = 0.78f + 0.22f * Cos(ang * 2f - 0.4f);
-                            a = band * brush * SmoothStep(0.98f, 0.88f, r);
-                        }
+                        a = VfxMath.HaloBrushAlpha(u, v);
                     }
                 }
 

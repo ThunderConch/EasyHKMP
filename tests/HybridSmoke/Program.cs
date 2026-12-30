@@ -184,6 +184,22 @@ Gameplay.Run(Check);
     Check(aggroLate.SelectTarget(11.1f, latePair) == 2, "stage 3c: gradual -8/s fatigue decay prevents instant 2s ping-pong back to p1");
     Check(Math.Abs(aggroLate.GetFatiguePenalty(1) - 19.2f) < 0.05f,
         "stage 3c: old target fatigue decays at exact -8/s (36 -> 19.2 over 2.1s)");
+
+    // VFX Math regression checks (guards against Unity Mathf.SmoothStep(from, to, t) argument-inversion bugs)
+    Check(VfxMath.StreakBrushAlpha(0.22f, 0.5f) > 0.95f, "vfx StreakBrush peak alpha > 0.95 (not 9/255 invisible)");
+    Check(VfxMath.StreakBrushAlpha(0.0f, 0.5f) < 0.001f && VfxMath.StreakBrushAlpha(1.0f, 0.5f) < 0.001f,
+        "vfx StreakBrush endpoints taper to 0");
+    Check(VfxMath.HaloBrushAlpha(0.87f, 0.5f) > 0.5f && VfxMath.HaloBrushAlpha(0.99f, 0.5f) < 0.001f,
+        "vfx HaloBrush ring visible and clipped cleanly at edge");
+    Check(VfxMath.SummonWispEnv(0.15f) > 0.75f && VfxMath.SummonWispEnv(0f) < 0.001f,
+        "vfx SummonLight rising wisp envelope reaches full brightness");
+    Check(VfxMath.SummonPillarEnv(0.5f) > 0.99f && VfxMath.SummonPillarEnv(0f) < 0.001f && VfxMath.SummonPillarEnv(1f) < 0.001f,
+        "vfx SummonLight vertical pillar reaches full brightness in body and tapers at ends");
+    Check(VfxMath.AwakeningVignetteAlpha(0f) < 0.001f && VfxMath.AwakeningVignetteAlpha(0.35f) < 0.001f,
+        "vfx AwakeningOverlay center is completely clear (not 38% dark)");
+    Check(VfxMath.AwakeningVignetteAlpha(1.3f) > 0.99f, "vfx AwakeningOverlay outer edge darkens smoothly");
+    Check(VfxMath.SoulAscendFade(0f) > 0.99f && VfxMath.SoulAscendFade(0.5f) > 0.99f && VfxMath.SoulAscendFade(1f) < 0.001f,
+        "vfx SoulAscend starts fully opaque (1.0) and fades cleanly to 0");
 }
 
 static void Check(bool condition, string name) {

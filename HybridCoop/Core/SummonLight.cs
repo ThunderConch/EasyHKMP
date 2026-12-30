@@ -183,7 +183,7 @@ internal sealed partial class SoulFlare {
                 float radius = (0.82f + 0.22f * Sin(h * 0.65f + clock * 2.2f)) * (1f - 0.18f * u);
                 float x = Cos(a) * radius;
                 var p = floor + new Vector3(x, h, 0f);
-                float env = SmoothStep(0f, 0.12f, u) * Pow(1f - u, 1.35f);
+                float env = VfxMath.SummonWispEnv(u);
                 float w = (0.045f + 0.065f * power) * (1f - 0.55f * u);
                 RibbonPoint(_light, p, Vector3.right * w, color,
                     alpha * (0.22f + 0.58f * power) * env * (0.65f + 0.35f * Sin(a)), u, i);
@@ -214,7 +214,7 @@ internal sealed partial class SoulFlare {
                     float u = i / 18f;
                     float h = u * 16.5f;
                     float breathe = 1f + 0.12f * Sin(h * 0.6f + clock * 3.2f);
-                    float env = SmoothStep(0f, 0.08f, u) * SmoothStep(1f, 0.15f, u);
+                    float env = VfxMath.SummonPillarEnv(u);
                     RibbonPoint(_light, floor + Vector3.up * h, Vector3.right * (baseW * breathe),
                         col, baseAlpha * env, u, i);
                 }
