@@ -148,6 +148,22 @@ internal static class NativeFx {
     internal static void PlayHopSfx() =>
         PlaySfx(TryGetWallJumpClip() ?? TryGetDashClip(), 0.44f, 1.14f);
 
+    // Disables any physics colliders tk2dBaseSprite creates from sprite definitions, and keeps them
+    // disabled across animation frame changes (UpdateCollider() re-enables BoxCollider2D before SpriteChanged).
+    internal static void DisableSpriteColliders(tk2dBaseSprite sprite) {
+        if (!sprite) return;
+        SuppressSpriteColliders(sprite);
+        sprite.SpriteChanged -= SuppressSpriteColliders;
+        sprite.SpriteChanged += SuppressSpriteColliders;
+    }
+
+    private static void SuppressSpriteColliders(tk2dBaseSprite sprite) {
+        if (!sprite) return;
+        foreach (var col in sprite.GetComponents<Collider2D>()) {
+            if (col && col.enabled) col.enabled = false;
+        }
+    }
+
     // Clones only the hand-drawn tk2dSprite & tk2dSpriteAnimator from Hollow Knight's real
     // SceneManager.hollowShadeObject prefab—zero stray FSMs, colliders or damage components.
     internal static Transform AttachVanillaShadeVisual(Transform parent, Renderer refBody) {
@@ -165,7 +181,7 @@ internal static class NativeFx {
             visual.transform.localScale = prefab.transform.localScale;
 
             var sprite = tk2dSprite.AddComponent(visual, srcSprite.Collection, srcSprite.spriteId);
-            foreach (var collider in visual.GetComponents<Collider2D>()) collider.enabled = false;
+            DisableSpriteColliders(sprite);
             if (sprite.TryGetComponent<Renderer>(out var rend) && refBody) {
                 rend.sortingLayerID = refBody.sortingLayerID;
                 // Ink (+4) < Vanilla Shade (+5) < SoulFlare Light/Pips/Eyes/Flash (+6)
