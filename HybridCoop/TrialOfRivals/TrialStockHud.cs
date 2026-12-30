@@ -13,11 +13,12 @@ namespace EasyHKMP.HybridCoop.TrialOfRivals;
 internal sealed class TrialStockHud : MonoBehaviour {
     private static Texture2D _diamondTex;
     private static Texture2D _diamondHollowTex;
-    private static GUIStyle _promptStyle;
 
     private int _prevRemoteStocks = 3;
     private int _shatterSlot = -1;
     private float _shatterTimer;
+    private string _prepPrompt;
+    private float _promptShownAt;
 
     internal bool Active { get; set; }
     internal int MaxStocks { get; set; } = 3;
@@ -25,7 +26,15 @@ internal sealed class TrialStockHud : MonoBehaviour {
     internal int RemoteStocks { get; set; } = 3;
     internal int RemoteMasks { get; set; } = 9;
     internal bool LocalBossLocked { get; set; }
-    internal string PrepPrompt { get; set; }
+    internal string PrepPrompt {
+        get => _prepPrompt;
+        set {
+            if (_prepPrompt != value) {
+                _prepPrompt = value;
+                _promptShownAt = Time.unscaledTime;
+            }
+        }
+    }
 
     internal void ResetTracker(int stocks) {
         _prevRemoteStocks = stocks;
@@ -75,21 +84,9 @@ internal sealed class TrialStockHud : MonoBehaviour {
         float s = CoopHud.Scale;
         var old = GUI.color;
 
-        // Optional non-combat offer / ready prompt (only shown before the match begins).
-        if (!string.IsNullOrEmpty(PrepPrompt)) {
-            _promptStyle ??= new GUIStyle(GUI.skin.label) {
-                alignment = TextAnchor.MiddleCenter,
-                fontStyle = FontStyle.Bold,
-                richText = false
-            };
-            _promptStyle.fontSize = RoundToInt(17f * s);
-            float w = 520f * s;
-            float h = 34f * s;
-            var rect = new Rect((Screen.width - w) * 0.5f, 44f * s, w, h);
-            GUI.color = new Color(0.05f, 0.06f, 0.09f, 0.72f);
-            GUI.DrawTexture(rect, Texture2D.whiteTexture);
-            GUI.color = new Color(0.92f, 0.97f, 1f, 0.95f);
-            GUI.Label(rect, PrepPrompt, _promptStyle);
+        // Optional non-combat offer whisper using Hollow Knight's serif CoopHud.DelayedWhisper (zero black boxes).
+        if (!string.IsNullOrEmpty(_prepPrompt)) {
+            CoopHud.DelayedWhisper(_prepPrompt, Time.unscaledTime - _promptShownAt, delay: 0.25f);
         }
 
         if (!Active) {

@@ -82,6 +82,8 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
     private Coroutine _returnCoroutine;
     private bool _warpingOutOfTrial;
     private bool _syncingHudVitals;
+    private GameObject _hiddenGeoCounter;
+    private bool _savedGeoCounterActive;
 
     // Active combat & boss state
     private ushort? _bossOwner;
@@ -333,11 +335,33 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         SendPacket(TrialEvent.ReadyState, w => w.Write(false));
     }
 
-    private static void SetTrialUiSuppression(bool suppressed) {
+    private void SetTrialUiSuppression(bool suppressed) {
         Hkmp.Game.Client.FriendHealth.SuppressDisplay = suppressed;
         HybridCoopGameBridge.SuppressPartnerDamageAura = suppressed;
+        HybridCoopGameBridge.IsPartnerSolidOverride = suppressed;
         var hostMenu = HybridCoopManager.Instance?.HostConfig;
         if (hostMenu) hostMenu.SuppressMenu = suppressed;
+
+        if (_transport is EasyHKMPTransportAdapter adapter) {
+            adapter.ClientManager.SetTrialDisplayNamesHidden(suppressed);
+        }
+
+        // Hide Hollow Knight's native Geo Counter HUD during Trial so stock diamonds sit cleanly in its slot.
+        if (suppressed) {
+            if (!_hiddenGeoCounter) {
+                var geo = GameCameras.instance?.hudCanvas?.transform.Find("Geo Counter")?.gameObject;
+                if (geo) {
+                    _hiddenGeoCounter = geo;
+                    _savedGeoCounterActive = geo.activeSelf;
+                    geo.SetActive(false);
+                }
+            } else if (_hiddenGeoCounter.activeSelf) {
+                _hiddenGeoCounter.SetActive(false);
+            }
+        } else if (_hiddenGeoCounter) {
+            _hiddenGeoCounter.SetActive(_savedGeoCounterActive);
+            _hiddenGeoCounter = null;
+        }
     }
 
     private void OnLocalConfigToggle(TrialConfigTarget target, byte arg) {

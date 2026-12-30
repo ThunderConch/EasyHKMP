@@ -240,9 +240,12 @@ internal class ClientManager : IClientManager {
 
     private bool _trialPvpOverrideActive;
     private bool _trialSavedPvpEnabled;
+    private bool _trialNamesHiddenActive;
+    private bool _trialSavedDisplayNames;
     private readonly Dictionary<int, bool> _trialSavedDamageHero = new();
 
     internal void SetTrialPvpOverride(bool enabled) {
+        // Silently toggle local PvP without posting any ChatBox system messages.
         if (enabled && !_trialPvpOverrideActive) {
             _trialPvpOverrideActive = true;
             _trialSavedPvpEnabled = _serverSettings.IsPvpEnabled;
@@ -252,6 +255,19 @@ internal class ClientManager : IClientManager {
             _trialPvpOverrideActive = false;
             _serverSettings.IsPvpEnabled = _trialSavedPvpEnabled;
             _playerManager.OnServerSettingsUpdated(true, false);
+        }
+    }
+
+    internal void SetTrialDisplayNamesHidden(bool hidden) {
+        if (hidden && !_trialNamesHiddenActive) {
+            _trialNamesHiddenActive = true;
+            _trialSavedDisplayNames = _serverSettings.DisplayNames;
+            _serverSettings.DisplayNames = false;
+            _playerManager.OnServerSettingsUpdated(false, true);
+        } else if (!hidden && _trialNamesHiddenActive) {
+            _trialNamesHiddenActive = false;
+            _serverSettings.DisplayNames = _trialSavedDisplayNames;
+            _playerManager.OnServerSettingsUpdated(false, true);
         }
     }
 
@@ -1310,14 +1326,27 @@ internal class ClientManager : IClientManager {
 
         var newServerSettings = update.ServerSettings;
 
+        // While Trial of Rivals overrides PvP/DisplayNames, preserve the underlying server values
+        // silently without emitting ChatBox notifications or reverting the Trial state.
+        if (_trialPvpOverrideActive) {
+            _trialSavedPvpEnabled = newServerSettings.IsPvpEnabled;
+            newServerSettings.IsPvpEnabled = true;
+        }
+        if (_trialNamesHiddenActive) {
+            _trialSavedDisplayNames = newServerSettings.DisplayNames;
+            newServerSettings.DisplayNames = false;
+        }
+
         // Check whether the PvP state changed
         if (_serverSettings.IsPvpEnabled != newServerSettings.IsPvpEnabled) {
             pvpChanged = true;
 
-            var message = CoopText.Korean ? $"대전 · {(newServerSettings.IsPvpEnabled ? "켜기" : "끄기")}" : $"PvP is now {(newServerSettings.IsPvpEnabled ? "enabled" : "disabled")}";
+            if (!_trialPvpOverrideActive) {
+                var message = CoopText.Korean ? $"대전 · {(newServerSettings.IsPvpEnabled ? "켜기" : "끄기")}" : $"PvP is now {(newServerSettings.IsPvpEnabled ? "enabled" : "disabled")}";
 
-            UiManager.InternalChatBox.AddMessage(message);
-            Logger.Info(message);
+                UiManager.InternalChatBox.AddMessage(message);
+                Logger.Info(message);
+            }
         }
 
         // Check whether the body damage state changed
