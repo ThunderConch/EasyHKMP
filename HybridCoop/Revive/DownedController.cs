@@ -94,7 +94,10 @@ namespace EasyHKMP.HybridCoop.Revive
             UnitySceneManager.activeSceneChanged += OnSceneChanged;
             _transport.OnPartnerDisconnected += OnPartnerDisconnected;
             if (_transport is EasyHKMPTransportAdapter adapter)
+            {
                 adapter.ClientManager.PlayerLeaveSceneEvent += OnPartnerLeftScene;
+                adapter.ClientManager.PlayerEnterSceneEvent += OnPartnerEnteredScene;
+            }
         }
 
         private bool CanAttack(On.HeroController.orig_CanAttack orig, HeroController self) => !IsDowned && orig(self);
@@ -157,7 +160,10 @@ namespace EasyHKMP.HybridCoop.Revive
                 DownCount = _standardDownCount = Math.Min(_standardDownCount + 1, byte.MaxValue);
 
             int masks = PlayerData.instance != null ? PlayerData.instance.maxHealthBase : 5;
-            RemainingHits = MaxHitsForCurrentDown = HpForDown(masks, DownCount);
+            // Field Shade uses fixed baseline HP (no escalation); Boss/Pantheon Shades scale with down count.
+            RemainingHits = MaxHitsForCurrentDown = encounter == EncounterType.Field
+                ? HpForDown(masks, 1)
+                : HpForDown(masks, DownCount);
             self.CancelSuperDash();
             if (!self.cState.onGround) RecoverFromHazard(self);
             SendLocalState(ReviveEventType.EnteredDowned);
@@ -174,7 +180,7 @@ namespace EasyHKMP.HybridCoop.Revive
             if (_transport is not EasyHKMPTransportAdapter adapter) return true;
 
             return adapter.ClientManager.GetPlayer(_transport.PartnerPlayerId)?.IsInLocalScene == true ||
-                HybridCoopManager.Instance?.BossSummon?.HasActiveEncounter == true;
+                HybridCoopManager.Instance?.BossSummon?.IsPartnerEntryGraceActive == true;
         }
 
         private void Receive(ushort sender, byte[] payload)
@@ -189,7 +195,8 @@ namespace EasyHKMP.HybridCoop.Revive
             {
                 case ReviveEventType.EnteredDowned:
                     bool awakening = packet.Scene == AwakeningScene && packet.DownCount == 0 && packet.RemainingHits == 1;
-                    if (packet.TargetPlayerId != sender || packet.Episode <= PartnerDownEpisode) return;
+                    bool isResync = !IsPartnerDowned && packet.Episode == PartnerDownEpisode && PartnerDownEpisode > 0;
+                    if (packet.TargetPlayerId != sender || (!isResync && packet.Episode <= PartnerDownEpisode)) return;
                     bool allowedScene = BossArenaDetector.IsReviveRuleScene() || AllowFieldRevive;
                     if (!awakening && (!allowedScene || _encounterEnded ||
                         packet.DownCount == 0 || packet.RemainingHits == 0)) return;
@@ -456,6 +463,14 @@ namespace EasyHKMP.HybridCoop.Revive
         {
             if (!_transport.IsConnected || player?.Id != _transport.PartnerPlayerId) return;
             HandleAbandonedDown();
+        }
+
+        private void OnPartnerEnteredScene(IClientPlayer player)
+        {
+            if (!_transport.IsConnected || player?.Id != _transport.PartnerPlayerId) return;
+            // Re-sync downed state if partner finished transitioning into our scene while we are downed.
+            if (IsDowned && _downedScene == UnitySceneManager.GetActiveScene().name)
+                SendLocalState(ReviveEventType.EnteredDowned);
         }
 
         private void OnPartnerDisconnected(ushort partner)
@@ -730,7 +745,10 @@ namespace EasyHKMP.HybridCoop.Revive
             UnitySceneManager.activeSceneChanged -= OnSceneChanged;
             if (_transport != null) _transport.OnPartnerDisconnected -= OnPartnerDisconnected;
             if (_transport is EasyHKMPTransportAdapter adapter)
+            {
                 adapter.ClientManager.PlayerLeaveSceneEvent -= OnPartnerLeftScene;
+                adapter.ClientManager.PlayerEnterSceneEvent -= OnPartnerEnteredScene;
+            }
         }
     }
 }

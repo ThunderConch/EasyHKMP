@@ -273,10 +273,15 @@ function Register-WithLumafly([string] $Managed, [string] $Backup) {
 function Install-Everything {
     Write-Host 'Easy HKMP installer' -ForegroundColor Green
 
+    $hasAnyModDll = $false
     foreach ($entry in $Versions) {
-        if (-not (Test-Path -LiteralPath (Join-Path $PSScriptRoot "$($entry.Folder)\HKMP.dll"))) {
-            throw 'The mod files are missing. Extract the whole zip, then run Install again.'
+        if (Test-Path -LiteralPath (Join-Path $PSScriptRoot "$($entry.Folder)\HKMP.dll")) {
+            $hasAnyModDll = $true
+            break
         }
+    }
+    if (-not $hasAnyModDll) {
+        throw 'The mod files are missing. Extract the whole zip, then run Install again.'
     }
 
     Write-Step 'Looking for Hollow Knight'

@@ -4,12 +4,12 @@
 # Lumafly, the entry of HKMP in its list. It never needs sudo, never changes app signatures and never turns off Gatekeeper.
 #
 # Use it from the extracted EasyHKMP.zip, or without downloading anything first:
-#   curl -fsSL https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/install-mac.sh | bash
+#   curl -fsSL https://github.com/ThunderConch/EasyHKMP/releases/latest/download/install-mac.sh | bash
 # If it does not find the game, it asks for the folder. You can also add it: bash install-mac.sh "/path/to/Hollow Knight"
 
 APP_ID=367520
-RELEASE_URL='https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/EasyHKMP.zip'
-SCRIPT_URL='https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/install-mac.sh'
+RELEASE_URL='https://github.com/ThunderConch/EasyHKMP/releases/latest/download/EasyHKMP.zip'
+SCRIPT_URL='https://github.com/ThunderConch/EasyHKMP/releases/latest/download/install-mac.sh'
 API_URL='https://github.com/hk-modding/api/releases/download'
 
 # The versions of the game that the mod works with, the newest one first. The newest one is what Steam installs by itself.

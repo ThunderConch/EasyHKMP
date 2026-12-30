@@ -148,18 +148,18 @@ internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
         float desiredDist = desiredDir.magnitude;
 
         // Boss Shade escalation by downCount (all attacks stay 1 mask damage):
-        //   1-2: gentle melee only (2.6 speed / 3.4s melee cd)
-        //   3:   unlocks Void orbs (3.3 speed / 2.5s melee cd / 4.4s orb cd)
-        //   4+:  enraged Void Shade (3.8 speed / 2.1s melee cd / 3.0s orb cd + deeper aura & eyes)
+        //   1-2: gentle melee only (2.6 speed / 2.4s melee cd)
+        //   3:   unlocks Void orbs (3.3 speed / 2.0s melee cd / 3.6s orb cd)
+        //   4+:  enraged Void Shade (3.8 speed / 1.7s melee cd / 2.6s orb cd + deeper aura & eyes)
         bool enraged = _isBoss && _downCount >= 4;
         bool allowOrbs = !_isAwakening && (!_isBoss || _downCount >= 3);
         float speed = _isAwakening ? 2.1f
             : _isBoss ? (_downCount >= 4 ? 3.8f : _downCount == 3 ? 3.3f : 2.6f)
             : 3.65f;
         float meleeCd = _isAwakening ? 3.2f
-            : _isBoss ? (_downCount >= 4 ? 2.1f : _downCount == 3 ? 2.5f : 3.4f)
+            : _isBoss ? (_downCount >= 4 ? 1.7f : _downCount == 3 ? 2.0f : 2.4f)
             : 2.3f;
-        float orbCd = _isBoss ? (_downCount >= 4 ? 3.0f : 4.4f) : 4.6f;
+        float orbCd = _isBoss ? (_downCount >= 4 ? 2.6f : 3.6f) : 4.2f;
 
         if (_windup > 0f) {
             // Brief telegraph before melee lunge.
