@@ -48,9 +48,10 @@ internal class ModSettings {
     public bool DisplayPing { get; set; }
 
     /// <summary>
-    /// Where to show the health of other players.
+    /// Where to show the health of other players (default Off: diegetic body aura is used instead,
+    /// while players can still opt-in to numeric masks in Settings > HKMP).
     /// </summary>
-    public HealthDisplay HealthDisplay { get; set; } = HealthDisplay.Both;
+    public HealthDisplay HealthDisplay { get; set; } = HealthDisplay.Off;
 
     /// <summary>
     /// Whether to show the emotes of other players.

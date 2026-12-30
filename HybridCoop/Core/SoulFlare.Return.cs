@@ -6,7 +6,7 @@ namespace EasyHKMP.HybridCoop.Core;
 // Draws the signature Soul-return arc: silky pure-white Soul ribbons flying from a defeated
 // ReviveShade straight into the downed player's cracked shell to reassemble and revive them.
 internal sealed class SoulReturn : MonoBehaviour {
-    private const float Duration = 0.52f;
+    internal const float Duration = 0.45f;
     private SoulFlare _flare;
     private Vector3 _from;
     private Transform _target;
@@ -242,6 +242,40 @@ internal sealed partial class SoulFlare {
         Glow(pos, 0.52f * pulse, Ink, 0.92f);
         Halo(pos, 0.36f * pulse, Blue, 0.58f, 1f, clock * 3f);
         Glow(pos, 0.20f * pulse, Pearl, 0.88f);
+        Submit();
+    }
+
+    // Shared ratio-based diegetic partner health aura for both Co-op and Trial of Rivals
+    // (shown only on the partner/opponent body; local knight uses vanilla cues):
+    //   > 50%           : clean (nothing rendered)
+    //   25% .. 50%      : subtle pale Soul mist wisps
+    //   <= 25% or 1 HP  : pitch-black Void particles + faint white Soul fracture rays
+    internal void DrawPartnerDamageAura(Vector3 pos, float clock, int current, int max) {
+        BeginFrame();
+        if (current <= 0 || max <= 0) {
+            Submit();
+            return;
+        }
+        float ratio = current / (float)max;
+        if (ratio <= 0.25f || current <= 1) {
+            for (int i = 0; i < 7; i++) {
+                float age = Repeat(clock * 1.25f + i * 0.19f, 1f);
+                float ang = i * 1.85f + clock * 0.9f;
+                var p = pos + new Vector3(Cos(ang) * (0.25f + age * 0.55f), -0.1f + age * 1.45f, 0f);
+                Glow(p, 0.26f * (1f - 0.35f * age), Ink, Sin(age * PI) * 0.72f);
+            }
+            for (int i = 0; i < 5; i++) {
+                float a = i * (2f * PI / 5f) + clock * 0.85f;
+                float pulse = 0.65f + 0.35f * Sin(clock * 11f + i);
+                Streak(pos + Dir(a) * 0.18f, a, 0.72f * pulse, 0.036f, Pearl, 0.58f * pulse);
+            }
+        } else if (ratio <= 0.50f) {
+            for (int i = 0; i < 4; i++) {
+                float age = Repeat(clock * 0.85f + i * 0.27f, 1f);
+                var p = pos + new Vector3(Sin(clock * 2.4f + i * 1.7f) * 0.35f, -0.15f + age * 1.25f, 0f);
+                Glow(p, 0.22f * (1f - 0.3f * age), Blue, Sin(age * PI) * 0.34f);
+            }
+        }
         Submit();
     }
 }

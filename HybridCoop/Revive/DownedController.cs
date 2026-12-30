@@ -61,6 +61,8 @@ namespace EasyHKMP.HybridCoop.Revive
         private bool _runningHazardRespawn;
         private Coroutine _shellBounce;
         private Coroutine _reviveBlink;
+        private Coroutine _reviveArrival;
+        private bool _reviveArriving;
         private bool _encounterEnded;
         private bool _allowVanillaDeath;
         private bool _wasAtSpaBench;
@@ -238,13 +240,13 @@ namespace EasyHKMP.HybridCoop.Revive
 
                 case ReviveEventType.ReviveHit:
                     if (packet.TargetPlayerId != _transport.LocalPlayerId || !IsDowned || IsPartnerDowned ||
-                        packet.Episode != _episode || !HeroController.instance) return;
+                        _reviveArriving || packet.Episode != _episode || !HeroController.instance) return;
 
                     int damage = IsAwakening ? 1 : Math.Max(1, (int)packet.RemainingHits);
                     int next = Math.Max(0, RemainingHits - damage);
                     HybridCoopManager.Instance?.ReviveUI?.Rattle(false, next == 0);
                     RemainingHits = next;
-                    if (RemainingHits == 0) Revive(HeroController.instance);
+                    if (RemainingHits == 0) BeginReviveWithSoulReturn(HeroController.instance);
                     else SendLocalState(ReviveEventType.DownedProgress);
                     break;
 
@@ -310,7 +312,39 @@ namespace EasyHKMP.HybridCoop.Revive
 
         private void Send(ReviveStatePacket packet) => _router.SendReliable(HybridPacketId.ReviveState, packet.Serialize());
 
-        private void Revive(HeroController hero)
+        private void BeginReviveWithSoulReturn(HeroController hero)
+        {
+            if (IsAwakening)
+            {
+                Revive(hero, sendPacket: true);
+                return;
+            }
+
+            // Immediately notify rescuer so their ReviveShade launches SoulReturn, while keeping
+            // local control locked for ~0.45s until the SoulReturn ribbon strikes our cracked shell!
+            _reviveArriving = true;
+            SendLocalState(ReviveEventType.Revived);
+            var refBody = hero ? hero.GetComponent<Renderer>() : null;
+            if (hero && refBody)
+            {
+                SoulReturn.Launch(hero.transform.position + new Vector3(0.4f, 3.6f, 0f), hero.transform, refBody);
+            }
+            if (_reviveArrival != null) StopCoroutine(_reviveArrival);
+            _reviveArrival = StartCoroutine(CompleteReviveOnArrivalRoutine(hero));
+        }
+
+        private IEnumerator CompleteReviveOnArrivalRoutine(HeroController hero)
+        {
+            yield return new WaitForSeconds(SoulReturn.Duration);
+            _reviveArrival = null;
+            _reviveArriving = false;
+            if (IsDowned && hero)
+            {
+                Revive(hero, sendPacket: false);
+            }
+        }
+
+        private void Revive(HeroController hero, bool sendPacket = true)
         {
             StopShellBounce();
             bool awakening = IsAwakening;
@@ -318,6 +352,7 @@ namespace EasyHKMP.HybridCoop.Revive
             int downCount = DownCount;
             IsDowned = false;
             IsAwakening = false;
+            _reviveArriving = false;
             _protectedUntil = Time.unscaledTime + ReviveProtection;
 
             if (awakening)
@@ -346,7 +381,7 @@ namespace EasyHKMP.HybridCoop.Revive
                 else RestoreHealthTo(hero, Math.Min(targetHp, maxHp));
             }
             if (!awakening) StartReviveBlink(hero);
-            SendLocalState(ReviveEventType.Revived);
+            if (sendPacket) SendLocalState(ReviveEventType.Revived);
         }
 
         private void StartReviveBlink(HeroController hero)
@@ -421,6 +456,12 @@ namespace EasyHKMP.HybridCoop.Revive
         public void ForceClearDownedState()
         {
             StopShellBounce();
+            if (_reviveArrival != null)
+            {
+                StopCoroutine(_reviveArrival);
+                _reviveArrival = null;
+            }
+            _reviveArriving = false;
             if (IsDowned && HeroController.instance && PlayerData.instance?.health <= 0)
                 HeroController.instance.AddHealth(1);
 
