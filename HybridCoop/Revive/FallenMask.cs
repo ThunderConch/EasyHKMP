@@ -63,6 +63,7 @@ internal sealed class FallenMask : MonoBehaviour {
         _body = body;
         _wasHidden = body.forceRenderingOff;
         body.forceRenderingOff = true;
+        Core.NativeFx.SpawnVoidBurst(target.position + Vector3.up * 0.2f, 0.72f, 0.85f);
     }
 
     // Clip the atlas mesh in sprite space so packed/rotated sprites keep their own UVs.
@@ -134,22 +135,23 @@ internal sealed class FallenMask : MonoBehaviour {
         if (_rising && age >= 0.60f && !_revealed) {
             _revealed = true;
             Core.HybridCoopManager.Instance?.ReviveUI?.Release();
+            Core.NativeFx.SpawnFocusBurst(_target.position + Vector3.up * 0.2f, 1.15f, 1.5f);
             _body.forceRenderingOff = _wasHidden;
             _pivot.gameObject.SetActive(false);
             if (_cloak) _cloak.gameObject.SetActive(false);
         }
         float t = Time.time - _hit;
-        float shake = Clamp01(1f - t / 0.34f);
-        float wobble = shake * Sin(t * 72f);
+        float shake = Clamp01(1f - t / 0.24f);
+        float wobble = shake * shake * Sin(t * 64f);
         float progress = Clamp01(age / (_rising ? 0.53f : 0.64f));
-        float lift = SmoothStep(0, 1, _rising ? progress : 1-progress);
-        float arc = Sin(PI*progress);
-        _pivot.localRotation = Quaternion.Euler(0,0,-58*(1-lift) + wobble*24);
-        _pivot.localPosition = new Vector3(0.25f*(1-lift) + wobble*0.15f,
-            -0.72f + 1.08f*lift + 0.63f*arc + shake*Abs(Sin(t*38f))*0.42f, -0.05f);
-        if (_cloak) _cloak.localScale = Vector3.one * (1-lift);
+        float lift = SmoothStep(0, 1, _rising ? progress : 1 - progress);
+        float arc = Sin(PI * progress);
+        _pivot.localRotation = Quaternion.Euler(0, 0, -54 * (1 - lift) + wobble * 16);
+        _pivot.localPosition = new Vector3(0.24f * (1 - lift) + wobble * 0.09f,
+            -0.72f + 1.04f * lift + 0.52f * arc + shake * shake * Abs(Sin(t * 32f)) * 0.18f, -0.05f);
+        if (_cloak) _cloak.localScale = Vector3.one * (1 - lift);
         if (progress < 1 || !_settled) {
-            _pieces.Move(progress >= 1 ? 0 : arc * (_rising ? 1 : 0.77f), arc * (_rising ? 70 : -42));
+            _pieces.Move(progress >= 1 ? 0 : arc * (_rising ? 0.92f : 0.68f), arc * (_rising ? 52 : -32));
             _settled = progress >= 1;
         }
         if (_rising || age <= 0.7f || !_cleared) {

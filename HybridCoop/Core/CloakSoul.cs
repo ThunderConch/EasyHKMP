@@ -12,6 +12,7 @@ internal sealed class CloakSoul : MonoBehaviour {
     private SoulFlare _flare;
     private AudioSource _audio;
     private AudioClip _thud, _crack;
+    private bool _ownsThud, _ownsCrack;
     private Transform _health;
     private Vector3 _before, _applied, _tail;
     private bool _shaking, _local;
@@ -61,9 +62,21 @@ internal sealed class CloakSoul : MonoBehaviour {
             _audio = _root.AddComponent<AudioSource>();
             _audio.outputAudioMixerGroup = source.outputAudioMixerGroup;
             _audio.spatialBlend = 0f;
-            _thud = Sound(false);
-            _crack = Sound(true);
-            if (animate) _audio.PlayOneShot(_crack, 0.35f);
+            var nativeThud = NativeFx.TryGetImpactTapClip();
+            if (nativeThud) {
+                _thud = nativeThud;
+            } else {
+                _thud = Sound(false);
+                _ownsThud = true;
+            }
+            var nativeCrack = NativeFx.TryGetShadowDashClip();
+            if (nativeCrack) {
+                _crack = nativeCrack;
+            } else {
+                _crack = Sound(true);
+                _ownsCrack = true;
+            }
+            if (animate) _audio.PlayOneShot(_crack, 0.32f);
         }
         _active = this;
         _body.forceRenderingOff = true;
@@ -164,7 +177,7 @@ internal sealed class CloakSoul : MonoBehaviour {
             _ghost.transform.position = _origin + Vector3.up * (0.6f * (1f - fade));
             _ghost.transform.localScale = Vector3.Scale(_scale, new Vector3(fade, 0.45f + fade * 0.55f, 1));
             for (int i = 0; i < _colors.Length; i++)
-                _colors[i] = new Color(fade * fade, fade, 1f, fade);
+                _colors[i] = new Color(0.82f + 0.18f * fade, 0.91f + 0.09f * fade, 1f, fade);
             _mesh.colors32 = _colors;
         }
         float emerge = _leaving ? 1f : Mathf.SmoothStep(0, 1, (t - 0.76f) / 0.24f);
@@ -189,7 +202,7 @@ internal sealed class CloakSoul : MonoBehaviour {
         if (_mesh) Destroy(_mesh);
         RestoreMasks();
         _flare?.Dispose();
-        if (_thud) Destroy(_thud);
-        if (_crack) Destroy(_crack);
+        if (_ownsThud && _thud) Destroy(_thud);
+        if (_ownsCrack && _crack) Destroy(_crack);
     }
 }

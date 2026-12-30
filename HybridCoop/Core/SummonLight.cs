@@ -13,7 +13,9 @@ internal sealed class SummonLight : MonoBehaviour {
     private Stage _stage;
     private Renderer _body;
     private SoulFlare _flare;
+    private ParticleSystem _dust;
     private float _start, _wash;
+    private bool _burstTriggered;
     private Echo _self, _other;
     private Vector3 _point;
 
@@ -62,6 +64,7 @@ internal sealed class SummonLight : MonoBehaviour {
         _body = body;
         _point = body.transform.position;
         _flare = new SoulFlare(gameObject, body);
+        _dust = NativeFx.SpawnFocusDust(transform, Vector3.zero, stage == Stage.Wait ? 18f : 42f);
         if (stage != Stage.Wait) {
             _active = this;
             _self = new Echo(body, transform);
@@ -87,16 +90,28 @@ internal sealed class SummonLight : MonoBehaviour {
         _self?.Place(lift, split);
         _other?.Place(lift, -split);
         if (!rise && t >= 0.59f) Restore();
+
+        var floor = _point + new Vector3(0, -0.72f, -0.18f);
+        if (_dust) {
+            _dust.transform.position = floor + Vector3.up * 0.25f;
+            if (!waiting && t > 0.65f && _dust.isEmitting) _dust.Stop(true, ParticleSystemStopBehavior.StopEmitting);
+        }
+        if (!waiting && !_burstTriggered && ((rise && t >= 0.34f) || (!rise && t >= 0.56f))) {
+            _burstTriggered = true;
+            NativeFx.SpawnFocusBurst(_point + Vector3.up * 0.1f, rise ? 1.15f : 1.35f, 1.5f);
+        }
+
+        // Brief, subtle pure-white Soul gleam instead of a harsh cyan full-screen wash.
         _wash = waiting ? 0 : rise
-            ? 0.43f * SmoothStep(0, 1, (t - 0.54f) / 0.4f) * (1 - SmoothStep(0, 1, (elapsed - 1.05f) / 0.34f))
-            : 0.32f * Exp(-Pow((t - 0.58f) * 10f, 2));
-        _flare.Gate(_point + new Vector3(0, -0.72f, -0.18f), elapsed, t, lift, waiting, rise);
+            ? 0.18f * SmoothStep(0, 1, (t - 0.54f) / 0.38f) * (1 - SmoothStep(0, 1, (elapsed - 1.05f) / 0.34f))
+            : 0.14f * Exp(-Pow((t - 0.58f) * 11f, 2));
+        _flare.Gate(floor, elapsed, t, lift, waiting, rise);
     }
 
     private void OnGUI() {
         if (_wash < 0.001f || Event.current.type != EventType.Repaint) return;
         var color = GUI.color;
-        GUI.color = new Color(0.79f, 0.94f, 1, _wash);
+        GUI.color = new Color(0.96f, 0.99f, 1f, _wash);
         GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture);
         GUI.color = color;
     }
@@ -115,73 +130,91 @@ internal sealed class SummonLight : MonoBehaviour {
     }
 
     private void OnDisable() => Restore();
-    private void OnDestroy() => _flare?.Dispose();
+    private void OnDestroy() {
+        if (_dust) Destroy(_dust.gameObject);
+        _flare?.Dispose();
+    }
 }
 
 internal sealed partial class SoulFlare {
-    private static readonly Color Opal = new(0.49f, 0.85f, 1f);
-    private static readonly Color Lilac = new(0.73f, 0.69f, 1f);
-
     internal void Gate(Vector3 floor, float clock, float t, float lift, bool wait, bool rise) {
-        _points.Clear();
-        _colors.Clear();
-        _indices.Clear();
-        float pulse = Sin(clock * 4f);
-        float alpha = wait ? 0.56f * SmoothStep(0, 1, clock * 4) : rise ? 1 - SmoothStep(0, 1, (clock - 1.04f) * 3) : 1 - SmoothStep(0, 1, (t - 0.62f) / 0.38f);
-        float power = wait ? 0.22f + 0.05f * pulse : rise ? SmoothStep(0, 1, t * 1.9f) : 1f - SmoothStep(0, 1, (t - 0.55f) * 3);
+        BeginFrame();
+        float pulse = Sin(clock * 3.4f);
+        float alpha = wait
+            ? 0.62f * SmoothStep(0f, 1f, clock * 3.5f)
+            : rise
+                ? 1f - SmoothStep(0f, 1f, (clock - 1.02f) * 2.8f)
+                : 1f - SmoothStep(0f, 1f, (t - 0.62f) / 0.38f);
+        float power = wait
+            ? 0.24f + 0.05f * pulse
+            : rise
+                ? SmoothStep(0f, 1f, t * 1.85f)
+                : 1f - SmoothStep(0f, 1f, (t - 0.55f) * 2.8f);
         var heart = floor + Vector3.up * (0.86f + lift);
-        float r = (1.65f + 0.13f * pulse + power * 0.58f) * (rise ? SmoothStep(0,1, t * 5f) : 1f);
-        Disk(floor + Vector3.up, 6f, Ink, alpha * 0.56f);
-        Disk(floor, 3.3f, Opal, 0.53f * alpha);
-        // Counter-rotating ellipses, with a raised crown of tapered petals.
-        for (int j = 0; j < 3; j++) {
-            for (int i = 0; i <= 128; i++) {
-                float a = i * PI / 64f;
-                float scallop = Pow(Abs(Cos(a * 6 + clock * (j == 0 ? -2 : 2))), 3);
-                float radius = r * (0.7f + j * 0.15f + (j == 1 ? scallop * 0.19f : 0));
-                var radial = new Vector3(Cos(a), Sin(a) * 0.21f, 0);
-                var p = floor + radial * radius + Vector3.up * (j == 2 ? 0.38f * scallop : 0);
-                Pair(p, radial * (0.025f + 0.064f * scallop), j == 1 ? Opal : Pearl, alpha, i);
+        float r = (1.55f + 0.08f * pulse + power * 0.42f) * (rise ? SmoothStep(0f, 1f, t * 4.5f) : 1f);
+
+        // Soft Void shadow cushion on the ground so white Soul light reads clearly on any floor.
+        Glow(floor + Vector3.up * 0.4f, 2.8f, Ink, alpha * 0.34f, 0.42f);
+        Glow(floor + Vector3.up * 0.06f, r * 1.35f, Mist, alpha * (0.28f + 0.22f * power), 0.26f);
+
+        // Two delicate perspective-foreshortened painterly halos on the floor.
+        Halo(floor + Vector3.up * 0.05f, r, Pearl, alpha * (0.55f + 0.3f * power), 0.24f, clock * 0.35f);
+        Halo(floor + Vector3.up * 0.05f, r * 0.72f, Blue, alpha * (0.42f + 0.22f * power), 0.24f, -clock * 0.48f);
+
+        // 4 subtle rising silk wisps curling gracefully upward around the pillar.
+        for (int j = 0; j < 4; j++) {
+            float height = wait ? 3.2f : 15f;
+            var color = j % 2 == 0 ? Pearl : Blue;
+            for (int i = 0; i <= 40; i++) {
+                float u = i / 40f;
+                float h = u * height;
+                float a = j * (PI * 0.5f) + h * (j % 2 == 0 ? 0.52f : -0.44f) + clock * (rise ? -2.8f : 2.8f);
+                float radius = (0.82f + 0.22f * Sin(h * 0.65f + clock * 2.2f)) * (1f - 0.18f * u);
+                float x = Cos(a) * radius;
+                var p = floor + new Vector3(x, h, 0f);
+                float env = SmoothStep(0f, 0.12f, u) * Pow(1f - u, 1.35f);
+                float w = (0.045f + 0.065f * power) * (1f - 0.55f * u);
+                RibbonPoint(_light, p, Vector3.right * w, color,
+                    alpha * (0.22f + 0.58f * power) * env * (0.65f + 0.35f * Sin(a)), u, i);
             }
         }
-        for (int j = 0; j < 12; j++) {
-            float a = j * PI / 6 + clock * 0.8f;
-            var p = floor + new Vector3(Cos(a) * r, 0.21f * Sin(a) * r, 0);
-            Ray(p, PI / 2f - 0.36f * Cos(a), 0.56f + power * 1.32f, 0.059f, Pearl, alpha);
+
+        // Restrained drifting Soul motes (complements the native Focus Dust particles).
+        int moteCount = wait ? 12 : 22;
+        for (int j = 0; j < moteCount; j++) {
+            float speed = (wait ? 0.48f : 0.95f) * (0.8f + 0.2f * Sin(j * 1.7f));
+            float q = Repeat(j * 0.618f + clock * (rise || wait ? 1f : -1f) * speed, 1f);
+            float x = Sin(17f * j + q * 1.6f) * (0.28f + 1.15f * Repeat(j * 0.37f, 1f));
+            var p = floor + new Vector3(x, q * (wait ? 3.4f : 14f), 0f);
+            float env = Sin(PI * q);
+            var col = j % 3 == 0 ? Blue : Pearl;
+            Streak(p, rise || wait ? PI * 0.5f : -PI * 0.5f,
+                0.18f + power * (0.42f + 0.28f * Cos(j)), 0.032f, col, alpha * env * 0.68f);
         }
-        // Spirals narrow at the throat of the gate, then uncurl in the upper air.
-        for (int j = 0; j < 10; j++) {
-            for (int i = 0; i <= 72; i++) {
-                float u = i / 72f;
-                float h = u * (wait ? 3.6f : 18f);
-                float a = j * 2.4f + h * (j % 2 == 0 ? 0.68f : -0.54f) + clock * (rise ? -4 : 4);
-                float x = Cos(a) * (1.25f + 0.52f * Sin(h * 0.75f + clock * 3f) + h * 0.045f);
-                var p = floor + new Vector3(x, h, 0);
-                Pair(p, Vector3.right * (0.025f + 0.065f * power) * (1f - u), j % 3 == 0 ? Lilac : Pearl,
-                    alpha * (0.16f + 0.76f * power) * (1f - u) * (0.6f + 0.4f * Sin(a)), i);
-            }
-        }
-        for (int j = 0; j < 86; j++) {
-            float q = Repeat(j * 0.618f + clock * (rise || wait ? 1 : -1) * (wait ? 0.62f : 1.2f) * (0.8f + 0.2f * Sin(j)), 1);
-            float x = Sin(21f * j + q * 1.8f) * (0.38f + 2.7f * Repeat(j * 0.37f, 1));
-            var p = floor + new Vector3(x, q * (wait ? 4f : 16f), 0);
-            Ray(p, rise || wait ? PI / 2 : -PI / 2, 0.12f + power * (0.76f + 0.62f * Cos(j)), 0.03f,
-                j % 3 == 1 ? Lilac : Pearl, alpha * Sin(PI * q));
-        }
+
         if (!wait) {
-            for (int j = 0; j < 6; j++) {
-                float width = (0.12f + j * j * 0.092f) * power;
-                for (int i = 0; i <= 16; i++) {
-                    float h = i * 1.2f;
-                    Pair(floor + Vector3.up * h, Vector3.right * width * (1f + 0.27f * Sin(h + clock * 4f)),
-                        j == 0 ? Pearl : Opal, alpha * power * (j == 0 ? 0.83f : 0.24f - j * 0.032f), i);
+            // Soft, feathered Additive vertical Soul pillar (outer mist shaft + inner pure-white core).
+            for (int layerIdx = 0; layerIdx < 2; layerIdx++) {
+                bool inner = layerIdx == 1;
+                float baseW = (inner ? 0.34f : 1.15f) * power;
+                var col = inner ? Pearl : Mist;
+                float baseAlpha = alpha * power * (inner ? 0.52f : 0.26f);
+                for (int i = 0; i <= 18; i++) {
+                    float u = i / 18f;
+                    float h = u * 16.5f;
+                    float breathe = 1f + 0.12f * Sin(h * 0.6f + clock * 3.2f);
+                    float env = SmoothStep(0f, 0.08f, u) * SmoothStep(1f, 0.15f, u);
+                    RibbonPoint(_light, floor + Vector3.up * h, Vector3.right * (baseW * breathe),
+                        col, baseAlpha * env, u, i);
                 }
             }
-            Disk(heart, 3.9f, Opal, power * alpha);
-            Disk(heart, 1.45f, Pearl, alpha * power * 0.83f, 0.14f);
-            for (int j = 0; j < 4; j++)
-                Ray(heart, PI * j / 2, j % 2 == 0 ? 3.6f : 5.3f, 0.15f, Pearl, alpha * power);
-            Impact(floor + Vector3.up * 0.72f, rise ? (t - 0.32f) / 0.47f : (t - 0.57f) / 0.43f, 3.65f, Opal);
+
+            Glow(heart, 2.25f, Blue, power * alpha * 0.55f);
+            Glow(heart, 0.98f, Pearl, alpha * power * 0.85f);
+            for (int j = 0; j < 4; j++) {
+                Streak(heart, PI * j * 0.5f, j % 2 == 0 ? 1.85f : 2.95f, 0.11f, Pearl, alpha * power * 0.78f);
+            }
+            Impact(floor + Vector3.up * 0.68f, rise ? (t - 0.32f) / 0.47f : (t - 0.57f) / 0.43f, 2.45f, Blue);
         }
         Submit();
     }

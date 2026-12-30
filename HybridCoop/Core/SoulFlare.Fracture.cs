@@ -5,46 +5,65 @@ namespace EasyHKMP.HybridCoop.Core;
 
 internal sealed partial class SoulFlare {
     internal void Fracture(bool rising, float time, Vector3 center) {
-        _points.Clear();
-        _colors.Clear();
-        _indices.Clear();
+        BeginFrame();
         if (rising && time < 0.58f) {
             float t = time / 0.58f;
-            Disk(center, 2.6f, Ink, Sin(PI*t) * 0.82f);
-            for (int i = 0; i < 14; i++) {
-                for (int j = 0; j <= 16; j++) {
-                    float u = j / 16f, f = Clamp01(t * 1.32f - u * 0.28f);
-                    float a = i * 2.4f + 2.1f * f;
+            float env = Sin(PI * t);
+            Glow(center, 1.55f, Ink, env * 0.36f);
+
+            // Silky pale soul strands converging into the reassembling mask.
+            for (int i = 0; i < 8; i++) {
+                float baseAngle = i * (PI / 4f) + 0.22f * Sin(i * 2.7f);
+                var color = i % 2 == 0 ? Pearl : Blue;
+                for (int j = 0; j <= 14; j++) {
+                    float u = j / 14f;
+                    float f = Clamp01(t * 1.28f - u * 0.26f);
+                    float a = baseAngle + 1.45f * f;
                     var d = Dir(a);
-                    var p = center + d * ((1-f*f) * (2.2f + 0.65f*Sin(i)));
-                    Pair(p, d * (0.043f * (1-u)), i%3 == 0 ? Pearl : Blue, (1-u)*Sin(PI*f), j);
+                    var p = center + d * ((1f - f * f) * (1.75f + 0.35f * Sin(i * 3f)));
+                    var normal = new Vector3(-d.y, d.x, 0f);
+                    RibbonPoint(_light, p, normal * (0.055f * (1f - u) * (0.5f + 0.5f * f)),
+                        color, (1f - u) * Sin(PI * f) * 0.72f, u, j);
                 }
             }
-            Disk(center, 1.6f*t, Blue, t*t);
-            Disk(center, 0.78f*t, Pearl, t*t);
+
+            Halo(center, 1.65f * (1f - t * 0.75f), Blue, t * (1f - 0.35f * t) * 0.55f, 1f, t * 1.2f);
+            Glow(center, 1.15f * t, Blue, t * t * 0.55f);
+            Glow(center, 0.58f * t, Pearl, t * t * 0.9f);
         } else {
-            float t = Clamp01((time - (rising ? 0.58f : 0)) / (rising ? 0.67f : 0.69f));
-            float k = 1-t;
-            var origin = rising ? center : new Vector3(0,0.4f,0);
+            float t = Clamp01((time - (rising ? 0.58f : 0f)) / (rising ? 0.67f : 0.69f));
+            float k = 1f - t;
+            var origin = rising ? center : new Vector3(0f, 0.25f, 0f);
+
             if (rising) {
-                Impact(origin, t, 3.35f, Blue);
-                Disk(origin, 5.1f, Pearl, k*k*0.87f);
-                Ray(origin, PI/2, k*7, 0.32f*k, Pearl, k);
+                Impact(origin, t, 2.35f, Blue);
+                Glow(origin, 2.6f, Pearl, k * k * 0.55f);
+                Streak(origin + Vector3.down * 0.25f, PI * 0.5f, k * 4.2f, 0.24f * k, Pearl, k * 0.78f);
             } else {
-                Disk(origin, 3.1f, Ink, k);
-                Disk(origin, 1.4f, Pearl, k*k);
-                for (int i = 0; i < 12; i++)
-                    Ray(origin, i*2.4f, (2.2f+Sin(i))*k, 0.14f*k, Ink, k);
+                // Downing shatter: crisp Void ink burst + brief white shell crack gleam.
+                Glow(origin, 1.95f * (0.75f + 0.35f * t), Ink, k * 0.62f);
+                Glow(origin, 0.92f, Pearl, k * k * 0.78f);
+                Halo(origin, 0.35f + 1.15f * (1f - k * k), Pearl, k * k * 0.65f);
+                for (int i = 0; i < 8; i++) {
+                    float a = i * (PI / 4f) + 0.3f * Sin(i * 3.7f);
+                    Streak(origin + Dir(a) * 0.12f, a, (1.35f + 0.45f * Sin(i * 2.1f)) * k, 0.11f * k, Ink, k * 0.78f);
+                }
             }
-            for (int i = 0; i < 43; i++) {
-                float angle = i*2.4f;
+
+            // Restrained drifting droplets (Void ink on shatter, pale Soul motes on revive).
+            for (int i = 0; i < 18; i++) {
+                float angle = i * 2.39996f;
                 var d = Dir(angle);
-                var pos = origin + d * ((1-k*k)*(1.8f+Sin(i)*0.96f)*(rising ? 1.55f : 1));
-                pos.y += (rising ? 1.7f*t*t : 1.9f*t-2.4f*t*t);
-                if (pos.y < -1) continue;
-                var color = rising || i%4 == 0 ? Pearl : Ink;
-                Disk(pos, k*(0.085f+0.05f*Cos(i)), color, k, 0.85f);
-                Ray(pos, angle+PI, k*0.54f, k*0.057f, color, k);
+                float spread = (1f - k * k) * (1.25f + 0.55f * Sin(i * 1.9f)) * (rising ? 1.35f : 0.95f);
+                var pos = origin + d * spread;
+                pos.y += rising ? 1.35f * t * t : 1.35f * t - 2.15f * t * t;
+                if (pos.y < -0.95f) continue;
+
+                bool bright = rising || i % 4 == 0;
+                var color = bright ? Pearl : Ink;
+                float r = k * (0.095f + 0.045f * Cos(i * 2.3f));
+                Glow(pos, r, color, k * (bright ? 0.82f : 0.72f));
+                Streak(pos, angle + PI, k * 0.34f, k * 0.036f, color, k * 0.55f);
             }
         }
         Submit();
