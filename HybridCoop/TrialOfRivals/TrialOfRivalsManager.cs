@@ -1293,12 +1293,9 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         var hero = HeroController.SilentInstance;
         if (data == null) return;
 
-        // Preserve health & soul across CharmUpdate() because CharmUpdate() internally calls MaxHealth()!
-        int savedHp = data.health;
-        int savedBlue = data.healthBlue;
-        int savedMp = data.MPCharge;
-        int savedRes = data.MPReserve;
-
+        // None of charms 12/22/38/39/40 modify maxHealth or blue health; toggling via SetBoolInternal +
+        // carefreeShieldEquipped + CHARM EQUIP CHECK despawns/respawns minions & Dreamshield cleanly
+        // without calling CharmUpdate()/UPDATE BLUE HEALTH (which would alter health or double Joni masks).
         if (suppress && !_bossCharmsSuppressed) {
             bool anyRestricted = data.equippedCharm_12 || data.equippedCharm_38 ||
                 data.equippedCharm_39 || data.equippedCharm_40 || data.equippedCharm_22;
@@ -1310,39 +1307,26 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
             _savedGrimmchild = data.equippedCharm_40;
             _savedGlowingWomb = data.equippedCharm_22;
 
-            data.equippedCharm_12 = false;
-            data.equippedCharm_38 = false;
-            data.equippedCharm_39 = false;
-            data.equippedCharm_40 = false;
-            data.equippedCharm_22 = false;
-            hero?.CharmUpdate();
+            data.SetBoolInternal("equippedCharm_12", false);
+            data.SetBoolInternal("equippedCharm_38", false);
+            data.SetBoolInternal("equippedCharm_39", false);
+            data.SetBoolInternal("equippedCharm_40", false);
+            data.SetBoolInternal("equippedCharm_22", false);
         } else if (!suppress && _bossCharmsSuppressed) {
             _bossCharmsSuppressed = false;
-            data.equippedCharm_12 = _savedThorns;
-            data.equippedCharm_38 = _savedDreamshield;
-            data.equippedCharm_39 = _savedWeaversong;
-            data.equippedCharm_40 = _savedGrimmchild;
-            data.equippedCharm_22 = _savedGlowingWomb;
-            hero?.CharmUpdate();
+            data.SetBoolInternal("equippedCharm_12", _savedThorns);
+            data.SetBoolInternal("equippedCharm_38", _savedDreamshield);
+            data.SetBoolInternal("equippedCharm_39", _savedWeaversong);
+            data.SetBoolInternal("equippedCharm_40", _savedGrimmchild);
+            data.SetBoolInternal("equippedCharm_22", _savedGlowingWomb);
         } else {
             return;
         }
 
-        int targetHp = Clamp(savedHp, 1, Max(1, data.maxHealth));
-        int targetBlue = Max(0, savedBlue);
         if (hero) {
-            _syncingHudVitals = true;
-            try {
-                TrialLoadoutSnapshot.SyncHudVitals(hero, data, targetHp, targetBlue, savedMp, savedRes);
-            } finally {
-                _syncingHudVitals = false;
-            }
-        } else {
-            data.health = targetHp;
-            data.healthBlue = targetBlue;
-            data.MPCharge = savedMp;
-            data.MPReserve = savedRes;
+            hero.carefreeShieldEquipped = data.equippedCharm_40 && data.grimmChildLevel == 5;
         }
+        PlayMakerFSM.BroadcastEvent("CHARM EQUIP CHECK");
     }
 
     private void SpawnRemoteGroggyHurtbox(ushort partnerId) {

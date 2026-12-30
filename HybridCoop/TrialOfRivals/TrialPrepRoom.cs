@@ -408,7 +408,9 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
                 _benchCharmHash = ComputeCharmHash();
                 _onBenchCharmsChanged?.Invoke(); // Automatically unready while seated on the bench swapping charms.
                 if (PlayerData.instance != null) PlayerData.instance.atBench = true;
-                hero.MaxHealth();
+                hero.CharmUpdate();
+                PlayMakerFSM.BroadcastEvent("CHARM EQUIP CHECK");
+                EventRegister.SendEvent("UPDATE BLUE HEALTH");
                 NativeFx.SpawnFocusBurst(_benchGo.transform.position + Vector3.up * 0.7f, 0.75f, 0.8f);
                 NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.45f, 1.08f);
             }
