@@ -1,0 +1,143 @@
+using UnityEngine;
+using static UnityEngine.Mathf;
+
+namespace EasyHKMP.HybridCoop.Core;
+
+internal sealed partial class SoulFlare {
+    // Renders the Collector-style Boss Soul Glass Jar with swirling boss soul inside
+    // and 3 escalating crack stages (hit 1, 2, and glowing critical stage 3).
+    internal void DrawBossJar(Vector3 pos, float clock, int cracks, float hitFlash, float wobble) {
+        BeginFrame();
+        float sway = Sin(clock * 3.8f) * 0.04f + wobble * 0.16f;
+        var center = pos + new Vector3(sway, 0.52f, 0f);
+
+        // Soft Void ink floor shadow + glass body outline.
+        Glow(pos + Vector3.up * 0.05f, 0.95f, Ink, 0.48f, 0.32f);
+        Glow(center, 0.72f, Ink, 0.56f, 1.25f);
+        Halo(center, 0.56f, Blue, 0.55f + cracks * 0.12f, 1.28f, sway * 0.5f);
+
+        // Swirling Boss Soul emblem inside the jar (intensifies as cracks grow).
+        float soulPulse = 0.85f + 0.15f * Sin(clock * (4.5f + cracks * 2.2f));
+        Glow(center, (0.44f + cracks * 0.08f) * soulPulse, Blue, 0.58f + cracks * 0.12f);
+        Glow(center, (0.24f + cracks * 0.05f) * soulPulse, Pearl, 0.92f);
+        for (int i = 0; i < 3; i++) {
+            float a = clock * (2.6f + cracks) + i * (2f * PI / 3f);
+            var mote = center + new Vector3(Cos(a) * 0.22f, Sin(a) * 0.30f, 0f);
+            Glow(mote, 0.08f, Pearl, 0.85f);
+        }
+
+        // 3-stage fracture cracks across the glass jar.
+        if (cracks >= 1) {
+            Streak(center + new Vector3(-0.08f, 0.18f, 0f), -0.9f, 0.42f, 0.028f, Pearl, 0.85f);
+            Streak(center + new Vector3(0.06f, 0.05f, 0f), -2.1f, 0.34f, 0.024f, Pearl, 0.78f);
+        }
+        if (cracks >= 2) {
+            Streak(center + new Vector3(0.14f, 0.22f, 0f), -2.35f, 0.48f, 0.032f, Pearl, 0.92f);
+            Streak(center + new Vector3(-0.18f, -0.08f, 0f), 0.55f, 0.44f, 0.028f, Blue, 0.85f);
+        }
+        if (cracks >= 3) {
+            // Stage 3: critically glowing fracture rays signaling 1 hit left!
+            float crit = 0.75f + 0.25f * Sin(clock * 14f);
+            Halo(center, 0.68f + 0.08f * crit, Pearl, 0.85f * crit, 1.25f);
+            for (int i = 0; i < 6; i++) {
+                float a = i * (PI / 3f) + 0.25f;
+                Streak(center, a, 0.62f * crit, 0.042f, Pearl, 0.95f * crit);
+            }
+        }
+
+        if (hitFlash > 0.02f) {
+            Glow(center, 1.1f, Pearl, hitFlash * 0.75f);
+            Halo(center, 0.45f + (1f - hitFlash) * 0.9f, Pearl, hitFlash * 0.85f);
+        }
+        Submit();
+    }
+
+    // Diegetic Boss Armor fracture aura + 0.7s concentric Roar shockwave rings.
+    // (No armor bar: 60~25% Soul smoke, <25% white fracture rays.)
+    internal void DrawBossArmorOverlay(Vector3 pos, float clock, float armorRatio, float hitFlash, float roarElapsed) {
+        BeginFrame();
+        if (roarElapsed >= 0f && roarElapsed <= 0.75f) {
+            // 4 rapidly expanding concentric Roar shockwave rings (vanilla Boss Roar feel).
+            for (int r = 0; r < 4; r++) {
+                float age = roarElapsed - r * 0.14f;
+                if (age < 0f || age > 0.42f) continue;
+                float u = Clamp01(age / 0.42f);
+                float radius = Lerp(0.65f, 8.6f, 1f - (1f - u) * (1f - u));
+                float alpha = (1f - u) * (r % 2 == 0 ? 0.85f : 0.62f);
+                Halo(pos, radius, r % 2 == 0 ? Pearl : Blue, alpha);
+            }
+            Glow(pos, 1.85f, Pearl, 0.32f * (1f - Clamp01(roarElapsed / 0.7f)));
+        }
+
+        if (armorRatio < 0.60f && armorRatio > 0f) {
+            bool critical = armorRatio < 0.25f;
+            float severity = Clamp01((0.60f - armorRatio) / 0.60f);
+            int rays = critical ? 8 : 4;
+            for (int i = 0; i < rays; i++) {
+                float a = i * (2f * PI / rays) + clock * (critical ? 1.4f : 0.6f);
+                float len = (critical ? 1.15f : 0.65f) * (0.75f + 0.25f * Sin(clock * 9f + i));
+                Streak(pos + Dir(a) * 0.25f, a, len, critical ? 0.052f : 0.032f,
+                    critical ? Pearl : Blue, (0.35f + 0.55f * severity));
+            }
+            if (critical) {
+                float pulse = 0.7f + 0.3f * Sin(clock * 12f);
+                Halo(pos, 1.05f * pulse, Pearl, 0.55f * pulse);
+            }
+        }
+
+        if (hitFlash > 0.02f) {
+            Glow(pos, 1.25f, Pearl, hitFlash * 0.62f);
+            Halo(pos, 0.5f + (1f - hitFlash) * 1.05f, Pearl, hitFlash * 0.75f);
+        }
+        Submit();
+    }
+
+    // Diegetic body-damage aura for the opponent Knight (replaces opponent 9-mask HUD):
+    // - 5~9 masks: clean (nothing rendered)
+    // - 3~4 masks: faint porcelain/Soul mist wisps
+    // - 1~2 masks: pitch-black Void particles + faint white Soul fracture rays
+    internal void DrawKnightDamageAura(Vector3 pos, float clock, int masksLeft) {
+        BeginFrame();
+        if (masksLeft is >= 3 and <= 4) {
+            for (int i = 0; i < 4; i++) {
+                float age = Repeat(clock * 0.85f + i * 0.27f, 1f);
+                var p = pos + new Vector3(Sin(clock * 2.4f + i * 1.7f) * 0.35f, -0.15f + age * 1.25f, 0f);
+                Glow(p, 0.22f * (1f - 0.3f * age), Blue, Sin(age * PI) * 0.34f);
+            }
+        } else if (masksLeft is >= 1 and <= 2) {
+            // Pitch-black Void particles leaking from the cracked shell.
+            for (int i = 0; i < 7; i++) {
+                float age = Repeat(clock * 1.25f + i * 0.19f, 1f);
+                float ang = i * 1.85f + clock * 0.9f;
+                var p = pos + new Vector3(Cos(ang) * (0.25f + age * 0.55f), -0.1f + age * 1.45f, 0f);
+                Glow(p, 0.26f * (1f - 0.35f * age), Ink, Sin(age * PI) * 0.72f);
+            }
+            // Faint white Soul fracture rays.
+            for (int i = 0; i < 5; i++) {
+                float a = i * (2f * PI / 5f) + clock * 0.85f;
+                float pulse = 0.65f + 0.35f * Sin(clock * 11f + i);
+                Streak(pos + Dir(a) * 0.18f, a, 0.72f * pulse, 0.036f, Pearl, 0.58f * pulse);
+            }
+        }
+        Submit();
+    }
+
+    // 4th Soul Signpost in Room_Colosseum_01 ("Trial of Rivals").
+    internal void DrawTrialSignpost(Vector3 pos, float clock, bool nearby) {
+        BeginFrame();
+        float pulse = 0.5f + 0.5f * Sin(clock * (nearby ? 4.2f : 2.4f));
+        var crest = pos + Vector3.up * 1.35f;
+
+        Glow(pos + Vector3.up * 0.1f, 1.4f, Ink, 0.36f, 0.35f);
+        Halo(pos + Vector3.up * 0.08f, nearby ? 1.05f : 0.82f, Blue, (nearby ? 0.55f : 0.32f) + 0.15f * pulse, 0.26f, clock * 0.4f);
+
+        // Tall Soul monolith silhouette + glowing rival diamond emblem.
+        Streak(pos, PI * 0.5f, 1.85f, 0.22f, Ink, 0.78f);
+        Glow(crest, (nearby ? 0.62f : 0.44f) * (0.88f + 0.12f * pulse), Blue, nearby ? 0.65f : 0.42f);
+        Glow(crest, nearby ? 0.28f : 0.20f, Pearl, 0.92f);
+        for (int i = 0; i < 4; i++) {
+            Streak(crest, i * PI * 0.5f, (nearby ? 0.48f : 0.32f) * (0.85f + 0.15f * pulse), 0.045f, Pearl, 0.85f);
+        }
+        Submit();
+    }
+}

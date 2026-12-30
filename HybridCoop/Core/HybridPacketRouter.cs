@@ -16,7 +16,8 @@ namespace EasyHKMP.HybridCoop.Core
         BossSettings = 204,
         NpcVote = 205,
         Carry = 206,
-        Lobby = 207
+        Lobby = 207,
+        TrialOfRivals = 208
     }
 
     public class HybridPacketRouter

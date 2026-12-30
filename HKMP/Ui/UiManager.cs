@@ -379,7 +379,7 @@ internal class UiManager : IUiManager {
 
         ModHooks.LanguageGetHook += (key, sheet, orig) => {
             if (key == "StartMultiplayerBtn" && sheet == "MainMenu") {
-                return CoopText.Pick("Start Multiplayer", "멀티플레이 시작");
+                return CoopText.Pick("Multiplayer", "멀티플레이");
             }
             
             if (key == "MODAL_PROGRESS" && sheet == "MainMenu" && _netClient.IsConnected) {

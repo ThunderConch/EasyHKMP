@@ -1,0 +1,963 @@
+using System;
+using System.Collections;
+using System.IO;
+using EasyHKMP.HybridCoop.Core;
+using EasyHKMP.HybridCoop.Revive;
+using Hkmp.Api.Client;
+using Hkmp.Game.Client;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnitySceneManager = UnityEngine.SceneManagement.SceneManager;
+using static UnityEngine.Mathf;
+
+namespace EasyHKMP.HybridCoop.TrialOfRivals;
+
+// Main orchestrator for "Trial of Rivals" (결투의 시련) Phase 1:
+// Entry/unlock, lossless standardized PvP loadout, 3-stock system with 0.35s shockwave + 1.15s
+// sequential mask refill, host-authoritative 4-hit Boss Soul Glass Jar, Hornet IBrawlBoss
+// transform with 2-float leaky bucket 40% burst cap, and expiry/1.5s groggy branching.
+public sealed class TrialOfRivalsManager : MonoBehaviour {
+    internal const string ArenaScene = "Room_Colosseum_Bronze";
+    private const float RoarLockSeconds = 0.70f;
+    private const float GroggySeconds = 1.50f;
+    private const float ExpiryRestoreSeconds = 0.50f;
+    private const float ShockwaveDuration = 0.35f;
+    private const float RefillDuration = 1.15f;
+    private const float FinishSlowMoDuration = 0.30f;
+
+    public static bool PendingMenuLaunch { get; set; }
+
+    public bool IsMatchActive { get; private set; }
+    internal bool IsLocalBoss => IsMatchActive && _bossOwner == _transport?.LocalPlayerId && _bossOwner != 0;
+    internal bool IsRoarLocked => IsMatchActive && Time.unscaledTime < _roarLockUntil;
+    internal bool IsLocalGroggy => IsMatchActive && Time.unscaledTime < _groggyUntil;
+    internal bool IsLocalRefilling => _refillingStock || _restoringFromBoss || _finishingMatch;
+
+    private IHybridTransport _transport;
+    private HybridPacketRouter _router;
+    private readonly TrialLoadoutSnapshot _loadout = new();
+    private readonly TrialStockState _stocks = new();
+    private readonly TrialJarState _jarState = new();
+    private readonly TrialArmorBucket _armorBucket = new();
+
+    private TrialStockHud _hud;
+    private TrialSignpost _signpost;
+    private BossSoulJar _activeJar;
+    private IBrawlBoss _activeBoss;
+    private GameObject _remoteGroggyHurtbox;
+    private GameObject _remoteDamageAuraGo;
+    private SoulFlare _remoteDamageAuraFlare;
+
+    private ushort _bossOwner;
+    private float _bossEndsAt;
+    private float _roarStartedAt = -10f;
+    private float _roarLockUntil;
+    private bool _localInRoarAnim;
+    private float _remoteArmorRatio = 1f;
+    private int _remoteMasks = 9;
+    private float _groggyUntil;
+    private float _remoteGroggyUntil;
+    private bool _refillingStock;
+    private bool _restoringFromBoss;
+    private bool _finishingMatch;
+    private bool _pendingStartAfterWarp;
+    private int _lastSyncedHealth = -1;
+    private int _lastSyncedStocks = -1;
+    private float _nextHudSyncAt;
+
+    // Saved charm flags temporarily suppressed during Boss transform (Thorns + Minions).
+    private bool _savedThorns;
+    private bool _savedDreamshield;
+    private bool _savedWeaversong;
+    private bool _savedGrimmchild;
+    private bool _savedGlowingWomb;
+    private bool _bossCharmsSuppressed;
+
+    public void Initialize(IHybridTransport transport, HybridPacketRouter router) {
+        _transport = transport;
+        _router = router;
+        _hud = gameObject.AddComponent<TrialStockHud>();
+
+        _router.RegisterHandler(HybridPacketId.TrialOfRivals, Receive);
+        UnitySceneManager.activeSceneChanged += OnSceneChanged;
+        _transport.OnPartnerDisconnected += OnPartnerDisconnected;
+
+        On.HeroController.Die += OnHeroDie;
+        On.HeroController.TakeDamage += OnHeroTakeDamage;
+        On.PlayerData.TakeHealth += OnTakeHealth;
+        On.HeroController.AddMPCharge += OnAddMPCharge;
+        On.HeroController.CanAttack += OnCanAttack;
+        On.HeroController.CanCast += OnCanCast;
+        On.HeroController.CanFocus += OnCanFocus;
+        On.HeroController.CanDash += OnCanDash;
+        On.HeroController.CanBackDash += OnCanBackDash;
+        On.HeroController.CanNailArt += OnCanNailArt;
+        On.HeroController.CanNailCharge += OnCanNailCharge;
+        On.HeroController.CanDreamNail += OnCanDreamNail;
+        On.HeroController.Move += OnMove;
+    }
+
+    // Triggered by the 4th Soul Signpost in Room_Colosseum_01 or the Multiplayer menu shortcut.
+    public void RequestEntry() {
+        if (!_transport.IsConnected) {
+            PendingMenuLaunch = true;
+            return;
+        }
+        if (IsMatchActive) return;
+
+        PendingMenuLaunch = false;
+        SendPacket(TrialEvent.OfferEntry, w => w.Write((byte)3));
+        StartMatchTransition(3);
+    }
+
+    public void LeaveTrial(bool notifyPartner = true) {
+        if (notifyPartner && _transport != null && _transport.IsConnected && IsMatchActive) {
+            SendPacket(TrialEvent.LeaveTrial, null);
+        }
+        CleanupMatchState();
+    }
+
+    private void OnSceneChanged(Scene from, Scene to) {
+        if (_signpost) {
+            Destroy(_signpost.gameObject);
+            _signpost = null;
+        }
+
+        if (to.name == TrialSignpost.ColosseumLobbyScene) {
+            TrialUnlockStore.MarkUnlocked();
+            StartCoroutine(SpawnSignpostNextFrame());
+        }
+
+        if (to.name == ArenaScene && _pendingStartAfterWarp) {
+            _pendingStartAfterWarp = false;
+            StartCoroutine(BeginMatchInArenaRoutine());
+        } else if (IsMatchActive && to.name != ArenaScene && to.name != TrialSignpost.ColosseumLobbyScene) {
+            LeaveTrial(notifyPartner: true);
+        }
+    }
+
+    private IEnumerator SpawnSignpostNextFrame() {
+        yield return null;
+        var hero = HeroController.SilentInstance;
+        if (!hero) yield break;
+        var refBody = hero.GetComponent<Renderer>();
+        if (refBody && !_signpost) {
+            _signpost = TrialSignpost.SpawnInLobby(refBody, RequestEntry);
+        }
+    }
+
+    private void StartMatchTransition(int maxStocks) {
+        _stocks.Reset(maxStocks);
+        _loadout.ApplyStandardizedLoadout();
+        _pendingStartAfterWarp = true;
+
+        string cur = UnitySceneManager.GetActiveScene().name;
+        if (cur == ArenaScene) {
+            _pendingStartAfterWarp = false;
+            StartCoroutine(BeginMatchInArenaRoutine());
+        } else {
+            WarpToScene(ArenaScene, "left1");
+        }
+    }
+
+    private IEnumerator BeginMatchInArenaRoutine() {
+        yield return null;
+        yield return null;
+
+        DisableVanillaColosseumWaves();
+
+        var hero = HeroController.SilentInstance;
+        if (hero) {
+            hero.MaxHealth();
+            // Position Host on the left, Guest on the right of the flat Colosseum arena floor.
+            Vector3 pos = hero.transform.position;
+            pos.x = _transport.IsHost ? 92.0f : 108.0f;
+            hero.transform.position = pos;
+        }
+
+        IsMatchActive = true;
+        _bossOwner = 0;
+        _groggyUntil = 0f;
+        _remoteGroggyUntil = 0f;
+        _refillingStock = false;
+        _restoringFromBoss = false;
+        _finishingMatch = false;
+        _lastSyncedHealth = -1;
+        _lastSyncedStocks = -1;
+
+        _hud.Active = true;
+        _hud.MaxStocks = _stocks.MaxStocks;
+        _hud.LocalStocks = _stocks.LocalStocks;
+        _hud.RemoteStocks = _stocks.RemoteStocks;
+        _hud.RemoteMasks = 9;
+        _hud.LocalBossLocked = false;
+        _hud.ResetTracker(_stocks.RemoteStocks);
+        _remoteMasks = 9;
+
+        if (_transport.IsHost) {
+            float firstDelay = UnityEngine.Random.Range(TrialJarState.MinSpawnInterval, TrialJarState.MaxSpawnInterval);
+            _jarState.ScheduleNext(Time.unscaledTime, firstDelay);
+        }
+
+        NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.72f, 1.0f);
+        SyncLocalStockHud(force: true, shockwave: false);
+    }
+
+    private static void DisableVanillaColosseumWaves() {
+        // Keep the Colosseum arena clean for 1v1 PvP without vanilla enemy wave spawns.
+        var fsms = FindObjectsOfType<PlayMakerFSM>();
+        foreach (var fsm in fsms) {
+            if (!fsm) continue;
+            string n = fsm.FsmName ?? "";
+            string gn = fsm.gameObject ? fsm.gameObject.name : "";
+            if (n.IndexOf("Colosseum", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                gn.IndexOf("Colosseum Manager", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                gn.IndexOf("Wave", StringComparison.OrdinalIgnoreCase) >= 0) {
+                fsm.enabled = false;
+            }
+        }
+    }
+
+    private void Update() {
+        if (PendingMenuLaunch && _transport != null && _transport.IsConnected &&
+            HeroController.SilentInstance && !IsMatchActive) {
+            RequestEntry();
+        }
+
+        if (!IsMatchActive) return;
+
+        float now = Time.unscaledTime;
+        float dt = Time.deltaTime;
+
+        // 1) Host-authoritative Boss Soul Glass Jar scheduling (paused while a boss is active).
+        if (_transport.IsHost && !_finishingMatch) {
+            bool bossActive = _bossOwner != 0;
+            if (!bossActive && _jarState.TrySpawn(now, false, UnityEngine.Random.Range(94.5f, 105.5f))) {
+                SpawnJarVisual(_jarState.JarId, _jarState.SpawnX);
+                SendPacket(TrialEvent.JarSpawn, w => {
+                    w.Write(_jarState.JarId);
+                    w.Write(_jarState.SpawnX);
+                });
+            }
+
+            float nextDelay = UnityEngine.Random.Range(TrialJarState.MinSpawnInterval, TrialJarState.MaxSpawnInterval);
+            if (_jarState.CheckExpired(now, nextDelay)) {
+                DespawnActiveJar();
+                SendPacket(TrialEvent.JarState, w => {
+                    w.Write(_jarState.JarId);
+                    w.Write((byte)255); // Despawn sentinel
+                });
+            }
+        }
+
+        // 2) Active Boss tick (roar lock, moveset, diegetic fracture rays, 3.5s->1.5s blink, 15s expiry).
+        if (_activeBoss != null && _activeBoss.IsActive) {
+            float remaining = Max(0f, _bossEndsAt - now);
+            float roarElapsed = now < _roarLockUntil ? now - _roarStartedAt : -1f;
+            float ratio = IsLocalBoss ? _armorBucket.Ratio : _remoteArmorRatio;
+            _activeBoss.Tick(dt, remaining, ratio, roarElapsed);
+
+            if (IsLocalBoss && remaining <= 0f) {
+                EndLocalBossExpired();
+            }
+        }
+
+        // Release opponent Roar Lock cower animation once the 0.70s lock finishes.
+        if (_localInRoarAnim && !IsRoarLocked) {
+            _localInRoarAnim = false;
+            var anim = HeroController.SilentInstance?.GetComponent<tk2dSpriteAnimator>();
+            var idle = anim?.GetClipByName("Idle");
+            if (idle != null) anim.Play(idle);
+        }
+
+        // 2b) Opponent Knight diegetic damage aura (3~4 masks: porcelain mist, 1~2 masks: Void + Soul rays).
+        UpdateRemoteKnightDamageAura();
+
+        // 3) Remote groggy hurtbox lifetime cleanup.
+        if (_remoteGroggyHurtbox && now >= _remoteGroggyUntil) {
+            Destroy(_remoteGroggyHurtbox);
+            _remoteGroggyHurtbox = null;
+        }
+
+        // 4) Sync HUD & opponent health/stocks.
+        _hud.LocalStocks = _stocks.LocalStocks;
+        _hud.RemoteStocks = _stocks.RemoteStocks;
+        _hud.LocalBossLocked = IsLocalBoss;
+        if (now >= _nextHudSyncAt) {
+            _nextHudSyncAt = now + 0.12f;
+            SyncLocalStockHud(force: false, shockwave: false);
+        }
+    }
+
+    private void SyncLocalStockHud(bool force, bool shockwave) {
+        var data = PlayerData.instance;
+        int hp = data != null ? Clamp(data.health, 0, 12) : 0;
+        int maxHp = data != null ? Clamp(data.maxHealth, 1, 12) : 9;
+        if (!force && hp == _lastSyncedHealth && _stocks.LocalStocks == _lastSyncedStocks) return;
+        _lastSyncedHealth = hp;
+        _lastSyncedStocks = _stocks.LocalStocks;
+
+        SendPacket(TrialEvent.StockSync, w => {
+            w.Write((byte)_stocks.LocalStocks);
+            w.Write((byte)hp);
+            w.Write((byte)maxHp);
+            w.Write(shockwave);
+        });
+    }
+
+    #region Combat & Stock Hooks
+
+    private IEnumerator OnHeroDie(On.HeroController.orig_Die orig, HeroController self) {
+        if (!IsMatchActive) return orig(self);
+        if (_refillingStock || _finishingMatch) return EmptyCoroutine();
+
+        HandleLocalStockDepleted(self);
+        return EmptyCoroutine();
+    }
+
+    private void HandleLocalStockDepleted(HeroController hero) {
+        if (IsLocalBoss) EndBossLocalInternal(broken: true);
+        _groggyUntil = 0f;
+
+        bool hasMoreStocks = _stocks.ConsumeLocalStock();
+        SyncLocalStockHud(force: true, shockwave: true);
+
+        if (hasMoreStocks) {
+            StartCoroutine(StockRefillRoutine(hero));
+        } else {
+            SendPacket(TrialEvent.MatchEnd, w => w.Write(_transport.PartnerPlayerId));
+            StartCoroutine(MatchFinishRoutine(localWon: false));
+        }
+    }
+
+    // 0.00~0.35s: "Bang!" shockwave (knocks opponent back + levitates local knight +1 unit)
+    // 0.35~1.50s: Airborne sequential mask refill ("tak-tak-tak-tak!" with rising pitch)
+    private IEnumerator StockRefillRoutine(HeroController hero) {
+        _refillingStock = true;
+        var data = PlayerData.instance;
+        var body = hero ? hero.GetComponent<Rigidbody2D>() : null;
+        float origGravity = body ? body.gravityScale : 0.79f;
+
+        if (hero) {
+            hero.CancelSuperDash();
+            NativeFx.SpawnFocusBurst(hero.transform.position, 1.55f, 1.4f);
+            NativeFx.PlaySfx(NativeFx.TryGetTakeHitClip(), 0.72f, 0.85f);
+            NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.62f, 0.92f);
+        }
+
+        Vector3 startPos = hero ? hero.transform.position : Vector3.zero;
+        Vector3 hoverPos = startPos + Vector3.up * 1.15f;
+        if (body) {
+            body.gravityScale = 0f;
+            SetVelocity(body, Vector2.zero);
+        }
+
+        float t = 0f;
+        while (t < ShockwaveDuration) {
+            t += Time.deltaTime;
+            if (hero) {
+                float u = SmoothStep(0f, 1f, Clamp01(t / ShockwaveDuration));
+                hero.transform.position = Vector3.Lerp(startPos, hoverPos, u);
+            }
+            yield return null;
+        }
+
+        int targetMasks = data != null ? Clamp(data.maxHealth, 1, 12) : 9;
+        if (data != null) data.health = 0;
+        float stepWait = RefillDuration / Max(1, targetMasks);
+
+        for (int i = 1; i <= targetMasks; i++) {
+            if (hero) {
+                hero.transform.position = hoverPos;
+                hero.AddHealth(1);
+                float pitch = Lerp(0.92f, 1.44f, (i - 1f) / Max(1, targetMasks - 1));
+                NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.44f, pitch);
+            }
+            SyncLocalStockHud(force: true, shockwave: false);
+            yield return new WaitForSeconds(stepWait);
+        }
+
+        if (body) body.gravityScale = origGravity;
+        _refillingStock = false;
+    }
+
+    private IEnumerator MatchFinishRoutine(bool localWon) {
+        if (_finishingMatch) yield break;
+        _finishingMatch = true;
+
+        var hero = HeroController.SilentInstance;
+        if (hero) {
+            NativeFx.SpawnFocusBurst(hero.transform.position, 1.85f, 1.6f);
+            NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.88f, localWon ? 1.12f : 0.78f);
+            NativeFx.PlaySfx(NativeFx.TryGetTakeHitClip(), 0.65f, 0.80f);
+        }
+
+        float prevScale = Time.timeScale;
+        Time.timeScale = 0.25f;
+        yield return new WaitForSecondsRealtime(FinishSlowMoDuration);
+        Time.timeScale = prevScale <= 0f ? 1f : prevScale;
+
+        yield return new WaitForSecondsRealtime(2.0f);
+        CleanupMatchState();
+        WarpToScene(TrialSignpost.ColosseumLobbyScene, "left1");
+    }
+
+    private void OnTakeHealth(On.PlayerData.orig_TakeHealth orig, PlayerData self, int amount) {
+        if (IsMatchActive && self == PlayerData.instance && (IsLocalBoss || IsLocalRefilling || IsRoarLocked)) return;
+        orig(self, amount);
+    }
+
+    private void OnHeroTakeDamage(On.HeroController.orig_TakeDamage orig, HeroController self,
+        GameObject source, GlobalEnums.CollisionSide side, int amount, int hazardType) {
+        if (!IsMatchActive) {
+            orig(self, source, side, amount, hazardType);
+            return;
+        }
+        if (IsLocalRefilling || IsLocalBoss || IsRoarLocked) return;
+        orig(self, source, side, amount, hazardType);
+    }
+
+    private void OnAddMPCharge(On.HeroController.orig_AddMPCharge orig, HeroController self, int amount) {
+        if (IsLocalBoss) return; // Soul gain locked while transformed as Boss.
+        orig(self, amount);
+    }
+
+    private bool BlockedByBossOrLock => IsLocalBoss || IsLocalGroggy || IsLocalRefilling || IsRoarLocked;
+
+    private bool OnCanAttack(On.HeroController.orig_CanAttack orig, HeroController self) => !BlockedByBossOrLock && orig(self);
+    private bool OnCanCast(On.HeroController.orig_CanCast orig, HeroController self) => !BlockedByBossOrLock && orig(self);
+    private bool OnCanFocus(On.HeroController.orig_CanFocus orig, HeroController self) => !BlockedByBossOrLock && orig(self);
+    private bool OnCanDash(On.HeroController.orig_CanDash orig, HeroController self) => !BlockedByBossOrLock && orig(self);
+    private bool OnCanBackDash(On.HeroController.orig_CanBackDash orig, HeroController self) => !BlockedByBossOrLock && orig(self);
+    private bool OnCanNailArt(On.HeroController.orig_CanNailArt orig, HeroController self) => !BlockedByBossOrLock && orig(self);
+    private bool OnCanNailCharge(On.HeroController.orig_CanNailCharge orig, HeroController self) => !BlockedByBossOrLock && orig(self);
+    private bool OnCanDreamNail(On.HeroController.orig_CanDreamNail orig, HeroController self) => !BlockedByBossOrLock && orig(self);
+
+    private void OnMove(On.HeroController.orig_Move orig, HeroController self, float direction) {
+        if (IsLocalGroggy || IsLocalRefilling || IsRoarLocked) {
+            orig(self, 0f);
+            return;
+        }
+        orig(self, direction);
+    }
+
+    #endregion
+
+    #region Boss Jar & Transform Lifecycle
+
+    private void SpawnJarVisual(int jarId, float spawnX) {
+        DespawnActiveJar();
+        var hero = HeroController.SilentInstance;
+        if (!hero) return;
+        var refBody = hero.GetComponent<Renderer>();
+        float floorY = hero.transform.position.y - 0.6f;
+        _activeJar = BossSoulJar.Spawn(jarId, new Vector3(spawnX, floorY, 0f), refBody, OnLocalJarHit);
+    }
+
+    private void DespawnActiveJar() {
+        if (_activeJar) {
+            _activeJar.DespawnFade();
+            _activeJar = null;
+        }
+    }
+
+    private void OnLocalJarHit(int jarId) {
+        if (!IsMatchActive) return;
+        if (_transport.IsHost) {
+            ProcessHostJarHit(jarId, _transport.LocalPlayerId);
+        } else {
+            SendPacket(TrialEvent.JarHitRequest, w => w.Write(jarId));
+        }
+    }
+
+    private void ProcessHostJarHit(int jarId, ushort hitterId) {
+        bool broke = _jarState.TryRegisterHit(jarId, Time.unscaledTime, out bool accepted);
+        if (!accepted) return;
+
+        if (!broke) {
+            _activeJar?.ApplyHitsRemaining(_jarState.HitsRemaining);
+            SendPacket(TrialEvent.JarState, w => {
+                w.Write(jarId);
+                w.Write((byte)_jarState.HitsRemaining);
+            });
+            return;
+        }
+
+        // Authoritative last-hit winner transforms into Hornet (Phase 1 pilot).
+        if (_activeJar) {
+            _activeJar.Shatter(hitterId == _transport.LocalPlayerId);
+            _activeJar = null;
+        }
+        SendPacket(TrialEvent.BossTransform, w => {
+            w.Write(hitterId);
+            w.Write((byte)BrawlBossKind.Hornet);
+        });
+        StartBossTransform(hitterId, BrawlBossKind.Hornet);
+    }
+
+    private void StartBossTransform(ushort ownerId, BrawlBossKind kind) {
+        EndBossLocalInternal(broken: false);
+        _bossOwner = ownerId;
+        _activeBoss = new HornetBrawlBoss();
+        _roarStartedAt = Time.unscaledTime;
+        _roarLockUntil = _roarStartedAt + RoarLockSeconds;
+        _bossEndsAt = _roarStartedAt + _activeBoss.MaxDuration;
+        _remoteArmorRatio = 1f;
+
+        bool isLocal = ownerId == _transport.LocalPlayerId;
+        var hero = HeroController.SilentInstance;
+        if (!hero) return;
+
+        if (!isLocal) {
+            // Opponent transformed: put local Knight into vanilla Roar Lock cower pose for 0.70s.
+            var anim = hero.GetComponent<tk2dSpriteAnimator>();
+            var roarClip = anim?.GetClipByName("Roar Lock");
+            if (roarClip != null) {
+                anim.Play(roarClip);
+                _localInRoarAnim = true;
+            }
+            var body = hero.GetComponent<Rigidbody2D>();
+            if (body) SetVelocity(body, new Vector2(0f, Min(GetVelocity(body).y, 0f)));
+        }
+
+        if (isLocal) {
+            int nail = PlayerData.instance != null ? Max(5, PlayerData.instance.nailDamage) : 21;
+            int armorMax = RoundToInt(nail * _activeBoss.ArmorMultiplier);
+            _armorBucket.Reset(armorMax);
+            SuppressBossRestrictedCharms(true);
+            _activeBoss.Begin(
+                hero.transform,
+                hero.GetComponent<Renderer>(),
+                isLocal: true,
+                onLocalAction: (slot, pos, facing) => {
+                    SendPacket(TrialEvent.BossAction, w => {
+                        w.Write((byte)slot);
+                        w.Write(pos.x);
+                        w.Write(pos.y);
+                        w.Write(facing);
+                    });
+                },
+                onRemoteHitReceived: null,
+                onRemoteAttackHitLocal: null);
+        } else {
+            Transform remoteHost = FindRemotePlayerTransform(ownerId);
+            if (!remoteHost) return;
+            var remoteRend = remoteHost.GetComponent<Renderer>() ?? hero.GetComponent<Renderer>();
+            _activeBoss.Begin(
+                remoteHost,
+                remoteRend,
+                isLocal: false,
+                onLocalAction: null,
+                onRemoteHitReceived: dmg => {
+                    SendPacket(TrialEvent.BossDamageRequest, w => w.Write((ushort)Clamp(dmg, 1, 500)));
+                },
+                onRemoteAttackHitLocal: (dmg, sourcePos) => ApplyRemoteBossDamageToLocalHero(dmg, sourcePos));
+        }
+    }
+
+    private void ApplyRemoteBossDamageToLocalHero(int damage, Vector2 sourcePos) {
+        var hero = HeroController.SilentInstance;
+        if (!hero || IsLocalBoss || IsLocalRefilling || hero.cState.invulnerable || hero.cState.shadowDashing) return;
+        var side = hero.transform.position.x >= sourcePos.x
+            ? GlobalEnums.CollisionSide.left
+            : GlobalEnums.CollisionSide.right;
+        hero.TakeDamage(gameObject, side, Clamp(damage, 1, 2), 1);
+    }
+
+    private void EndLocalBossExpired() {
+        EndBossLocalInternal(broken: false);
+        SendPacket(TrialEvent.BossExpire, null);
+        StartCoroutine(BossExpiryRestoreRoutine());
+    }
+
+    private IEnumerator BossExpiryRestoreRoutine() {
+        _restoringFromBoss = true;
+        var hero = HeroController.SilentInstance;
+        if (hero) {
+            NativeFx.SpawnFocusBurst(hero.transform.position, 1.25f, 1.0f);
+            NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.58f, 1.16f);
+            var body = hero.GetComponent<Rigidbody2D>();
+            if (body) SetVelocity(body, new Vector2(0f, 8.5f));
+        }
+        yield return new WaitForSeconds(ExpiryRestoreSeconds);
+        _restoringFromBoss = false;
+    }
+
+    private void EndBossLocalInternal(bool broken) {
+        if (_activeBoss != null) {
+            _activeBoss.End(broken);
+            _activeBoss = null;
+        }
+        _bossOwner = 0;
+        SuppressBossRestrictedCharms(false);
+        if (_transport != null && _transport.IsHost && IsMatchActive) {
+            float delay = UnityEngine.Random.Range(TrialJarState.MinSpawnInterval, TrialJarState.MaxSpawnInterval);
+            _jarState.ScheduleNext(Time.unscaledTime, delay);
+        }
+    }
+
+    private void SuppressBossRestrictedCharms(bool suppress) {
+        var data = PlayerData.instance;
+        var hero = HeroController.SilentInstance;
+        if (data == null) return;
+
+        if (suppress && !_bossCharmsSuppressed) {
+            _bossCharmsSuppressed = true;
+            _savedThorns = data.equippedCharm_12;
+            _savedDreamshield = data.equippedCharm_38;
+            _savedWeaversong = data.equippedCharm_39;
+            _savedGrimmchild = data.equippedCharm_40;
+            _savedGlowingWomb = data.equippedCharm_22;
+
+            data.equippedCharm_12 = false;
+            data.equippedCharm_38 = false;
+            data.equippedCharm_39 = false;
+            data.equippedCharm_40 = false;
+            data.equippedCharm_22 = false;
+            hero?.CharmUpdate();
+        } else if (!suppress && _bossCharmsSuppressed) {
+            _bossCharmsSuppressed = false;
+            data.equippedCharm_12 = _savedThorns;
+            data.equippedCharm_38 = _savedDreamshield;
+            data.equippedCharm_39 = _savedWeaversong;
+            data.equippedCharm_40 = _savedGrimmchild;
+            data.equippedCharm_22 = _savedGlowingWomb;
+            hero?.CharmUpdate();
+        }
+    }
+
+    private void SpawnRemoteGroggyHurtbox(ushort partnerId) {
+        if (_remoteGroggyHurtbox) Destroy(_remoteGroggyHurtbox);
+        Transform remote = FindRemotePlayerTransform(partnerId);
+        if (!remote) return;
+
+        _remoteGroggyUntil = Time.unscaledTime + GroggySeconds;
+        _remoteGroggyHurtbox = new GameObject("TrialOfRivals GroggyHurtbox");
+        _remoteGroggyHurtbox.transform.SetParent(remote, false);
+        _remoteGroggyHurtbox.transform.localPosition = Vector3.zero;
+        _remoteGroggyHurtbox.layer = 11;
+
+        var col = _remoteGroggyHurtbox.AddComponent<BoxCollider2D>();
+        col.isTrigger = true;
+        col.size = new Vector2(1.4f, 1.8f);
+        var resp = _remoteGroggyHurtbox.AddComponent<GroggyHurtboxResponder>();
+        resp.OnBonusHit = () => {
+            if (_remoteGroggyHurtbox) {
+                Destroy(_remoteGroggyHurtbox);
+                _remoteGroggyHurtbox = null;
+            }
+            HeroController.SilentInstance?.AddMPCharge(11);
+            NativeFx.SpawnFocusBurst(remote.position, 1.15f, 1.0f);
+            NativeFx.PlaySfx(NativeFx.TryGetTakeHitClip(), 0.72f, 1.05f);
+            SendPacket(TrialEvent.GroggyBonusHit, null);
+        };
+    }
+
+    #endregion
+
+    #region Networking
+
+    private void SendPacket(TrialEvent ev, Action<BinaryWriter> writeBody) {
+        if (_transport == null || !_transport.IsConnected) return;
+        using var ms = new MemoryStream();
+        using (var w = new BinaryWriter(ms)) {
+            w.Write((byte)ev);
+            writeBody?.Invoke(w);
+        }
+        _transport.SendReliable((byte)HybridPacketId.TrialOfRivals, ms.ToArray());
+    }
+
+    private void Receive(ushort sender, byte[] payload) {
+        if (payload == null || payload.Length < 1) return;
+        using var ms = new MemoryStream(payload);
+        using var r = new BinaryReader(ms);
+        var ev = (TrialEvent)r.ReadByte();
+
+        switch (ev) {
+            case TrialEvent.OfferEntry: {
+                int stocks = ms.Position < ms.Length ? r.ReadByte() : 3;
+                if (!IsMatchActive) StartMatchTransition(stocks);
+                break;
+            }
+
+            case TrialEvent.StockSync: {
+                int stocks = r.ReadByte();
+                int hp = r.ReadByte();
+                _ = r.ReadByte(); // maxHp (unused in minimal diegetic HUD)
+                bool shockwave = r.ReadBoolean();
+                int prevHp = _remoteMasks;
+                _remoteMasks = hp;
+                _stocks.SetRemoteStocks(stocks);
+                _hud.RemoteStocks = stocks;
+                _hud.RemoteMasks = hp;
+                // Porcelain crack tap cue when opponent drops into 3~4 or 1~2 masks.
+                if (hp < prevHp && ((prevHp > 4 && hp <= 4) || (prevHp > 2 && hp <= 2 && hp > 0))) {
+                    NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.36f, hp <= 2 ? 1.62f : 1.42f);
+                }
+                if (shockwave) ApplyRemoteShockwaveKnockback(sender);
+                break;
+            }
+
+            case TrialEvent.JarSpawn: {
+                int jarId = r.ReadInt32();
+                float spawnX = r.ReadSingle();
+                SpawnJarVisual(jarId, spawnX);
+                break;
+            }
+
+            case TrialEvent.JarHitRequest: {
+                if (!_transport.IsHost) break;
+                int jarId = r.ReadInt32();
+                ProcessHostJarHit(jarId, sender);
+                break;
+            }
+
+            case TrialEvent.JarState: {
+                int jarId = r.ReadInt32();
+                byte rem = r.ReadByte();
+                if (_activeJar && _activeJar.JarId == jarId) {
+                    if (rem == 255) DespawnActiveJar();
+                    else _activeJar.ApplyHitsRemaining(rem);
+                }
+                break;
+            }
+
+            case TrialEvent.BossTransform: {
+                ushort ownerId = r.ReadUInt16();
+                var kind = (BrawlBossKind)r.ReadByte();
+                if (_activeJar) {
+                    _activeJar.Shatter(ownerId == _transport.LocalPlayerId);
+                    _activeJar = null;
+                }
+                StartBossTransform(ownerId, kind);
+                break;
+            }
+
+            case TrialEvent.BossAction: {
+                var slot = (BossAttackSlot)r.ReadByte();
+                float x = r.ReadSingle();
+                float y = r.ReadSingle();
+                float facing = r.ReadSingle();
+                if (!IsLocalBoss && _activeBoss != null && _activeBoss.IsActive) {
+                    _activeBoss.PlayRemoteAction(slot, new Vector2(x, y), facing);
+                }
+                break;
+            }
+
+            case TrialEvent.BossDamageRequest: {
+                int raw = r.ReadUInt16();
+                if (!IsLocalBoss) break;
+                int applied = _armorBucket.ApplyDamage(raw, Time.unscaledTime);
+                if (applied <= 0) break;
+                _activeBoss?.TriggerHitFlash();
+                SendPacket(TrialEvent.BossArmorSync, w => w.Write(_armorBucket.Ratio));
+
+                if (_armorBucket.IsBroken) {
+                    EndBossLocalInternal(broken: true);
+                    _groggyUntil = Time.unscaledTime + GroggySeconds;
+                    var hero = HeroController.SilentInstance;
+                    if (hero) {
+                        NativeFx.SpawnVoidBurst(hero.transform.position, 1.4f, 1.2f);
+                        NativeFx.PlaySfx(NativeFx.TryGetTakeHitClip(), 0.78f, 0.78f);
+                    }
+                    SendPacket(TrialEvent.BossBreak, null);
+                }
+                break;
+            }
+
+            case TrialEvent.BossArmorSync: {
+                _remoteArmorRatio = Clamp01(r.ReadSingle());
+                _activeBoss?.TriggerHitFlash();
+                break;
+            }
+
+            case TrialEvent.BossBreak: {
+                EndBossLocalInternal(broken: true);
+                // Reward the player who broke the boss armor with +33 Soul immediately.
+                var hero = HeroController.SilentInstance;
+                if (hero) {
+                    hero.AddMPCharge(33);
+                    NativeFx.SpawnFocusBurst(hero.transform.position, 1.25f, 1.2f);
+                    NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.75f, 1.15f);
+                }
+                SpawnRemoteGroggyHurtbox(sender);
+                break;
+            }
+
+            case TrialEvent.BossExpire: {
+                EndBossLocalInternal(broken: false);
+                ApplyRemoteShockwaveKnockback(sender);
+                break;
+            }
+
+            case TrialEvent.GroggyBonusHit: {
+                if (!IsLocalGroggy) break;
+                _groggyUntil = 0f; // Bonus 1-Hit ends groggy immediately.
+                var hero = HeroController.SilentInstance;
+                var data = PlayerData.instance;
+                if (hero && data != null) {
+                    NativeFx.PlaySfx(NativeFx.TryGetTakeHitClip(), 0.75f, 0.92f);
+                    if (data.health <= 1) {
+                        data.health = 0;
+                        HandleLocalStockDepleted(hero);
+                    } else {
+                        hero.TakeDamage(gameObject, GlobalEnums.CollisionSide.other, 1, 1);
+                    }
+                }
+                break;
+            }
+
+            case TrialEvent.MatchEnd: {
+                ushort winnerId = r.ReadUInt16();
+                StartCoroutine(MatchFinishRoutine(localWon: winnerId == _transport.LocalPlayerId));
+                break;
+            }
+
+            case TrialEvent.LeaveTrial: {
+                CleanupMatchState();
+                break;
+            }
+        }
+    }
+
+    private void ApplyRemoteShockwaveKnockback(ushort remoteId) {
+        var hero = HeroController.SilentInstance;
+        Transform remote = FindRemotePlayerTransform(remoteId);
+        if (!hero || !remote) return;
+        float dist = Vector2.Distance(hero.transform.position, remote.position);
+        if (dist > 8.5f) return;
+        var body = hero.GetComponent<Rigidbody2D>();
+        if (!body) return;
+        float dir = hero.transform.position.x >= remote.position.x ? 1f : -1f;
+        SetVelocity(body, new Vector2(dir * 14f, 6.5f));
+    }
+
+    #endregion
+
+    private Transform FindRemotePlayerTransform(ushort playerId) {
+        if (_transport is not EasyHKMPTransportAdapter adapter) return null;
+        var player = adapter.ClientManager.GetPlayer(playerId);
+        return player?.PlayerObject ? player.PlayerObject.transform : null;
+    }
+
+    private static void WarpToScene(string sceneName, string entryGate) {
+        var gm = GameManager.UnsafeInstance;
+        if (!gm) return;
+        gm.BeginSceneTransition(new GameManager.SceneLoadInfo {
+            SceneName = sceneName,
+            EntryGateName = entryGate,
+            HeroLeaveDirection = GlobalEnums.GatePosition.unknown,
+            EntryDelay = 0.25f,
+            WaitForSceneTransitionCameraFade = true,
+            Visualization = GameManager.SceneLoadVisualizations.Default,
+            AlwaysUnloadUnusedAssets = false
+        });
+    }
+
+    private void OnPartnerDisconnected(ushort _) {
+        if (IsMatchActive) CleanupMatchState();
+    }
+
+    private void UpdateRemoteKnightDamageAura() {
+        bool remoteIsBoss = _bossOwner != 0 && _bossOwner != _transport?.LocalPlayerId;
+        Transform remote = _transport != null ? FindRemotePlayerTransform(_transport.PartnerPlayerId) : null;
+        if (!remote || remoteIsBoss || _remoteMasks >= 5 || _remoteMasks <= 0) {
+            if (_remoteDamageAuraGo) _remoteDamageAuraGo.SetActive(false);
+            return;
+        }
+
+        if (!_remoteDamageAuraGo) {
+            var refBody = HeroController.SilentInstance?.GetComponent<Renderer>();
+            if (!refBody) return;
+            _remoteDamageAuraGo = new GameObject("TrialOfRivals RemoteDamageAura");
+            _remoteDamageAuraGo.transform.SetParent(remote, false);
+            _remoteDamageAuraGo.transform.localPosition = Vector3.zero;
+            _remoteDamageAuraFlare = new SoulFlare(_remoteDamageAuraGo, refBody);
+        } else if (_remoteDamageAuraGo.transform.parent != remote) {
+            _remoteDamageAuraGo.transform.SetParent(remote, false);
+            _remoteDamageAuraGo.transform.localPosition = Vector3.zero;
+        }
+
+        if (!_remoteDamageAuraGo.activeSelf) _remoteDamageAuraGo.SetActive(true);
+        _remoteDamageAuraFlare?.DrawKnightDamageAura(Vector3.zero, Time.time, _remoteMasks);
+    }
+
+    private void CleanupMatchState() {
+        IsMatchActive = false;
+        _pendingStartAfterWarp = false;
+        _refillingStock = false;
+        _restoringFromBoss = false;
+        _finishingMatch = false;
+        _localInRoarAnim = false;
+        _groggyUntil = 0f;
+        _remoteGroggyUntil = 0f;
+        _roarLockUntil = 0f;
+        EndBossLocalInternal(broken: false);
+        DespawnActiveJar();
+        if (_remoteGroggyHurtbox) {
+            Destroy(_remoteGroggyHurtbox);
+            _remoteGroggyHurtbox = null;
+        }
+        _remoteDamageAuraFlare?.Dispose();
+        _remoteDamageAuraFlare = null;
+        if (_remoteDamageAuraGo) {
+            Destroy(_remoteDamageAuraGo);
+            _remoteDamageAuraGo = null;
+        }
+        if (_hud) {
+            _hud.Active = false;
+            _hud.LocalBossLocked = false;
+        }
+        _loadout.Restore();
+    }
+
+    private static IEnumerator EmptyCoroutine() { yield break; }
+
+    private static Vector2 GetVelocity(Rigidbody2D body) {
+#if GAME_12620
+        return body.linearVelocity;
+#else
+        return body.velocity;
+#endif
+    }
+
+    private static void SetVelocity(Rigidbody2D body, Vector2 vel) {
+#if GAME_12620
+        body.linearVelocity = vel;
+#else
+        body.velocity = vel;
+#endif
+    }
+
+    private void OnDestroy() {
+        CleanupMatchState();
+        UnitySceneManager.activeSceneChanged -= OnSceneChanged;
+        if (_transport != null) _transport.OnPartnerDisconnected -= OnPartnerDisconnected;
+
+        On.HeroController.Die -= OnHeroDie;
+        On.HeroController.TakeDamage -= OnHeroTakeDamage;
+        On.PlayerData.TakeHealth -= OnTakeHealth;
+        On.HeroController.AddMPCharge -= OnAddMPCharge;
+        On.HeroController.CanAttack -= OnCanAttack;
+        On.HeroController.CanCast -= OnCanCast;
+        On.HeroController.CanFocus -= OnCanFocus;
+        On.HeroController.CanDash -= OnCanDash;
+        On.HeroController.CanBackDash -= OnCanBackDash;
+        On.HeroController.CanNailArt -= OnCanNailArt;
+        On.HeroController.CanNailCharge -= OnCanNailCharge;
+        On.HeroController.CanDreamNail -= OnCanDreamNail;
+        On.HeroController.Move -= OnMove;
+    }
+
+    private sealed class GroggyHurtboxResponder : MonoBehaviour, IHitResponder {
+        internal Action OnBonusHit;
+        private bool _consumed;
+
+        public void Hit(HitInstance hit) {
+            if (_consumed) return;
+            if (RemoteDownedHitbox.GetReviveHitDamage(hit, awakening: true) <= 0) return;
+            _consumed = true;
+            OnBonusHit?.Invoke();
+        }
+    }
+}

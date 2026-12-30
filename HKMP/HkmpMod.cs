@@ -88,7 +88,8 @@ internal class HkmpMod : Mod, IGlobalSettings<ModSettings>, ILocalSettings<ModSa
         return [
             ("GG_Sly", "Battle Scene/Sly Boss/Cyclone Tink"),
             ("Fungus1_04", "Cloak Corpse"),
-            ("GG_Sly", "Battle Scene/Sly Boss/S1")
+            ("GG_Sly", "Battle Scene/Sly Boss/S1"),
+            ("GG_Hornet_1", "Boss Holder/Hornet Boss 1")
         ];
     }
 

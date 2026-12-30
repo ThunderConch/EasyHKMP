@@ -495,6 +495,15 @@ internal class ConnectInterface {
 #endif
 
         y = CreatePageButton(y, CoopText.Pick("Use an IP address (advanced)", "IP 주소로 연결 (고급)"), _directPage);
+
+        if (EasyHKMP.HybridCoop.TrialOfRivals.TrialUnlockStore.IsUnlocked) {
+            var trialBtn = CreateButtonComponent(_homePage, y, InnerWidth,
+                CoopText.Pick("Trial of Rivals", "결투의 시련"),
+                OnTrialOfRivalsPressed);
+            trialBtn.SetTextColor(PanelStyle.PositiveColor);
+            y -= ButtonComponent.DefaultHeight + Spacing;
+        }
+
         _firstItems[_homePage] = _pageButtons[_hostPage];
         y += Spacing;
 
@@ -504,6 +513,20 @@ internal class ConnectInterface {
         y = CreateLine(_updateGroup, y);
         _updateButton = CreateButtonComponent(_updateGroup, y, InnerWidth, "", OnUpdatePressed);
         _updateButton.SetTextColor(PanelStyle.PositiveColor);
+    }
+
+    private void OnTrialOfRivalsPressed() {
+        var mgr = EasyHKMP.HybridCoop.Core.HybridCoopManager.Instance?.TrialOfRivals;
+        if (mgr != null && EasyHKMP.HybridCoop.Core.HybridCoopManager.Instance.Transport?.IsConnected == true) {
+            mgr.RequestEntry();
+            SetFeedbackText(PanelStyle.PositiveColor,
+                CoopText.Pick("Entering Trial of Rivals...", "결투의 시련으로 입장합니다..."), false);
+        } else {
+            EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.PendingMenuLaunch = true;
+            SetFeedbackText(PanelStyle.PositiveColor,
+                CoopText.Pick("Host or join a friend to begin Trial of Rivals.", "방을 만들거나 친구에게 합류하면 결투의 시련이 시작됩니다."), false);
+            ShowPage(_hostPage);
+        }
     }
 
     /// <summary>
