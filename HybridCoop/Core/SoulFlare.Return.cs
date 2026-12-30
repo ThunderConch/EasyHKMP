@@ -43,7 +43,66 @@ internal sealed class SoulReturn : MonoBehaviour {
     private void OnDestroy() => _flare?.Dispose();
 }
 
+// Plays on the rescuer's screen when defeating a partner's remote vanilla Shade:
+// a Void burst followed by 4 silky pure-white Soul ribbons soaring skyward toward the owner.
+internal sealed class SoulAscend : MonoBehaviour {
+    private const float Duration = 0.85f;
+    private SoulFlare _flare;
+    private Vector3 _origin;
+    private float _start;
+
+    internal static void Launch(Vector3 from, Renderer refBody) {
+        if (!refBody) return;
+        var go = new GameObject("HybridCoop Soul Ascend");
+        var ascend = go.AddComponent<SoulAscend>();
+        ascend._origin = from;
+        ascend._start = Time.time;
+        ascend._flare = new SoulFlare(go, refBody);
+        NativeFx.SpawnVoidBurst(from, 0.95f, 0.85f);
+        NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.72f, 1.04f);
+        NativeFx.PlaySfx(NativeFx.TryGetShadowDashClip(), 0.42f, 1.18f);
+        ascend.LateUpdate();
+    }
+
+    private void LateUpdate() {
+        float t = Clamp01((Time.time - _start) / Duration);
+        _flare.DrawSoulAscend(_origin, t, Time.time);
+        if (t >= 1f) Destroy(gameObject);
+    }
+
+    private void OnDestroy() => _flare?.Dispose();
+}
+
 internal sealed partial class SoulFlare {
+    internal void DrawSoulAscend(Vector3 origin, float t, float clock) {
+        BeginFrame();
+        float fade = 1f - SmoothStep(0.55f, 1f, t);
+        if (t < 0.45f) {
+            Impact(origin, t / 0.45f, 1.85f, Blue);
+        }
+
+        // 4 silky Soul strands spiraling upward into the air toward the distant owner.
+        float climb = SmoothStep(0f, 1f, t) * 11.5f;
+        for (int j = 0; j < 4; j++) {
+            var col = j % 2 == 0 ? Pearl : Blue;
+            float basePhase = j * (PI * 0.5f);
+            for (int i = 0; i <= 22; i++) {
+                float s = i / 22f;
+                float h = Max(0f, climb - s * 3.8f);
+                float a = basePhase + h * (j % 2 == 0 ? 0.55f : -0.48f) + clock * 3.4f;
+                float radius = (0.35f + 0.14f * h) * (1f - 0.35f * s);
+                var p = origin + new Vector3(Cos(a) * radius, h, -0.15f);
+                float env = Sin(PI * s) * fade;
+                float w = (j % 2 == 0 ? 0.085f : 0.055f) * (1f - s * 0.6f);
+                RibbonPoint(_light, p, Vector3.right * w, col, env * 0.86f, s, i);
+            }
+        }
+
+        Vector3 head = origin + Vector3.up * climb;
+        Glow(head, 1.15f, Blue, fade * 0.62f);
+        Glow(head, 0.52f, Pearl, fade * 0.92f);
+        Submit();
+    }
     internal void DrawSoulReturn(Vector3 from, Vector3 to, float t, float clock) {
         BeginFrame();
         from.z = to.z = Min(from.z, to.z) - 0.15f;

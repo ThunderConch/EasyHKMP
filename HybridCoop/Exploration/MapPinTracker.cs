@@ -50,9 +50,21 @@ namespace EasyHKMP.HybridCoop.Exploration
 
         public void UpdatePartnerShade(string scene, Vector3 pos, Vector2? mapPosition = null)
         {
+            if (string.IsNullOrEmpty(scene) || scene == "None")
+            {
+                ClearPartnerShade();
+                return;
+            }
             PartnerShadeScene = scene;
             PartnerShadePosition = pos;
             _shadeMapPosition = mapPosition;
+            UpdatePins();
+        }
+
+        internal void ClearPartnerShade()
+        {
+            PartnerShadeScene = null;
+            _shadeMapPosition = null;
             UpdatePins();
         }
 
