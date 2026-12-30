@@ -281,6 +281,7 @@ internal class UiManager : IUiManager {
 
     internal static UiManager Instance { get; private set; }
     private bool _soloConnectOverlayOpen;
+    private int _lastBackFrame = -1;
 
     public UiManager(ModSettings modSettings, NetClient netClient) {
         Instance = this;
@@ -337,6 +338,11 @@ internal class UiManager : IUiManager {
     private void OnSoloOverlayUpdate() {
         if (!_soloConnectOverlayOpen) return;
         if (IH != null && IH.pauseAllowed) IH.PreventPause();
+        // Skip Escape while typing inside an InputField (e.g. join code) so Escape only cancels typing.
+        var selected = EventSystem.current?.currentSelectedGameObject;
+        if (selected && selected.TryGetComponent<UnityEngine.UI.InputField>(out var inputField) && inputField.isFocused) {
+            return;
+        }
         if (Input.GetKeyDown(KeyCode.Escape)) {
             GoBackInMultiplayerMenu();
         }
@@ -501,6 +507,16 @@ internal class UiManager : IUiManager {
                 return;
             }
 
+            if (_soloConnectOverlayOpen || EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession) {
+                // Solo-signpost in-game overlay only supports HybridCoop rooms; never open Main Menu's
+                // save slot selector mid-gameplay (which would hide the overlay and softlock controls).
+                routerPort?.Close();
+                _connectInterface.ShowError(CoopText.Pick(
+                    "Trial of Rivals requires hosting via Steam Friends (HybridCoop).",
+                    "결투의 시련은 Steam 친구(HybridCoop) 방 만들기로만 열 수 있습니다."));
+                return;
+            }
+
             OpenSaveSlotSelection(saveSelected => {
                 if (!saveSelected) {
                     routerPort?.Close();
@@ -528,7 +544,14 @@ internal class UiManager : IUiManager {
         };
         _connectInterface.LobbyStartPressed += () => _hybridLobby?.TryStartGame();
 
-        _connectInterface.StartLocalCoop = () => StartLocalCoop?.Invoke();
+        _connectInterface.StartLocalCoop = () => {
+            if (_soloConnectOverlayOpen || EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession) {
+                return CoopText.Pick(
+                    "Local co-op is only available from the main menu.",
+                    "로컬 협동은 메인 메뉴에서만 시작할 수 있습니다.");
+            }
+            return StartLocalCoop?.Invoke();
+        };
         _connectInterface.ConnectButtonPressed += (address, port, username) => {
             RequestClientConnectEvent?.Invoke(address, port, username, false);
         };
@@ -885,6 +908,10 @@ internal class UiManager : IUiManager {
     /// Go back to the first page of the multiplayer menu, or to the main menu if that is open already.
     /// </summary>
     private void GoBackInMultiplayerMenu() {
+        // Prevent same-frame double invocation when both PanelFocus (Cancel) and OnSoloOverlayUpdate (Escape) fire.
+        if (_lastBackFrame == Time.frameCount) return;
+        _lastBackFrame = Time.frameCount;
+
         if (IsInHybridLobby) {
             LeaveHybridLobby();
             return;

@@ -76,7 +76,7 @@ internal sealed class SoulAscend : MonoBehaviour {
 internal sealed partial class SoulFlare {
     internal void DrawSoulAscend(Vector3 origin, float t, float clock) {
         BeginFrame();
-        float fade = 1f - SmoothStep(0.55f, 1f, t);
+        float fade = VfxMath.SoulAscendFade(t);
         if (t < 0.45f) {
             Impact(origin, t / 0.45f, 1.85f, Blue);
         }

@@ -254,6 +254,7 @@ internal class ClientManager : IClientManager {
         } else if (!enabled && _trialPvpOverrideActive) {
             _trialPvpOverrideActive = false;
             _serverSettings.IsPvpEnabled = _trialSavedPvpEnabled;
+            _trialSavedDamageHero.Clear();
             _playerManager.OnServerSettingsUpdated(true, false);
         }
     }
@@ -751,6 +752,7 @@ internal class ClientManager : IClientManager {
 
     /// <inheritdoc />
     public void Disconnect() {
+        _trialSavedDamageHero.Clear();
         if (_netClient.IsConnected) {
             // Send the server that we are disconnecting
             Logger.Info("Sending PlayerDisconnect packet");

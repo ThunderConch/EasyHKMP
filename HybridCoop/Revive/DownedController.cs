@@ -152,7 +152,8 @@ namespace EasyHKMP.HybridCoop.Revive
         private IEnumerator OnHeroDie(On.HeroController.orig_Die orig, HeroController self)
         {
             if (_allowVanillaDeath) return orig(self);
-            if (HybridCoopManager.Instance?.TrialOfRivals?.IsMatchActive == true) return orig(self);
+            var trial = HybridCoopManager.Instance?.TrialOfRivals;
+            if (trial != null && (trial.IsMatchActive || trial.IsPrepPhase)) return orig(self);
             if (IsProtected) return EmptyCoroutine();
             if (_encounterEnded || !HasPartnerInScene()) return orig(self);
 

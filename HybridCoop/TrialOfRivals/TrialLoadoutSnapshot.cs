@@ -103,6 +103,8 @@ internal sealed class TrialLoadoutSnapshot {
 
         data.hasCharm = true;
         data.hasSpell = true;
+        data.royalCharmState = Mathf.Max(data.royalCharmState, 4); // Void Heart so slot 36 is complete in early saves.
+        data.grimmChildLevel = Mathf.Max(data.grimmChildLevel, 4); // Mature Grimmchild so slot 40 is usable in early saves.
         data.overcharmed = false; // Clear overcharmed state on entry so PvP starts cleanly at 11 notches.
         data.brokenCharm_23 = false;
         data.brokenCharm_24 = false;

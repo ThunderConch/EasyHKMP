@@ -1850,8 +1850,8 @@ internal abstract class ServerManager : IServerManager {
                 Updater.IsNewer(Version.String, clientInfo.ModVersion)
                     ? $"The host has a newer version ({Version.String}, you: {clientInfo.ModVersion}).\n" +
                       (Updater.IsNewer(Updater.FirstVersion, clientInfo.ModVersion)
-                          ? "Get it from github.com/Connor-Kasper/EasyHKMP"
-                          : "Update in the multiplayer menu, or get it from github.com/Connor-Kasper/EasyHKMP")
+                          ? "Get it from github.com/ThunderConch/EasyHKMP"
+                          : "Update in the multiplayer menu, or get it from github.com/ThunderConch/EasyHKMP")
                     : Updater.IsNewer(clientInfo.ModVersion, Version.String)
                         ? $"The host has an older version ({Version.String}, you: {clientInfo.ModVersion}).\n" +
                           "Ask them to update in their multiplayer menu."

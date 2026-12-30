@@ -134,8 +134,12 @@ internal class EmoteManager {
         }
     }
 
+    private const float HoldToOpenSeconds = 0.22f;
+    private float _holdTime;
+
     /// <summary>
-    /// Open the wheel while the key is held, and show the chosen emote when it is released.
+    /// Open the wheel while the key is held (>= 0.22s so short G taps for Carry/Boss Summon never flash the wheel),
+    /// and show the chosen emote when it is released.
     /// </summary>
     private void UpdateWheel() {
         var wheel = UiManager.EmoteWheel;
@@ -143,6 +147,7 @@ internal class EmoteManager {
 
         if (!isHeld) {
             _isDone = false;
+            _holdTime = 0f;
         }
 
         if (!wheel.IsOpen && !isHeld) {
@@ -150,13 +155,17 @@ internal class EmoteManager {
         }
 
         if (!((Ui.Chat.ChatBox) UiManager.InternalChatBox).CanUseKeys || _isBlocked.Invoke()) {
+            _holdTime = 0f;
             wheel.Close();
             return;
         }
 
         if (!wheel.IsOpen) {
             if (!_isDone) {
-                wheel.Open();
+                _holdTime += Time.unscaledDeltaTime;
+                if (_holdTime >= HoldToOpenSeconds) {
+                    wheel.Open();
+                }
             }
 
             return;

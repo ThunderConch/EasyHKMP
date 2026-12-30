@@ -6,6 +6,6 @@
     <NoWarn>CS0067;CS0649;CS8632</NoWarn>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../HybridCoop/Exploration/BenchVisit.cs;../../HybridCoop/Core/IHybridTransport.cs;../../HybridCoop/Core/HybridPacketRouter.cs;../../HybridCoop/Core/HybridReadyLobby.cs;../../HybridCoop/Core/CoopInput.cs;../../HybridCoop/Exploration/CarryController.cs;../../HybridCoop/BossInstance/BossSummonManager.cs;../../HybridCoop/BossInstance/BossAggroEvaluator.cs;../../HybridCoop/TrialOfRivals/TrialProtocol.cs" />
+    <Compile Include="../../HybridCoop/Exploration/BenchVisit.cs;../../HybridCoop/Core/IHybridTransport.cs;../../HybridCoop/Core/HybridPacketRouter.cs;../../HybridCoop/Core/HybridReadyLobby.cs;../../HybridCoop/Core/CoopInput.cs;../../HybridCoop/Core/VfxMath.cs;../../HybridCoop/Exploration/CarryController.cs;../../HybridCoop/BossInstance/BossSummonManager.cs;../../HybridCoop/BossInstance/BossAggroEvaluator.cs;../../HybridCoop/TrialOfRivals/TrialProtocol.cs" />
   </ItemGroup>
 </Project>

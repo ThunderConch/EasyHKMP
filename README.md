@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/EasyHKMP.zip"><img src="docs/images/download.png" alt="Download EasyHKMP.zip" width="260"></a>
+  <a href="https://github.com/ThunderConch/EasyHKMP/releases/latest/download/EasyHKMP.zip"><img src="docs/images/download.png" alt="Download EasyHKMP.zip" width="260"></a>
 </p>
 
 <p align="center">
@@ -21,7 +21,7 @@
 
 ```
 wanna play Hollow Knight together? there's a mod where we fight the same bosses
-https://github.com/Connor-Kasper/EasyHKMP
+https://github.com/ThunderConch/EasyHKMP
 we both need it, on pc or steam deck (steam version). install it, then Start Multiplayer > Join a Steam friend
 ```
 
@@ -34,7 +34,7 @@ we both need it, on pc or steam deck (steam version). install it, then Start Mul
 
 | 1. Install | 2. Host | 3. Join |
 | --- | --- | --- |
-| [Download the zip](https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/EasyHKMP.zip), right-click it and choose **Extract All**, then double-click **Install**. Windows warns you because the installer isn't signed: click **More info**, then **Run anyway**. It copies your saves first.<br>**Steam Deck, Linux or Mac?** [Steam Deck / Linux](#steam-deck-and-linux) · [Mac](#mac). | **Start Multiplayer > Host a game > My Steam friends**, then pick a save. Starting fresh? Pick an empty slot. Both beaten the game already? Set **Saves** to **Own files** and you each keep your own. | Your friend presses **Start Multiplayer > Join a Steam friend**, or types your join code. |
+| [Download the zip](https://github.com/ThunderConch/EasyHKMP/releases/latest/download/EasyHKMP.zip), right-click it and choose **Extract All**, then double-click **Install**. Windows warns you because the installer isn't signed: click **More info**, then **Run anyway**. It copies your saves first.<br>**Steam Deck, Linux or Mac?** [Steam Deck / Linux](#steam-deck-and-linux) · [Mac](#mac). | **Start Multiplayer > Host a game > My Steam friends**, then pick a save. Starting fresh? Pick an empty slot. Both beaten the game already? Set **Saves** to **Own files** and you each keep your own. | Your friend presses **Start Multiplayer > Join a Steam friend**, or types your join code. |
 
 Everyone who plays needs Easy HKMP. There's a message for your friend at the top of this page.
 
@@ -103,7 +103,7 @@ In the pause menu, the host can invite, kick, or let friends change the rules.
 
 ## Installing
 
-1. **[Download EasyHKMP.zip](https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/EasyHKMP.zip)**
+1. **[Download EasyHKMP.zip](https://github.com/ThunderConch/EasyHKMP/releases/latest/download/EasyHKMP.zip)**
 2. Right-click the zip and choose **Extract All**.
 3. In the extracted folder, double-click **Install** and follow the window.
 
@@ -125,14 +125,14 @@ see where it is. If the installer doesn't work for you at all, use the [manual i
 ### Steam Deck and Linux
 
 1. On a Steam Deck, hold the power button and choose **Switch to Desktop**.
-2. Download **[EasyHKMP-Linux.desktop](https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/EasyHKMP-Linux.desktop)**
+2. Download **[EasyHKMP-Linux.desktop](https://github.com/ThunderConch/EasyHKMP/releases/latest/download/EasyHKMP-Linux.desktop)**
    and double-click it. If Firefox saved it with `.download` at the end of its name, rename it and remove that part first.
 3. When it says it's done, go back to Gaming Mode and start the game.
 
 You can also open the terminal (on a Steam Deck it's called **Konsole**), paste this line and press Enter. It does the same:
 
 ```
-curl -fsSL https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/install-linux.sh | bash
+curl -fsSL https://github.com/ThunderConch/EasyHKMP/releases/latest/download/install-linux.sh | bash
 ```
 
 You don't need a password or launch options. It finds the game by itself, also on an SD card, and it copies your saves to
@@ -142,7 +142,7 @@ Run it again if you change the **Compatibility** setting of the game in Steam, b
 the game need different files. People on Windows, Linux and Steam Deck can all play together.
 
 **This part is new.** Somebody has installed it on a real Steam Deck and the game starts with it. If it doesn't work for you,
-[tell me](https://github.com/Connor-Kasper/EasyHKMP/issues) what it said.
+[tell me](https://github.com/ThunderConch/EasyHKMP/issues) what it said.
 
 ### Mac
 
@@ -150,7 +150,7 @@ the game need different files. People on Windows, Linux and Steam Deck can all p
 2. Paste this line and press Enter:
 
    ```
-   curl -fsSL https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/install-mac.sh | bash
+   curl -fsSL https://github.com/ThunderConch/EasyHKMP/releases/latest/download/install-mac.sh | bash
    ```
 3. When it says it's done, start Hollow Knight from Steam.
 
@@ -161,7 +161,7 @@ If macOS refuses to change files inside Hollow Knight, open **System Settings > 
 turn on **Terminal**, reopen Terminal and run the line again.
 
 **This part is new.** The installer is tested on a Mac, but nobody has told me yet how the game plays there. If something doesn't work,
-[tell me](https://github.com/Connor-Kasper/EasyHKMP/issues) what it said.
+[tell me](https://github.com/ThunderConch/EasyHKMP/issues) what it said.
 
 ### Microsoft Store and Xbox app
 
@@ -177,7 +177,7 @@ let your friends in, and it closes that again when you stop. If your router does
 firewall, press Allow. Your IP address is in the code, so only give it to friends.
 
 **This part is new**, and nobody has tried it on the real Microsoft Store version yet. If it doesn't work for you,
-[tell me](https://github.com/Connor-Kasper/EasyHKMP/issues) what it said.
+[tell me](https://github.com/ThunderConch/EasyHKMP/issues) what it said.
 
 ### Manual install
 
@@ -187,7 +187,7 @@ For when the installer doesn't work, or if you'd rather copy the files yourself.
 2. In Steam, right-click Hollow Knight and choose **Manage > Browse local files**, then open `hollow_knight_Data`, then `Managed`.
 3. Get the Modding API from [its own page](https://github.com/hk-modding/api/releases): **1.5.12620-78** for the newest Hollow Knight (1.5.12620),
    or **1.5.78.11833-77** for 1.5.78.11833. Extract it, copy all the files into `Managed` and say yes to replacing files.
-4. Download **[EasyHKMP-manual.zip](https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/EasyHKMP-manual.zip)**, extract it, and open the
+4. Download **[EasyHKMP-manual.zip](https://github.com/ThunderConch/EasyHKMP/releases/latest/download/EasyHKMP-manual.zip)**, extract it, and open the
    folder with your version of the game. Copy the `HKMP` folder from there into `Managed/Mods`. If there is no `Mods` folder yet, make one.
 5. Start the game. It worked if there is a **Start Multiplayer** button in the main menu.
 
@@ -234,7 +234,7 @@ No. An add-on that only one of you has is off while you play together.
 
 The mod keeps up to 10 copies of each save slot from before you played it, and the installer makes one too. The README in the zip
 says how to put one back. Those steps are for the Steam version. With the Microsoft Store version, keep the copies and
-[ask me](https://github.com/Connor-Kasper/EasyHKMP/issues).
+[ask me](https://github.com/ThunderConch/EasyHKMP/issues).
 </details>
 
 <details>
@@ -270,7 +270,7 @@ Run the installer again.
 <summary><b>Does the mod send anything about me?</b></summary>
 
 No. It asks GitHub for the newest version when the game starts, and it counts how many people play: it downloads a
-[tiny text file](https://github.com/Connor-Kasper/EasyHKMP/releases/tag/player-count) from GitHub once per player, and one more on
+[tiny text file](https://github.com/ThunderConch/EasyHKMP/releases/tag/player-count) from GitHub once per player, and one more on
 each day you host or join a game. I only see how often the files were downloaded, not your name, your Steam account or anything else about
 you. To turn the counting off, set **Count Me** to Off under Options > Mods > HKMP Options > Your Settings.
 </details>
@@ -284,7 +284,7 @@ the mod. Names are up to the host, under Game Rules.
 
 ## Something broke?
 
-This is an early version, so things will. **[Open an issue](https://github.com/Connor-Kasper/EasyHKMP/issues)** and say which room
+This is an early version, so things will. **[Open an issue](https://github.com/ThunderConch/EasyHKMP/issues)** and say which room
 or boss it was, and who hosted.
 
 ## Credits

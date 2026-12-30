@@ -80,4 +80,25 @@
 ---
 
 ## 3. 리뷰어 자동 누적 영역 (Round 6+)
-*(리뷰어 에이전트 재감사 중 새롭게 도출되는 기획적 선택 사항은 아래에 `D-11+` 번호로 자동 추가됩니다.)*
+
+### `D-11` `HKMP/Util/UserCount.cs` 플레이어 수 텔레메트리 방향
+- **배경**: 업스트림 EasyHKMP에서 내려온 `HKMP/Util/UserCount.cs:23`가 현재 `Connor-Kasper/EasyHKMP/releases/download/player-count/`로 핑을 보냅니다.
+- **선택지**:
+  - **A안 (추천)**: `ThunderConch/EasyHKMP` 포크에서는 `CountMe` 기본값을 `false`로 비활성화하거나 텔레메트리 제거.
+  - **B안**: `ThunderConch/EasyHKMP` 저장소의 자체 `player-count` 태그로 이전.
+- **결정**: `[ ] A안` / `[ ] B안`
+
+### `D-12` 솔로 표지판(`Trial-Only`) 결투 퇴장 후 연결 유지 vs 자동 해제
+- **배경**: 현재 퇴장 석판으로 `Room_Colosseum_01`에 복귀하면 재도전이 편하도록 연결을 유지하되(`IsTrialOnlySession` 유지), `CoopSaveManager`/`ItemFlagSyncManager`/`ShopSyncHooks`/`NpcVoteManager`를 모두 격리해 솔로 세이브를 보호합니다.
+- **선택지**:
+  - **A안 (추천)**: 현행 유지 (연결 유지 + 솔로 상점/NPC/세이브 완전 격리, 원할 때 일시정지에서 연결 해제).
+  - **B안**: `Trial-Only` 세션은 퇴장 석판을 쳐서 복귀 완료하는 즉시 자동 연결 해제.
+- **결정**: `[ ] A안` / `[ ] B안`
+
+### `D-13` 공개 출시 전 버전 넘버링 · `README.md` 전면 개편 · 코드 서명
+- **배경**: 현재 `feat/shade-revive`와 `feat/trial-of-rivals` 모두 `Version.String`이 `3.0.0-easy24-hybrid13`(프로토콜만 `shade-6` vs `trial-8` 분리)이며, 루트 `README.md`는 링크만 `ThunderConch`로 통일된 업스트림 구조입니다.
+- **결정 필요**:
+  1. 공개 출시 시 버전 문자열 분기(예: `hybrid14` / `trial1`) 여부.
+  2. 루트 `README.md`를 HybridCoop·그림자 부활·결투의 시련·1-Click 설치기 중심 한글/영문 문서로 전면 개편할지 여부.
+  3. Windows SmartScreen / macOS Gatekeeper 대응을 위해 코드 서명을 적용할지, 릴리스 노트 안내로 갈지.
+- **결정**: `[ ] 1-버전 분기` / `[ ] 2-README 개편` / `[ ] 3-서명 없이 안내`

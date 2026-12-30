@@ -254,6 +254,11 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         if (_loadout.NeedsDeferredRestore && PlayerData.instance != null) {
             _loadout.Restore();
         }
+        if (to.name != ArenaScene) {
+            // Only clear captured Colosseum wave FSMs once we have actually left the arena scene,
+            // so RecoverFailedArenaExit() always retains them if an exit warp fails or times out!
+            _disabledWaveFsms.Clear();
+        }
         if (to.name == ArenaScene && _pendingStartAfterWarp) {
             _pendingStartAfterWarp = false;
             _beginArenaCoroutine = StartCoroutine(BeginPrepInArenaRoutine());
@@ -464,9 +469,13 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
             // Both rivals begin every round at 0 Soul (fair neutral start), while Overcharming from the bench is allowed!
             hero.ClearMPSendEvents();
             if (data.equippedCharm_27) {
+                // Joni's Blessing: 1 white mask + (joniHealthBlue - 1) blue masks = exact joniHealthBlue total.
                 data.health = 1;
-                data.healthBlue = Max(1, data.joniHealthBlue);
-                EventRegister.SendEvent("UPDATE BLUE HEALTH");
+                data.healthBlue = 0;
+                int blueCount = Max(0, Max(1, data.joniHealthBlue) - 1);
+                for (int i = 0; i < blueCount; i++) {
+                    EventRegister.SendEvent("ADD BLUE HEALTH");
+                }
             } else {
                 hero.MaxHealth();
             }
@@ -596,9 +605,14 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         // Offer accept / timeout handling
         if (_incomingOffer || _outgoingOffer) {
             if (now >= _offerExpiresAt) {
+                if (_incomingOffer) PendingMenuLaunch = false;
                 _incomingOffer = false;
                 _outgoingOffer = false;
                 _hud.PrepPrompt = null;
+            } else if (_incomingOffer && PendingMenuLaunch && CanStartTransition() && IsSceneSettled()) {
+                // Guest received OfferEntry while still loading -> auto-accept as soon as scene settles!
+                PendingMenuLaunch = false;
+                AcceptIncomingOffer();
             } else if (_incomingOffer && Input.GetKeyDown(KeyCode.F)) {
                 AcceptIncomingOffer();
             }
@@ -835,7 +849,8 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         }
 
         bool isJoni = data != null && data.equippedCharm_27;
-        int targetMasks = GetTargetRefillMasks(data);
+        int totalMasks = GetTargetRefillMasks(data);
+        int refillSteps = isJoni ? Max(1, totalMasks - 1) : totalMasks;
         if (data != null) {
             if (isJoni) {
                 data.health = 1;
@@ -844,21 +859,21 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
                 data.health = 0;
             }
         }
-        float stepWait = RefillDuration / Max(1, targetMasks);
+        float stepWait = RefillDuration / Max(1, refillSteps);
 
-        for (int i = 1; i <= targetMasks; i++) {
+        for (int i = 1; i <= refillSteps; i++) {
             if (hero) {
                 if (body) {
                     body.position = hoverPos;
                     SetVelocity(body, Vector2.zero);
                 }
                 if (isJoni && data != null) {
-                    // ADD BLUE HEALTH increments data.healthBlue internally; never pre-assign data.healthBlue = i.
+                    // ADD BLUE HEALTH increments data.healthBlue internally; 1 white + (total-1) blue = exact joniHealthBlue.
                     EventRegister.SendEvent("ADD BLUE HEALTH");
                 } else {
                     hero.AddHealth(1);
                 }
-                float pitch = Lerp(0.92f, 1.44f, (i - 1f) / Max(1, targetMasks - 1));
+                float pitch = Lerp(0.92f, 1.44f, (i - 1f) / Max(1, refillSteps - 1));
                 NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.44f, pitch);
             }
             SyncLocalStockHud(force: true, shockwave: false);
@@ -1595,9 +1610,8 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
             }
 
             case TrialEvent.MatchAbort: {
-                if ((!IsMatchActive && !IsPrepPhase) || sender != _transport.PartnerPlayerId) break;
+                if (!IsMatchActive || sender != _transport.PartnerPlayerId) break;
                 if (ms.Position + 4 <= ms.Length && r.ReadUInt32() != _matchGen) break;
-                if (IsPrepPhase) break;
                 _awaitingHostMatchEnd = false;
                 if (UnitySceneManager.GetActiveScene().name == ArenaScene) {
                     ReturnToPrepForRematch();
@@ -1759,9 +1773,10 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         }
 
         // End any active Boss transform (and restore remote PvP body damage suppression) BEFORE restoring PvP override.
+        // Do NOT clear _disabledWaveFsms here because ReturnToOriginScene() calls CleanupMatchState() before
+        // ReturnToOriginRoutine() runs; _disabledWaveFsms is cleared on leaving ArenaScene or after wave restore.
         try { EndBossLocalInternal(broken: false); } catch { }
         try { DespawnActiveJar(); } catch { }
-        _disabledWaveFsms.Clear();
         _groggyBonusAwarded = false;
 
         SetTrialUiSuppression(false);
