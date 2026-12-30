@@ -148,6 +148,43 @@ internal static class NativeFx {
     internal static void PlayHopSfx() =>
         PlaySfx(TryGetWallJumpClip() ?? TryGetDashClip(), 0.44f, 1.14f);
 
+    // Clones only the hand-drawn tk2dSprite & tk2dSpriteAnimator from Hollow Knight's real
+    // SceneManager.hollowShadeObject prefab—zero stray FSMs, colliders or damage components.
+    internal static Transform AttachVanillaShadeVisual(Transform parent, Renderer refBody) {
+        try {
+            var sm = GameManager.UnsafeInstance ? GameManager.UnsafeInstance.sm : null;
+            var prefab = sm ? sm.hollowShadeObject : null;
+            if (!prefab) return null;
+
+            var srcSprite = prefab.GetComponent<tk2dSprite>();
+            if (!srcSprite || !srcSprite.Collection) return null;
+
+            var visual = new GameObject("Vanilla Shade Visual");
+            visual.transform.SetParent(parent, false);
+            visual.transform.localPosition = Vector3.zero;
+            visual.transform.localScale = prefab.transform.localScale;
+
+            var sprite = tk2dSprite.AddComponent(visual, srcSprite.Collection, srcSprite.spriteId);
+            if (sprite.TryGetComponent<Renderer>(out var rend) && refBody) {
+                rend.sortingLayerID = refBody.sortingLayerID;
+                rend.sortingOrder = refBody.sortingOrder + 7;
+            }
+
+            var srcAnim = prefab.GetComponent<tk2dSpriteAnimator>();
+            if (srcAnim && srcAnim.Library) {
+                var anim = visual.AddComponent<tk2dSpriteAnimator>();
+                anim.Library = srcAnim.Library;
+                anim.DefaultClipId = srcAnim.DefaultClipId;
+                var clip = anim.GetClipByName("Idle") ?? anim.GetClipByName("Fly") ?? anim.DefaultClip;
+                if (clip != null) anim.Play(clip);
+            }
+
+            return visual.transform;
+        } catch {
+            return null;
+        }
+    }
+
     internal static AudioClip TryGetFocusHealClip() {
         try {
             var hero = HeroController.SilentInstance;

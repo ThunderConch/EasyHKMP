@@ -141,7 +141,7 @@ internal sealed partial class SoulFlare {
     }
 
     internal void DrawShade(Vector3 pos, Vector3 shellPos, float clock, float windup, float hitFlash,
-        int remaining, int maxHits, float facing, bool enraged = false) {
+        int remaining, int maxHits, float facing, bool enraged = false, bool hasVanillaVisual = false) {
         BeginFrame();
         pos.z = Min(pos.z, shellPos.z) - 0.12f;
 
@@ -158,43 +158,48 @@ internal sealed partial class SoulFlare {
             }
         }
 
-        // Flowing Void cloak wisps drifting down from the hovering Shade.
-        for (int j = 0; j < 3; j++) {
-            float xOff = (j - 1) * 0.18f;
-            for (int i = 0; i <= 12; i++) {
-                float s = i / 12f;
-                float sway = Sin(clock * 4.2f - s * 4.5f + j * 1.3f) * (0.14f + 0.12f * s);
-                var p = pos + new Vector3(xOff + sway, -0.15f - s * 1.05f, 0f);
-                float w = (0.28f - 0.05f * Abs(j - 1)) * (1f - s * 0.78f);
-                RibbonPoint(_ink, p, Vector3.right * w, Ink, (1f - s * 0.75f) * 0.92f, s, i);
-            }
-        }
-
-        // Core Void head + twin Void horns silhouette (deeper Void aura at 4+ downs).
+        // Deeper Void aura & dark wisps when enraged (4+ boss downs), even over the vanilla Shade sprite.
         if (enraged) {
-            float auraPulse = 1.28f + 0.16f * Sin(clock * 6.5f);
-            Glow(pos, auraPulse, Ink, 0.78f);
+            float auraPulse = 1.32f + 0.16f * Sin(clock * 6.5f);
+            Glow(pos, auraPulse, Ink, 0.72f);
             for (int k = 0; k < 4; k++) {
                 float a = clock * 2.2f + k * (PI * 0.5f);
-                Streak(pos + Dir(a) * 0.35f, a + 0.8f, 0.72f, 0.11f, Ink, 0.68f);
+                Streak(pos + Dir(a) * 0.38f, a + 0.8f, 0.75f, 0.11f, Ink, 0.65f);
             }
         }
-        Glow(pos + Vector3.up * 0.05f, enraged ? 0.98f : 0.88f, Ink, 0.96f);
-        Glow(pos + Vector3.up * 0.08f, 0.62f, Ink, 0.98f);
-        Streak(pos + new Vector3(-0.22f, 0.25f, 0f), PI * 0.5f + 0.34f, enraged ? 0.72f : 0.62f, 0.16f, Ink, 0.95f);
-        Streak(pos + new Vector3(0.22f, 0.25f, 0f), PI * 0.5f - 0.34f, enraged ? 0.72f : 0.62f, 0.16f, Ink, 0.95f);
 
-        // Luminous Hollow Knight Shade eyes (glowing pure white, fiercer when enraged or winding up).
-        float eyeBoost = (enraged ? 1.38f : 1f) + windup * 0.65f;
-        float eyeShift = facing * 0.12f;
-        Vector3 leftEye = pos + new Vector3(eyeShift - 0.13f, 0.08f, 0f);
-        Vector3 rightEye = pos + new Vector3(eyeShift + 0.13f, 0.08f, 0f);
-        if (enraged) {
-            Glow(leftEye, 0.22f * eyeBoost, Blue, 0.62f, 1.35f);
-            Glow(rightEye, 0.22f * eyeBoost, Blue, 0.62f, 1.35f);
+        if (!hasVanillaVisual) {
+            // Procedural Ink & Soul fallback silhouette if the vanilla Shade prefab wasn't loaded.
+            for (int j = 0; j < 3; j++) {
+                float xOff = (j - 1) * 0.18f;
+                for (int i = 0; i <= 12; i++) {
+                    float s = i / 12f;
+                    float sway = Sin(clock * 4.2f - s * 4.5f + j * 1.3f) * (0.14f + 0.12f * s);
+                    var p = pos + new Vector3(xOff + sway, -0.15f - s * 1.05f, 0f);
+                    float w = (0.28f - 0.05f * Abs(j - 1)) * (1f - s * 0.78f);
+                    RibbonPoint(_ink, p, Vector3.right * w, Ink, (1f - s * 0.75f) * 0.92f, s, i);
+                }
+            }
+
+            Glow(pos + Vector3.up * 0.05f, enraged ? 0.98f : 0.88f, Ink, 0.96f);
+            Glow(pos + Vector3.up * 0.08f, 0.62f, Ink, 0.98f);
+            Streak(pos + new Vector3(-0.22f, 0.25f, 0f), PI * 0.5f + 0.34f, enraged ? 0.72f : 0.62f, 0.16f, Ink, 0.95f);
+            Streak(pos + new Vector3(0.22f, 0.25f, 0f), PI * 0.5f - 0.34f, enraged ? 0.72f : 0.62f, 0.16f, Ink, 0.95f);
         }
-        Glow(leftEye, 0.11f * eyeBoost, Pearl, 0.98f, 1.35f);
-        Glow(rightEye, 0.11f * eyeBoost, Pearl, 0.98f, 1.35f);
+
+        // Luminous eye accent (always drawn on fallback; drawn as an intense gleam when enraged on vanilla sprite).
+        if (!hasVanillaVisual || enraged) {
+            float eyeBoost = (enraged ? 1.38f : 1f) + windup * 0.65f;
+            float eyeShift = facing * 0.12f;
+            Vector3 leftEye = pos + new Vector3(eyeShift - 0.13f, 0.08f, 0f);
+            Vector3 rightEye = pos + new Vector3(eyeShift + 0.13f, 0.08f, 0f);
+            if (enraged) {
+                Glow(leftEye, 0.22f * eyeBoost, Blue, 0.62f, 1.35f);
+                Glow(rightEye, 0.22f * eyeBoost, Blue, 0.62f, 1.35f);
+            }
+            Glow(leftEye, 0.11f * eyeBoost, Pearl, enraged ? 0.95f : 0.98f, 1.35f);
+            Glow(rightEye, 0.11f * eyeBoost, Pearl, enraged ? 0.95f : 0.98f, 1.35f);
+        }
 
         // Subtle pale Soul aura around the Shade during melee windup or hit flash.
         if (windup > 0.05f) {

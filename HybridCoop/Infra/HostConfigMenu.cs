@@ -13,7 +13,7 @@ namespace EasyHKMP.HybridCoop.Infra
         public float BossHpMultiplier = 1.5f;        // 1.0x ~ 3.0x
         public float BossSoulGainMultiplier = 1.0f;  // 0.5x ~ 1.5x
         public bool AllowUnvisitedBenchWarp = false; // 미방문 벤치 워프 허용 (기본 꺼짐: 시퀀스 브레이크 방지)
-        public bool AllowFieldRevive = false;        // 일반 필드 빈사 구출 허용 (같은 방에 동료가 있을 때만)
+        public bool AllowFieldRevive = true;         // 일반 필드 빈사 구출 허용 (기본 켜짐: 같은 방에 동료가 있을 때)
         public KeyCode WarpKey = KeyCode.V;          // 1.2초 홀드 파트너 워프
         public KeyCode AcceptKey = KeyCode.Y;        // 합류 / NPC 투표 수락
         public KeyCode DeclineKey = KeyCode.N;       // 합류 / NPC 투표 거절
@@ -51,7 +51,7 @@ namespace EasyHKMP.HybridCoop.Infra
         private float _remoteHp = 1.5f;
         private float _remoteSoul = 1f;
         private bool _remoteUnvisitedWarp;
-        private bool _remoteFieldRevive;
+        private bool _remoteFieldRevive = true;
         private bool _visible;
 
         internal float BossHpMultiplier => _transport.IsHost ? _config.BossHpMultiplier : _remoteHp;
@@ -173,7 +173,7 @@ namespace EasyHKMP.HybridCoop.Infra
             _remoteHp = 1.5f;
             _remoteSoul = 1f;
             _remoteUnvisitedWarp = false;
-            _remoteFieldRevive = false;
+            _remoteFieldRevive = true;
         }
 
         private void OnDestroy()

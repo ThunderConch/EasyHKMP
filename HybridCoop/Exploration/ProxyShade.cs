@@ -17,6 +17,8 @@ internal sealed class ProxyShade : MonoBehaviour, IHitResponder {
 
     private string _scene;
     private Renderer _refBody;
+    private Transform _visual;
+    private Vector3 _baseVisualScale = Vector3.one;
     private SoulFlare _flare;
     private Action<string> _onDefeated;
     private int _hp = MaxHp;
@@ -45,6 +47,8 @@ internal sealed class ProxyShade : MonoBehaviour, IHitResponder {
         col.isTrigger = true;
         col.size = new Vector2(1.25f, 1.45f);
         shade._flare = new SoulFlare(go, refBody);
+        shade._visual = NativeFx.AttachVanillaShadeVisual(go.transform, refBody);
+        if (shade._visual) shade._baseVisualScale = shade._visual.localScale;
         return shade;
     }
 
@@ -92,9 +96,13 @@ internal sealed class ProxyShade : MonoBehaviour, IHitResponder {
         }
 
         transform.position += (Vector3)(_velocity * dt);
+        if (_visual) {
+            float sx = -Sign(_facing) * Abs(_baseVisualScale.x);
+            _visual.localScale = new Vector3(sx, _baseVisualScale.y, _baseVisualScale.z);
+        }
         float windupNorm = _windup > 0f ? Clamp01(1f - _windup / 0.44f) : 0f;
         _flare.DrawShade(transform.position, transform.position, clock, windupNorm, _hitFlash,
-            _hp, MaxHp, _facing, enraged: false);
+            _hp, MaxHp, _facing, enraged: false, hasVanillaVisual: _visual != null);
     }
 
     private void PerformMeleeLunge(Vector3 toHero, HeroController hero) {

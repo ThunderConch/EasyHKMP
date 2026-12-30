@@ -12,11 +12,15 @@ namespace EasyHKMP.HybridCoop.Revive;
 internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
     private const float HitCooldown = 0.2f;
     private const int EnemiesLayer = 11;
+    private const float DeathMotionDelay = 0.8f;
+    private const float EmergeDuration = 0.45f;
 
     private ushort _partnerId;
     private HybridPacketRouter _router;
     private Transform _shell;
     private Renderer _refBody;
+    private Transform _visual;
+    private Vector3 _baseVisualScale = Vector3.one;
     private SoulFlare _flare;
     private BoxCollider2D _collider;
     private bool _isAwakening;
@@ -25,6 +29,9 @@ internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
     private int _remaining;
     private int _maxHits;
     private uint _episode;
+    private float _emergeDelay;
+    private float _emergeElapsed;
+    private bool _emergeStarted;
     private float _nextHitTime;
     private float _hitFlash;
     private Vector2 _velocity;
@@ -60,8 +67,22 @@ internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
         shade._collider.isTrigger = true;
         shade._collider.size = new Vector2(1.25f, 1.45f);
         shade._flare = new SoulFlare(go, refBody);
+        shade._visual = NativeFx.AttachVanillaShadeVisual(go.transform, refBody);
+        if (shade._visual) shade._baseVisualScale = shade._visual.localScale;
 
-        NativeFx.SpawnVoidBurst(go.transform.position, 0.7f, 0.8f);
+        if (awakening) {
+            shade._emergeDelay = 0f;
+            shade._emergeElapsed = EmergeDuration;
+            shade._emergeStarted = true;
+            NativeFx.SpawnVoidBurst(go.transform.position, 0.7f, 0.8f);
+        } else {
+            // Wait ~0.8s for the death shatter & shell drop before rising out of the fallen shell.
+            shade._emergeDelay = DeathMotionDelay;
+            shade._emergeElapsed = 0f;
+            shade._emergeStarted = false;
+            shade._collider.enabled = false;
+            if (shade._visual) shade._visual.gameObject.SetActive(false);
+        }
         return shade;
     }
 
@@ -85,6 +106,35 @@ internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
         float dt = Time.deltaTime;
         float clock = Time.time;
         _hitFlash = Max(0f, _hitFlash - dt * 3.8f);
+
+        // Stage 1 (~0.8s): wait while the cracked mask shatters and bounces onto safe ground.
+        if (_emergeDelay > 0f) {
+            _emergeDelay -= dt;
+            transform.position = _shell.position + Vector3.up * 0.2f;
+            return;
+        }
+
+        // Stage 2 (~0.45s): smoothly rise out of the fallen shell before engaging.
+        if (!_emergeStarted) {
+            _emergeStarted = true;
+            if (_visual) _visual.gameObject.SetActive(true);
+            NativeFx.SpawnVoidBurst(_shell.position + Vector3.up * 0.25f, 0.78f, 0.85f);
+            NativeFx.PlaySfx(NativeFx.TryGetFocusChargeClip(), 0.36f, 0.92f);
+        }
+
+        if (_emergeElapsed < EmergeDuration) {
+            _emergeElapsed = Min(EmergeDuration, _emergeElapsed + dt);
+            float e = SmoothStep(0f, 1f, _emergeElapsed / EmergeDuration);
+            transform.position = _shell.position + Vector3.up * Lerp(0.18f, 1.18f, e);
+            if (_visual) {
+                float sx = -Sign(_facing) * Abs(_baseVisualScale.x);
+                _visual.localScale = new Vector3(sx, _baseVisualScale.y, _baseVisualScale.z) * Lerp(0.35f, 1f, e);
+            }
+            if (_emergeElapsed >= EmergeDuration && _collider) _collider.enabled = true;
+            _flare.DrawShade(transform.position, _shell.position, clock, 0f, (1f - e) * 0.55f,
+                _remaining, _maxHits, _facing, _isBoss && _downCount >= 4, _visual != null);
+            return;
+        }
 
         Vector3 heroPos = hero.transform.position + Vector3.up * 0.2f;
         Vector3 toHero = heroPos - transform.position;
@@ -140,9 +190,13 @@ internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
         }
 
         transform.position += (Vector3)(_velocity * dt);
+        if (_visual) {
+            float sx = -Sign(_facing) * Abs(_baseVisualScale.x);
+            _visual.localScale = new Vector3(sx, _baseVisualScale.y, _baseVisualScale.z);
+        }
         float windupNorm = _windup > 0f ? Clamp01(1f - _windup / 0.65f) : 0f;
         _flare.DrawShade(transform.position, _shell.position, clock, windupNorm, _hitFlash,
-            _remaining, _maxHits, _facing, enraged);
+            _remaining, _maxHits, _facing, enraged, _visual != null);
     }
 
     private void PerformMeleeLunge(Vector3 toHero, HeroController hero) {

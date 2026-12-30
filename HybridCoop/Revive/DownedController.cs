@@ -56,6 +56,7 @@ namespace EasyHKMP.HybridCoop.Revive
         private float _lastRegularBossAlive = float.NegativeInfinity;
         private Vector2? _lastSafePosition;
         private bool _runningHazardRespawn;
+        private Coroutine _shellBounce;
         private bool _encounterEnded;
         private bool _allowVanillaDeath;
         private bool _wasAtSpaBench;
@@ -146,6 +147,8 @@ namespace EasyHKMP.HybridCoop.Revive
             _downedScene = UnitySceneManager.GetActiveScene().name;
             if (encounter == EncounterType.Pantheon)
                 DownCount = _pantheonDownCount = Math.Min(_pantheonDownCount + 1, byte.MaxValue);
+            else if (encounter == EncounterType.Field)
+                DownCount = 1; // Field Shades never escalate—constant vanilla Shade HP every time.
             else
                 DownCount = _standardDownCount = Math.Min(_standardDownCount + 1, byte.MaxValue);
 
@@ -270,6 +273,7 @@ namespace EasyHKMP.HybridCoop.Revive
 
         private void Revive(HeroController hero)
         {
+            StopShellBounce();
             IsDowned = false;
             IsAwakening = false;
             _protectedUntil = Time.unscaledTime + ReviveProtection;
@@ -310,6 +314,7 @@ namespace EasyHKMP.HybridCoop.Revive
 
         public void ForceClearDownedState()
         {
+            StopShellBounce();
             if (IsDowned && HeroController.instance && PlayerData.instance?.health <= 0)
                 HeroController.instance.AddHealth(1);
 
@@ -514,7 +519,7 @@ namespace EasyHKMP.HybridCoop.Revive
                 if (TryGroundedPosition(hero, marker.transform.position, 10f, out Vector2 safe)) Consider(safe);
             }
 
-            if (closest.HasValue) PlaceHero(hero, closest.Value);
+            if (closest.HasValue) StartShellBounce(hero, closest.Value);
             else StartCoroutine(RunHazardRespawn(hero));
 
             void Consider(Vector2 safe)
@@ -524,6 +529,51 @@ namespace EasyHKMP.HybridCoop.Revive
                 distance = squaredDistance;
                 closest = safe;
             }
+        }
+
+        private void StartShellBounce(HeroController hero, Vector2 destination)
+        {
+            StopShellBounce();
+            if (((Vector2)hero.transform.position - destination).sqrMagnitude < 0.25f)
+            {
+                PlaceHero(hero, destination);
+                return;
+            }
+            _shellBounce = StartCoroutine(BounceShellArc(hero, destination));
+        }
+
+        private void StopShellBounce()
+        {
+            if (_shellBounce != null)
+            {
+                StopCoroutine(_shellBounce);
+                _shellBounce = null;
+            }
+        }
+
+        // Bounces the cracked shell in a short 0.35s parabolic arc from a hazard/airborne death spot
+        // onto the nearest safe platform instead of snapping instantaneously.
+        private IEnumerator BounceShellArc(HeroController hero, Vector2 destination)
+        {
+            const float duration = 0.35f;
+            Vector2 start = hero.transform.position;
+            float apex = Mathf.Clamp(Mathf.Abs(destination.x - start.x) * 0.22f + 1.15f, 1.0f, 2.4f);
+            float elapsed = 0f;
+            while (elapsed < duration && hero && IsDowned)
+            {
+                elapsed += Time.deltaTime;
+                float t = Mathf.Clamp01(elapsed / duration);
+                float ease = Mathf.SmoothStep(0f, 1f, t);
+                Vector2 pos = Vector2.Lerp(start, destination, ease) + Vector2.up * (Mathf.Sin(Mathf.PI * t) * apex);
+                PlaceHero(hero, pos);
+                yield return null;
+            }
+            if (hero && IsDowned)
+            {
+                PlaceHero(hero, destination);
+                NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.32f, 1.28f);
+            }
+            _shellBounce = null;
         }
 
         internal static bool TryGroundedPosition(HeroController hero, Vector2 origin, float depth, out Vector2 position)
