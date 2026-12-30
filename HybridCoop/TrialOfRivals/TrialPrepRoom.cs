@@ -129,6 +129,8 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
         var hero = HeroController.SilentInstance;
         if (hero) {
             hero.CharmUpdate();
+            PlayMakerFSM.BroadcastEvent("CHARM EQUIP CHECK");
+            EventRegister.SendEvent("UPDATE BLUE HEALTH");
             int afterHash = ComputeCharmHash();
             if (afterHash != _benchCharmHash) {
                 _onBenchCharmsChanged?.Invoke();
@@ -301,6 +303,7 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
             var srcSprite = prefab.GetComponent<tk2dSprite>();
             if (srcSprite && srcSprite.Collection) {
                 slot.Sprite = tk2dSprite.AddComponent(slot.StatueGo, srcSprite.Collection, srcSprite.spriteId);
+                NativeFx.DisableSpriteColliders(slot.Sprite);
                 if (slot.Sprite.TryGetComponent<Renderer>(out var rend) && _refBody) {
                     rend.sortingLayerID = _refBody.sortingLayerID;
                     rend.sortingOrder = _refBody.sortingOrder + 5;
@@ -406,7 +409,9 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
                 _benchCharmHash = ComputeCharmHash();
                 _onBenchCharmsChanged?.Invoke(); // Automatically unready while seated on the bench swapping charms.
                 if (PlayerData.instance != null) PlayerData.instance.atBench = true;
-                hero.MaxHealth();
+                hero.CharmUpdate();
+                PlayMakerFSM.BroadcastEvent("CHARM EQUIP CHECK");
+                EventRegister.SendEvent("UPDATE BLUE HEALTH");
                 NativeFx.SpawnFocusBurst(_benchGo.transform.position + Vector3.up * 0.7f, 0.75f, 0.8f);
                 NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.45f, 1.08f);
             }

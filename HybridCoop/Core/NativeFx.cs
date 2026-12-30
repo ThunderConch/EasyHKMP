@@ -108,23 +108,31 @@ internal static class NativeFx {
     // The native Focus sustain lasts over 19 seconds. A brief cue gets its own
     // voice and envelope so it cannot stack or interrupt the held bench warp.
     internal static void PlayChargeCue(AudioClip clip, float volume, float pitch, float duration = 0.55f) {
-        var hero = HeroController.SilentInstance;
-        var runner = MonoBehaviourUtil.Instance;
-        if (!runner || !clip || !hero || !hero.TryGetComponent<AudioSource>(out var original) ||
-            !original.outputAudioMixerGroup) return;
-        if (!_cueSource) {
-            _cueSource = runner.gameObject.AddComponent<AudioSource>();
-            _cueSource.playOnAwake = false;
-            _cueSource.spatialBlend = 0f;
+        if (!clip) return;
+        try {
+            var hero = HeroController.SilentInstance;
+            var runner = MonoBehaviourUtil.Instance;
+            if (!runner || !hero || !hero.TryGetComponent<AudioSource>(out var original) ||
+                !original.outputAudioMixerGroup) return;
+            if (!_cueSource) {
+                _cueSource = runner.gameObject.AddComponent<AudioSource>();
+                _cueSource.playOnAwake = false;
+                _cueSource.spatialBlend = 0f;
+            }
+            float clampedVol = Mathf.Clamp01(volume);
+            float clampedPitch = Mathf.Clamp(pitch, 0.4f, 2f);
+            float clampedDur = Mathf.Max(0.15f, duration);
+            _cueSource.Stop();
+            _cueSource.outputAudioMixerGroup = original.outputAudioMixerGroup;
+            _cueSource.pitch = clampedPitch;
+            _cueSource.volume = clampedVol;
+            _cueSource.clip = clip;
+            _cueSource.Play();
+            _cueSource.SetScheduledEndTime(AudioSettings.dspTime + clampedDur);
+            runner.StartCoroutine(FadeCue(++_cueGeneration, clampedVol, clampedDur));
+        } catch {
+            // Never disrupt gameplay if audio routing is temporarily unavailable.
         }
-        _cueSource.Stop();
-        _cueSource.outputAudioMixerGroup = original.outputAudioMixerGroup;
-        _cueSource.pitch = pitch;
-        _cueSource.volume = volume;
-        _cueSource.clip = clip;
-        _cueSource.Play();
-        _cueSource.SetScheduledEndTime(AudioSettings.dspTime + duration);
-        runner.StartCoroutine(FadeCue(++_cueGeneration, volume, duration));
     }
 
     private static System.Collections.IEnumerator FadeCue(int generation, float volume, float duration) {
@@ -182,6 +190,22 @@ internal static class NativeFx {
     internal static void PlayHopSfx() =>
         PlaySfx(TryGetWallJumpClip() ?? TryGetDashClip(), 0.44f, 1.14f);
 
+    // Disables any physics colliders tk2dBaseSprite creates from sprite definitions, and keeps them
+    // disabled across animation frame changes (UpdateCollider() re-enables BoxCollider2D before SpriteChanged).
+    internal static void DisableSpriteColliders(tk2dBaseSprite sprite) {
+        if (!sprite) return;
+        SuppressSpriteColliders(sprite);
+        sprite.SpriteChanged -= SuppressSpriteColliders;
+        sprite.SpriteChanged += SuppressSpriteColliders;
+    }
+
+    private static void SuppressSpriteColliders(tk2dBaseSprite sprite) {
+        if (!sprite) return;
+        foreach (var col in sprite.GetComponents<Collider2D>()) {
+            if (col && col.enabled) col.enabled = false;
+        }
+    }
+
     // Clones only the hand-drawn tk2dSprite & tk2dSpriteAnimator from Hollow Knight's real
     // SceneManager.hollowShadeObject prefab—zero stray FSMs, colliders or damage components.
     internal static Transform AttachVanillaShadeVisual(Transform parent, Renderer refBody) {
@@ -199,7 +223,7 @@ internal static class NativeFx {
             visual.transform.localScale = prefab.transform.localScale;
 
             var sprite = tk2dSprite.AddComponent(visual, srcSprite.Collection, srcSprite.spriteId);
-            foreach (var collider in visual.GetComponents<Collider2D>()) collider.enabled = false;
+            DisableSpriteColliders(sprite);
             if (sprite.TryGetComponent<Renderer>(out var rend) && refBody) {
                 rend.sortingLayerID = refBody.sortingLayerID;
                 // Ink (+4) < Vanilla Shade (+5) < SoulFlare Light/Pips/Eyes/Flash (+6)

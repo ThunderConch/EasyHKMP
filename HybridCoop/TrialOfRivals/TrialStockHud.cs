@@ -106,13 +106,16 @@ internal sealed class TrialStockHud : MonoBehaviour {
         }
 
         // Pure-white Soul Shield frame locking the local mask row while transformed into a Boss.
-        // Dynamically sized to the player's actual total mask count (including Joni's Blessing).
+        // Dynamically sized to the player's actual total mask count (including Joni's Blessing + Lifeblood Heart/Core).
         if (LocalBossLocked) {
             var data = PlayerData.instance;
             int totalMasks = data != null
-                ? (data.equippedCharm_27 ? Max(1, data.joniHealthBlue) : Clamp(data.maxHealth, 1, 14))
+                ? Max(
+                    (data.equippedCharm_27 ? Max(1, data.joniHealthBlue) : Clamp(data.maxHealth, 1, 14))
+                        + (data.equippedCharm_8 ? 2 : 0) + (data.equippedCharm_9 ? 4 : 0),
+                    Max(0, data.health) + Max(0, data.healthBlue))
                 : 9;
-            float shieldW = Clamp(totalMasks * 27.5f + 14f, 140f, 430f) * s;
+            float shieldW = Clamp(totalMasks * 27.5f + 14f, 140f, 620f) * s;
             float pulse = 0.65f + 0.35f * Sin(Time.unscaledTime * 6f);
             var shieldRect = new Rect(102f * s, 26f * s, shieldW, 48f * s);
             float b = Max(1.5f, 2f * s);
