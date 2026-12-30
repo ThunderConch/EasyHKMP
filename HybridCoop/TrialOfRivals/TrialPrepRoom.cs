@@ -81,6 +81,24 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
         return room;
     }
 
+    // Minimal fallback Exit Tablet spawned beside the player if a return warp fails or times out,
+    // guaranteeing the player can never be stranded inside the Colosseum arena.
+    internal static TrialPrepRoom SpawnEmergencyExit(Vector3 floorPos, Renderer refBody, Action onExitStrike) {
+        if (!refBody) return null;
+        var go = new GameObject("TrialOfRivals EmergencyExit");
+        go.transform.position = floorPos;
+        var room = go.AddComponent<TrialPrepRoom>();
+        room._baseCenter = floorPos;
+        room._refBody = refBody;
+        room._riseElapsed = RiseDuration;
+        room._onExitStrike = onExitStrike;
+        room._exitTablet = room.CreateTabletNode("Prep_Exit_Emergency", Vector3.zero, () => {
+            room._exitTablet.HitFlash = 1f;
+            room._onExitStrike?.Invoke();
+        });
+        return room;
+    }
+
     internal void SyncConfig(TrialMatchConfig config, bool playClack) {
         _config = config;
         if (playClack) {
@@ -147,16 +165,17 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
         _pageCount = Max(1, (entries.Count + SlotsPerPage - 1) / SlotsPerPage);
         bool useDial = entries.Count > SlotsPerPage;
 
-        // Generous horizontal spacing so even 7+ bosses (6 slots + ◀ / ▶ page levers) never overlap Rule tablets.
-        _exitTablet = CreateTabletNode("Prep_Exit", new Vector3(-12.2f, 0f, 0f), () => {
+        // Compact, well-bounded horizontal layout so even 7+ bosses (6 slots + ◀/▶ levers) stay inside
+        // the Colosseum floor and never overlap Rule tablets or the left arena gate.
+        _exitTablet = CreateTabletNode("Prep_Exit", new Vector3(-10.2f, 0f, 0f), () => {
             _exitTablet.HitFlash = 1f;
             _onExitStrike?.Invoke();
         });
-        _stocksTablet = CreateTabletNode("Rule_Stocks", new Vector3(-9.8f, 0f, 0f), () => {
+        _stocksTablet = CreateTabletNode("Rule_Stocks", new Vector3(-8.2f, 0f, 0f), () => {
             _stocksTablet.HitFlash = 1f;
             _onToggleRequest?.Invoke(TrialConfigTarget.Stocks, 0);
         });
-        _jarTablet = CreateTabletNode("Rule_JarFreq", new Vector3(-7.4f, 0f, 0f), () => {
+        _jarTablet = CreateTabletNode("Rule_JarFreq", new Vector3(-6.2f, 0f, 0f), () => {
             _jarTablet.HitFlash = 1f;
             _onToggleRequest?.Invoke(TrialConfigTarget.JarFrequency, 0);
         });
@@ -164,12 +183,12 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
         // Temporary Prep Bench (non-hittable; sit/stand via Up key to open native Charm UI).
         _benchGo = new GameObject("Prep_Bench");
         _benchGo.transform.SetParent(transform, false);
-        _benchGo.transform.localPosition = new Vector3(-5.0f, 0f, 0f);
+        _benchGo.transform.localPosition = new Vector3(-4.0f, 0f, 0f);
         _benchFlare = new SoulFlare(_benchGo, _refBody);
 
         // Center-Right: Boss Pool Zone (slot-based, auto-scales to 6-slot rotating stone dial when > 6)
-        float slotSpacing = 1.85f;
-        float poolCenterX = useDial ? 2.4f : 0.8f;
+        float slotSpacing = useDial ? 1.65f : 1.85f;
+        float poolCenterX = useDial ? 3.8f : 1.6f;
         float startX = poolCenterX - (visibleSlots - 1) * slotSpacing * 0.5f;
 
         for (int i = 0; i < visibleSlots; i++) {
@@ -180,7 +199,7 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
         }
 
         if (useDial) {
-            float halfSpan = (visibleSlots - 1) * slotSpacing * 0.5f + 1.85f;
+            float halfSpan = (visibleSlots - 1) * slotSpacing * 0.5f + slotSpacing;
             _prevPageLever = CreateTabletNode("Dial_Prev", new Vector3(poolCenterX - halfSpan, 0f, 0f), () => {
                 _prevPageLever.HitFlash = 1f;
                 StartDialFlip(-1);
@@ -197,7 +216,7 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
         }
 
         // Far-Right: Ready Statue
-        float readyX = useDial ? poolCenterX + (visibleSlots - 1) * slotSpacing * 0.5f + 4.0f : 6.8f;
+        float readyX = useDial ? poolCenterX + (visibleSlots - 1) * slotSpacing * 0.5f + slotSpacing + 2.0f : 6.4f;
         _readyStatue = CreateTabletNode("Ready_Statue", new Vector3(readyX, 0f, 0f), () => {
             _readyStatue.HitFlash = 1f;
             _onReadyToggle?.Invoke();

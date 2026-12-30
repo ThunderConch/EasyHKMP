@@ -37,6 +37,7 @@ internal sealed class TrialLoadoutSnapshot {
     private List<int> _equippedCharms;
 
     internal bool IsActive => _captured;
+    internal bool NeedsDeferredRestore { get; private set; }
 
     internal void ApplyStandardizedLoadout() {
         var data = PlayerData.instance;
@@ -44,6 +45,7 @@ internal sealed class TrialLoadoutSnapshot {
         if (data == null || !hero || _captured) return;
 
         _captured = true;
+        NeedsDeferredRestore = false;
         Core.HybridCoopManager.Instance?.SaveManager?.BumpTrialSaveEpoch();
         _maxHealth = data.maxHealth;
         _maxHealthBase = data.maxHealthBase;
@@ -125,8 +127,13 @@ internal sealed class TrialLoadoutSnapshot {
         if (!_captured) return;
         var data = PlayerData.instance;
         var hero = HeroController.SilentInstance;
-        if (data == null) return; // Keep _captured = true so restoration can retry once PlayerData is available.
+        if (data == null) {
+            // Keep _captured = true and schedule deferred retry until PlayerData is available again.
+            NeedsDeferredRestore = true;
+            return;
+        }
         _captured = false;
+        NeedsDeferredRestore = false;
 
         data.maxHealthBase = _maxHealthBase;
         data.maxHealth = _maxHealth;

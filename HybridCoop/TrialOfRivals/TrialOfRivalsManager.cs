@@ -75,6 +75,8 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
     // Arena geometry sampled via Terrain raycast + origin scene/position for safe return
     private float _arenaCenterX = 100f;
     private float _arenaFloorY = 6.4f;
+    private bool _arenaGeometryLatched;
+    private readonly System.Collections.Generic.List<PlayMakerFSM> _disabledWaveFsms = new();
     private string _returnScene;
     private string _returnGate;
     private Vector2 _returnPosition;
@@ -247,6 +249,9 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
     }
 
     private void OnSceneChanged(Scene from, Scene to) {
+        if (_loadout.NeedsDeferredRestore && PlayerData.instance != null) {
+            _loadout.Restore();
+        }
         if (to.name == ArenaScene && _pendingStartAfterWarp) {
             _pendingStartAfterWarp = false;
             _beginArenaCoroutine = StartCoroutine(BeginPrepInArenaRoutine());
@@ -273,17 +278,20 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         DisableVanillaColosseumWaves();
 
         if (hero) {
-            // Sample safe floor height & center via raycast so spawns and jars never float or clip.
+            // Sample safe arena center & floor height ONCE on initial entry (via wall-to-wall raycast)
+            // so Host & Guest share identical centered tablet coordinates across unlimited rematches.
             Vector3 cur = hero.transform.position;
-            _arenaCenterX = cur.x + 8f;
-            _arenaFloorY = SampleArenaFloorY(cur.x, cur.y);
+            if (!_arenaGeometryLatched) {
+                _arenaFloorY = SampleArenaFloorY(cur.x, cur.y);
+                _arenaCenterX = SampleArenaCenterX(cur.x, _arenaFloorY);
+                _arenaGeometryLatched = true;
+            }
 
             float targetX = _transport.IsHost ? _arenaCenterX - 6.0f : _arenaCenterX + 6.0f;
             float safeY = SampleArenaFloorY(targetX, _arenaFloorY);
             if (!IsFloorValidAt(targetX, _arenaFloorY)) {
-                targetX = cur.x + (_transport.IsHost ? 1.5f : 4.5f);
+                targetX = _arenaCenterX + (_transport.IsHost ? -2.0f : 2.0f);
                 safeY = SampleArenaFloorY(targetX, _arenaFloorY);
-                _arenaCenterX = cur.x + 3.0f;
             }
             var body = hero.GetComponent<Rigidbody2D>();
             var spawnPos = new Vector2(targetX, safeY + 0.9f);
@@ -342,25 +350,33 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         var hostMenu = HybridCoopManager.Instance?.HostConfig;
         if (hostMenu) hostMenu.SuppressMenu = suppressed;
 
-        if (_transport is EasyHKMPTransportAdapter adapter) {
-            adapter.ClientManager.SetTrialDisplayNamesHidden(suppressed);
+        try {
+            if (_transport is EasyHKMPTransportAdapter adapter) {
+                adapter.ClientManager.SetTrialDisplayNamesHidden(suppressed);
+            }
+        } catch (Exception ex) {
+            Modding.Logger.LogWarn($"[TrialOfRivals] Failed toggling display names ({suppressed}): {ex.Message}");
         }
 
         // Hide Hollow Knight's native Geo Counter HUD during Trial so stock diamonds sit cleanly in its slot.
-        if (suppressed) {
-            if (!_hiddenGeoCounter) {
-                var geo = GameCameras.instance?.hudCanvas?.transform.Find("Geo Counter")?.gameObject;
-                if (geo) {
-                    _hiddenGeoCounter = geo;
-                    _savedGeoCounterActive = geo.activeSelf;
-                    geo.SetActive(false);
+        try {
+            if (suppressed) {
+                if (!_hiddenGeoCounter) {
+                    var geo = GameCameras.instance?.hudCanvas?.transform.Find("Geo Counter")?.gameObject;
+                    if (geo) {
+                        _hiddenGeoCounter = geo;
+                        _savedGeoCounterActive = geo.activeSelf;
+                        geo.SetActive(false);
+                    }
+                } else if (_hiddenGeoCounter.activeSelf) {
+                    _hiddenGeoCounter.SetActive(false);
                 }
-            } else if (_hiddenGeoCounter.activeSelf) {
-                _hiddenGeoCounter.SetActive(false);
+            } else if (_hiddenGeoCounter) {
+                _hiddenGeoCounter.SetActive(_savedGeoCounterActive);
+                _hiddenGeoCounter = null;
             }
-        } else if (_hiddenGeoCounter) {
-            _hiddenGeoCounter.SetActive(_savedGeoCounterActive);
-            _hiddenGeoCounter = null;
+        } catch (Exception ex) {
+            Modding.Logger.LogWarn($"[TrialOfRivals] Failed toggling Geo Counter ({suppressed}): {ex.Message}");
         }
     }
 
@@ -502,17 +518,38 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         NativeFx.PlaySfx(NativeFx.TryGetNailArtChimeClip(), 0.58f, 1.18f);
     }
 
-    private static void DisableVanillaColosseumWaves() {
+    private void DisableVanillaColosseumWaves() {
         // Target ONLY Colosseum wave-spawner FSMs so doors, cameras, and hero FSMs remain intact.
+        _disabledWaveFsms.Clear();
         var fsms = FindObjectsOfType<PlayMakerFSM>();
         foreach (var fsm in fsms) {
-            if (!fsm || !fsm.gameObject) continue;
+            if (!fsm || !fsm.gameObject || !fsm.enabled) continue;
             string gn = fsm.gameObject.name;
             if (gn.IndexOf("Colosseum Manager", StringComparison.OrdinalIgnoreCase) >= 0 ||
                 gn.IndexOf("Wave ", StringComparison.OrdinalIgnoreCase) >= 0) {
                 fsm.enabled = false;
+                _disabledWaveFsms.Add(fsm);
             }
         }
+    }
+
+    private void RestoreVanillaColosseumWaves() {
+        for (int i = 0; i < _disabledWaveFsms.Count; i++) {
+            var fsm = _disabledWaveFsms[i];
+            if (fsm) fsm.enabled = true;
+        }
+        _disabledWaveFsms.Clear();
+    }
+
+    private float SampleArenaCenterX(float refX, float floorY) {
+        Vector2 origin = new(refX, floorY + 2.0f);
+        var leftHit = Physics2D.Raycast(origin, Vector2.left, 45f, TerrainMask);
+        var rightHit = Physics2D.Raycast(origin, Vector2.right, 45f, TerrainMask);
+        if (leftHit.collider && rightHit.collider) {
+            float span = rightHit.point.x - leftHit.point.x;
+            if (span >= 14f) return (leftHit.point.x + rightHit.point.x) * 0.5f;
+        }
+        return refX + 8f;
     }
 
     private float SampleArenaFloorY(float x, float refY) {
@@ -527,6 +564,11 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
 
     private void Update() {
         float now = Time.unscaledTime;
+
+        // Deferred loadout restoration if CleanupMatchState ran while PlayerData was temporarily null.
+        if (_loadout.NeedsDeferredRestore && PlayerData.instance != null) {
+            _loadout.Restore();
+        }
 
         if (PendingMenuLaunch && _transport != null && _transport.IsConnected &&
             HeroController.SilentInstance && !IsMatchActive && !IsPrepPhase && !_outgoingOffer) {
@@ -906,6 +948,9 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         // The game ignores BeginSceneTransition until the current load and hero entry have finished.
         yield return WaitUntilSceneSettled();
         if (!IsSceneSettled() || UnitySceneManager.GetActiveScene().name != ArenaScene) {
+            if (UnitySceneManager.GetActiveScene().name == ArenaScene) {
+                RecoverFailedArenaExit();
+            }
             _returnCoroutine = null;
             yield break;
         }
@@ -913,6 +958,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         _warpingOutOfTrial = true;
         if (!WarpToScene(dest, gate)) {
             _warpingOutOfTrial = false;
+            RecoverFailedArenaExit();
             _returnCoroutine = null;
             yield break;
         }
@@ -922,8 +968,32 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         var hero = HeroController.SilentInstance;
         if (restorePosition && hero && IsSceneSettled() && UnitySceneManager.GetActiveScene().name == dest) {
             DownedController.PlaceHero(hero, position);
+        } else if (UnitySceneManager.GetActiveScene().name == ArenaScene) {
+            RecoverFailedArenaExit();
         }
         _returnCoroutine = null;
+    }
+
+    private void RecoverFailedArenaExit() {
+        Modding.Logger.LogWarn("[TrialOfRivals] Arena return warp failed or timed out; spawning emergency exit.");
+        RestoreVanillaColosseumWaves();
+        var hero = HeroController.SilentInstance;
+        if (!hero || _prepRoom) return;
+        var refBody = hero.GetComponent<Renderer>();
+        if (!refBody) return;
+        float floorY = SampleArenaFloorY(hero.transform.position.x, hero.transform.position.y);
+        _prepRoom = TrialPrepRoom.SpawnEmergencyExit(
+            new Vector3(hero.transform.position.x + 2.2f, floorY, 0f),
+            refBody,
+            () => {
+                if (_prepRoom) {
+                    Destroy(_prepRoom.gameObject);
+                    _prepRoom = null;
+                }
+                if (_returnCoroutine == null) {
+                    _returnCoroutine = StartCoroutine(ReturnToOriginRoutine());
+                }
+            });
     }
 
     private static bool IsSceneSettled() {
@@ -1625,14 +1695,27 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         Time.timeScale = 1f;
         RestoreLocalGravity(null);
         ReleaseLocalForcedAnimation();
+
+        // Stand up from the prep bench BEFORE restoring loadout so Bench CharmUpdate() never overwrites restored vitals.
+        if (_prepRoom) {
+            try { _prepRoom.StandUpFromBench(); } catch { }
+            Destroy(_prepRoom.gameObject);
+            _prepRoom = null;
+        }
+
         SetTrialUiSuppression(false);
 
-        if (_transport is EasyHKMPTransportAdapter adapter) {
-            adapter.ClientManager.SetTrialPvpOverride(false);
+        try {
+            if (_transport is EasyHKMPTransportAdapter adapter) {
+                adapter.ClientManager.SetTrialPvpOverride(false);
+            }
+        } catch (Exception ex) {
+            Modding.Logger.LogWarn($"[TrialOfRivals] Failed restoring PvP override: {ex.Message}");
         }
 
         IsMatchActive = false;
         IsPrepPhase = false;
+        _arenaGeometryLatched = false;
         _inCountdown = false;
         _incomingOffer = false;
         _outgoingOffer = false;
@@ -1649,10 +1732,6 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
 
         EndBossLocalInternal(broken: false);
         DespawnActiveJar();
-        if (_prepRoom) {
-            Destroy(_prepRoom.gameObject);
-            _prepRoom = null;
-        }
 
         if (_remoteGroggyHurtbox) {
             Destroy(_remoteGroggyHurtbox);

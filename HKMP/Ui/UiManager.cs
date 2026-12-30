@@ -699,6 +699,11 @@ internal class UiManager : IUiManager {
             _hybridLobby.Changed += RefreshHybridLobby;
         }
         _hybridLobby.Open(hosting);
+        if (_soloConnectOverlayOpen) {
+            // Player is already in-game via the Colosseum solo signpost: mark current save ready
+            // and keep the lobby visible until Start fires CloseSoloConnectOverlay().
+            _hybridLobby.SetReady(CloseSoloConnectOverlay);
+        }
         ShowHybridLobbyPage();
     }
 
@@ -1165,7 +1170,11 @@ internal class UiManager : IUiManager {
     /// Callback method for when the client successfully connects.
     /// </summary>
     public void OnSuccessfulConnect() {
-        CloseSoloConnectOverlay();
+        // Keep the solo signpost overlay visible while the HybridCoop lobby is active so the host
+        // can share the room code and click Start (which triggers CloseSoloConnectOverlay).
+        if (!IsInHybridLobby) {
+            CloseSoloConnectOverlay();
+        }
         _connectInterface.OnSuccessfulConnect();
         _pingInterface.SetEnabled(true);
     }
@@ -1185,6 +1194,10 @@ internal class UiManager : IUiManager {
     public void OnClientDisconnect() {
         bool stopHosting = IsInHybridLobby && _hybridLobby.IsHosting;
         ClearHybridLobby();
+        if (_soloConnectOverlayOpen) {
+            EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.PendingMenuLaunch = false;
+            CloseSoloConnectOverlay();
+        }
         if (stopHosting) RequestServerStopHostEvent?.Invoke();
         _connectInterface.OnClientDisconnect();
         _pingInterface.SetEnabled(false);

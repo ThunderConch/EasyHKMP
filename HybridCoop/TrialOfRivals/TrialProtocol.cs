@@ -253,3 +253,22 @@ public sealed class TrialStockState {
         RemoteStocks = Math.Max(0, Math.Min(MaxStocks, stocks));
     }
 }
+
+// Pure C# GLSL-style edge ramp for TrialStockHud diamond icons (replaces broken Unity Mathf.SmoothStep(edge0, edge1, x)).
+public static class TrialDiamondMask {
+    public static float SmoothEdge(float edge0, float edge1, float x) {
+        float denom = edge1 - edge0;
+        if (Math.Abs(denom) < 1e-6f) return x >= edge1 ? 1f : 0f;
+        float t = Math.Max(0f, Math.Min(1f, (x - edge0) / denom));
+        return t * t * (3f - 2f * t);
+    }
+
+    // dx, dy in [0, 1] (normalized distance from center along each axis).
+    public static float EvaluateAlpha(float dx, float dy, bool filled) {
+        float d = Math.Abs(dx) + Math.Abs(dy);
+        if (filled) {
+            return 1f - SmoothEdge(0.78f, 0.95f, d);
+        }
+        return (1f - SmoothEdge(0.82f, 0.95f, d)) * SmoothEdge(0.56f, 0.68f, d);
+    }
+}

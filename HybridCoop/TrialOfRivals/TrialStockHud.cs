@@ -61,10 +61,7 @@ internal sealed class TrialStockHud : MonoBehaviour {
             for (int x = 0; x < size; x++) {
                 float dx = Abs((x + 0.5f) / size * 2f - 1f);
                 float dy = Abs((y + 0.5f) / size * 2f - 1f);
-                float d = dx + dy;
-                float a = filled
-                    ? SmoothStep(0.95f, 0.78f, d)
-                    : SmoothStep(0.95f, 0.82f, d) * SmoothStep(0.56f, 0.68f, d);
+                float a = TrialDiamondMask.EvaluateAlpha(dx, dy, filled);
                 pixels[y * size + x] = new Color32(255, 255, 255, (byte)Clamp(RoundToInt(a * 255f), 0, 255));
             }
         }

@@ -292,6 +292,20 @@ Gameplay.Run(Check);
     Check(aggroLate.SelectTarget(0.0f, latePair) == 1, "stage 3c: initial lock on p1");
     aggroLate.RecordDamage(1, 120, 8.0f); // Max threat cap (28)
     Check(aggroLate.SelectTarget(9.0f, latePair) == 2, "stage 3c: fatigue (36) still rotates aggro even at max threat cap (28)");
+
+    // TrialStockHud diamond mask alpha checks (regression test against Unity Mathf.SmoothStep square-patch bug)
+    Check(EasyHKMP.HybridCoop.TrialOfRivals.TrialDiamondMask.EvaluateAlpha(0f, 0f, filled: true) > 0.99f,
+        "trial diamond filled: center is fully opaque");
+    Check(EasyHKMP.HybridCoop.TrialOfRivals.TrialDiamondMask.EvaluateAlpha(1f, 1f, filled: true) < 0.001f,
+        "trial diamond filled: square corner is completely transparent (no square patch)");
+    Check(EasyHKMP.HybridCoop.TrialOfRivals.TrialDiamondMask.EvaluateAlpha(0.6f, 0.5f, filled: true) < 0.001f,
+        "trial diamond filled: outside diamond edge (d=1.1) is completely transparent");
+    Check(EasyHKMP.HybridCoop.TrialOfRivals.TrialDiamondMask.EvaluateAlpha(0f, 0f, filled: false) < 0.001f,
+        "trial diamond hollow: center is completely transparent");
+    Check(EasyHKMP.HybridCoop.TrialOfRivals.TrialDiamondMask.EvaluateAlpha(0.75f, 0f, filled: false) > 0.99f,
+        "trial diamond hollow: border ring is opaque");
+    Check(EasyHKMP.HybridCoop.TrialOfRivals.TrialDiamondMask.EvaluateAlpha(1f, 1f, filled: false) < 0.001f,
+        "trial diamond hollow: square corner is completely transparent");
 }
 
 static void Check(bool condition, string name) {
