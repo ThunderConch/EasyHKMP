@@ -18,7 +18,7 @@ namespace EasyHKMP.HybridCoop.Revive
         public ushort TargetPlayerId;
         public ReviveEventType EventType;
         public byte DownCount;
-        public byte RemainingHits;
+        public ushort RemainingHits;
         public uint Episode;
         public string Scene;
 
@@ -47,7 +47,7 @@ namespace EasyHKMP.HybridCoop.Revive
                     TargetPlayerId = br.ReadUInt16(),
                     EventType = (ReviveEventType)br.ReadByte(),
                     DownCount = br.ReadByte(),
-                    RemainingHits = br.ReadByte(),
+                    RemainingHits = br.ReadUInt16(),
                     Episode = br.ReadUInt32(),
                     Scene = br.ReadString()
                 };

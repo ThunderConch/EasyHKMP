@@ -16,6 +16,7 @@ namespace EasyHKMP.HybridCoop.Revive
         private MaskRattle _rattle;
         private ReviveShade _partnerShade;
         private bool _partnerDowned;
+        private int _partnerDownCount;
         private int _partnerRemainingHits;
         private int _partnerMaxHits;
         private float _localDownedAt;
@@ -106,6 +107,7 @@ namespace EasyHKMP.HybridCoop.Revive
                     body,
                     awakening,
                     isBoss,
+                    _partnerDownCount,
                     _partnerRemainingHits,
                     _partnerMaxHits,
                     downed.PartnerDownEpisode);
@@ -134,9 +136,14 @@ namespace EasyHKMP.HybridCoop.Revive
 
         public void UpdatePartnerGauge(bool downed, int downCount, int remainingHits)
         {
-            if (downed && !_partnerDowned) _partnerDownedAt = Time.unscaledTime;
+            if (downed && !_partnerDowned)
+            {
+                _partnerDownedAt = Time.unscaledTime;
+                _partnerMaxHits = Mathf.Max(1, remainingHits);
+            }
+            if (!downed) _partnerMaxHits = 0;
             _partnerDowned = downed;
-            _partnerMaxHits = downed && downCount == 0 ? 1 : (downCount > 0 ? DownedController.HitsForDown(downCount) : 0);
+            _partnerDownCount = downCount;
             _partnerRemainingHits = remainingHits;
         }
 

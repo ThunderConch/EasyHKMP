@@ -67,14 +67,16 @@ internal sealed partial class SoulFlare {
             }
         }
 
-        // Diegetic Soul pips arched above the downed mask so players read remaining hits without text UI.
+        // Diegetic Soul pips arched above the downed mask (1 pip for awakening, up to 6 proportional pips for real HP).
         if (!rising && maxHits > 0 && remaining > 0) {
             float fadeIn = SmoothStep(0f, 1f, time * 2.5f);
-            int filled = Max(0, maxHits - remaining);
-            float spread = Min(2.15f, 0.28f * (maxHits - 1));
+            int pipCount = maxHits == 1 ? 1 : Min(maxHits, 6);
+            float ratio = Clamp01(1f - remaining / (float)maxHits);
+            int filled = Clamp(FloorToInt(ratio * pipCount + 0.001f), 0, pipCount);
+            float spread = Min(2.0f, 0.30f * (pipCount - 1));
             var basePos = center + new Vector3(0f, 1.18f, 0f);
-            for (int i = 0; i < maxHits; i++) {
-                float u = maxHits == 1 ? 0f : (i / (float)(maxHits - 1)) * 2f - 1f;
+            for (int i = 0; i < pipCount; i++) {
+                float u = pipCount == 1 ? 0f : (i / (float)(pipCount - 1)) * 2f - 1f;
                 float x = u * (spread * 0.5f);
                 float y = (1f - u * u) * 0.22f + 0.03f * Sin(clock * 3.4f + i * 0.7f);
                 var pip = basePos + new Vector3(x, y, 0f);
@@ -86,7 +88,7 @@ internal sealed partial class SoulFlare {
                     Glow(pip, 0.20f * pulse, Blue, 0.55f * fadeIn);
                     Glow(pip, 0.11f * pulse, Pearl, 0.95f * fadeIn);
                 } else {
-                    // Remaining hits appear as delicate dim hollow rings waiting to be filled.
+                    // Remaining HP appears as delicate dim hollow rings waiting to be filled.
                     Glow(pip, 0.18f, Ink, 0.42f * fadeIn);
                     Halo(pip, 0.115f, Pearl, 0.42f * fadeIn);
                 }

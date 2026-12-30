@@ -11,7 +11,7 @@ namespace EasyHKMP.HybridCoop.Revive
     public class DownedController : MonoBehaviour
     {
         private const int TerrainMask = 1 << 8;
-        private const int MaximumHits = 9;
+        private const int MaxDownMultiplier = 6;
         private const int SoulPerAcceptedHit = 4;
         private const int SoulCap = 20;
         private const float DownedSpeed = 0.2f;
@@ -19,8 +19,14 @@ namespace EasyHKMP.HybridCoop.Revive
         private const string AwakeningScene = "Tutorial_01";
         private const float WiggleCooldown = 0.35f;
 
-        internal static int HitsForDown(int downCount) =>
-            Math.Min(3 + Math.Max(0, downCount - 1) * 2, MaximumHits);
+        // Shade HP scales with the downed player's base mask count and down count:
+        // maxHealthBase * min(2 + downCount, 6)  (e.g., 5 masks -> 15/20/25/30 HP).
+        internal static int HpForDown(int maxHealthBase, int downCount)
+        {
+            int masks = Math.Max(1, maxHealthBase);
+            int mult = Math.Min(2 + Math.Max(1, downCount), MaxDownMultiplier);
+            return Math.Min(masks * mult, ushort.MaxValue);
+        }
 
         public bool IsDowned { get; private set; }
         public bool IsPartnerDowned { get; private set; }
@@ -143,7 +149,8 @@ namespace EasyHKMP.HybridCoop.Revive
             else
                 DownCount = _standardDownCount = Math.Min(_standardDownCount + 1, byte.MaxValue);
 
-            RemainingHits = MaxHitsForCurrentDown = HitsForDown(DownCount);
+            int masks = PlayerData.instance != null ? PlayerData.instance.maxHealthBase : 5;
+            RemainingHits = MaxHitsForCurrentDown = HpForDown(masks, DownCount);
             self.CancelSuperDash();
             if (!self.cState.onGround) RecoverFromHazard(self);
             SendLocalState(ReviveEventType.EnteredDowned);
@@ -178,7 +185,7 @@ namespace EasyHKMP.HybridCoop.Revive
                     if (packet.TargetPlayerId != sender || packet.Episode <= PartnerDownEpisode) return;
                     bool allowedScene = BossArenaDetector.IsReviveRuleScene() || AllowFieldRevive;
                     if (!awakening && (!allowedScene || _encounterEnded ||
-                        packet.DownCount == 0 || packet.RemainingHits != HitsForDown(packet.DownCount))) return;
+                        packet.DownCount == 0 || packet.RemainingHits == 0)) return;
 
                     if (awakening) NativeFx.PlaySfx(NativeFx.TryGetFocusChargeClip(), 0.22f, 1.15f);
                     else HybridCoopManager.Instance?.ReviveUI?.Fracture();
@@ -193,8 +200,8 @@ namespace EasyHKMP.HybridCoop.Revive
                     if (packet.TargetPlayerId != _transport.LocalPlayerId || !IsDowned || IsPartnerDowned ||
                         packet.Episode != _episode || !HeroController.instance) return;
 
-                    int weight = packet.RemainingHits >= 2 ? 2 : 1;
-                    int next = Math.Max(0, RemainingHits - weight);
+                    int damage = IsAwakening ? 1 : Math.Max(1, (int)packet.RemainingHits);
+                    int next = Math.Max(0, RemainingHits - damage);
                     HybridCoopManager.Instance?.ReviveUI?.Rattle(false, next == 0);
                     RemainingHits = next;
                     if (RemainingHits == 0) Revive(HeroController.instance);
@@ -207,11 +214,11 @@ namespace EasyHKMP.HybridCoop.Revive
                         packet.DownCount != PartnerDownCount || packet.RemainingHits > PartnerRemainingHits ||
                         (packet.EventType == ReviveEventType.DownedProgress) != (packet.RemainingHits > 0)) return;
 
-                    int acceptedHits = PartnerRemainingHits - packet.RemainingHits;
-                    if (acceptedHits > 0 && !IsDowned && HeroController.instance)
+                    int damageDealt = PartnerRemainingHits - packet.RemainingHits;
+                    if (damageDealt > 0 && !IsDowned && HeroController.instance)
                     {
                         HybridCoopManager.Instance?.ReviveUI?.Rattle(true, packet.EventType == ReviveEventType.Revived);
-                        int grant = Math.Min(acceptedHits * SoulPerAcceptedHit, SoulCap - _soulGranted);
+                        int grant = Math.Min(SoulPerAcceptedHit, SoulCap - _soulGranted);
                         if (grant > 0)
                         {
                             _soulGranted += grant;
@@ -255,7 +262,7 @@ namespace EasyHKMP.HybridCoop.Revive
                 Episode = _episode,
                 Scene = _downedScene,
                 DownCount = (byte)DownCount,
-                RemainingHits = (byte)RemainingHits
+                RemainingHits = (ushort)Math.Min(Math.Max(0, RemainingHits), ushort.MaxValue)
             });
         }
 

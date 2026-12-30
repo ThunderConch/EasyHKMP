@@ -21,6 +21,7 @@ internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
     private BoxCollider2D _collider;
     private bool _isAwakening;
     private bool _isBoss;
+    private int _downCount;
     private int _remaining;
     private int _maxHits;
     private uint _episode;
@@ -35,7 +36,7 @@ internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
     internal Vector3 CurrentPosition => transform.position;
 
     internal static ReviveShade Spawn(ushort partnerId, HybridPacketRouter router, Transform shell,
-        Renderer refBody, bool awakening, bool isBoss, int remaining, int maxHits, uint episode) {
+        Renderer refBody, bool awakening, bool isBoss, int downCount, int remaining, int maxHits, uint episode) {
         if (!shell || !refBody) return null;
         var go = new GameObject("HybridCoop Revive Shade");
         go.transform.position = shell.position + Vector3.up * 1.1f;
@@ -48,11 +49,12 @@ internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
         shade._refBody = refBody;
         shade._isAwakening = awakening;
         shade._isBoss = isBoss;
+        shade._downCount = Max(0, downCount);
         shade._remaining = remaining;
         shade._maxHits = maxHits;
         shade._episode = episode;
-        shade._attackCooldown = awakening ? 1.8f : (isBoss ? 2.4f : 1.5f);
-        shade._orbCooldown = 3.2f;
+        shade._attackCooldown = awakening ? 1.8f : (isBoss ? (downCount >= 4 ? 1.7f : downCount == 3 ? 2.0f : 2.4f) : 1.5f);
+        shade._orbCooldown = isBoss ? (downCount >= 4 ? 2.6f : 3.6f) : 3.2f;
 
         shade._collider = go.AddComponent<BoxCollider2D>();
         shade._collider.isTrigger = true;
@@ -94,7 +96,20 @@ internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
         Vector3 target = dist < maxRange ? heroPos + Vector3.up * 0.55f : _shell.position + Vector3.up * 1.15f;
         Vector3 desiredDir = target - transform.position;
         float desiredDist = desiredDir.magnitude;
-        float speed = _isAwakening ? 2.1f : (_isBoss ? 2.65f : 3.65f);
+
+        // Boss Shade escalation by downCount (all attacks stay 1 mask damage):
+        //   1-2: gentle melee only (2.6 speed / 3.4s melee cd)
+        //   3:   unlocks Void orbs (3.3 speed / 2.5s melee cd / 4.4s orb cd)
+        //   4+:  enraged Void Shade (3.8 speed / 2.1s melee cd / 3.0s orb cd + deeper aura & eyes)
+        bool enraged = _isBoss && _downCount >= 4;
+        bool allowOrbs = !_isAwakening && (!_isBoss || _downCount >= 3);
+        float speed = _isAwakening ? 2.1f
+            : _isBoss ? (_downCount >= 4 ? 3.8f : _downCount == 3 ? 3.3f : 2.6f)
+            : 3.65f;
+        float meleeCd = _isAwakening ? 3.2f
+            : _isBoss ? (_downCount >= 4 ? 2.1f : _downCount == 3 ? 2.5f : 3.4f)
+            : 2.3f;
+        float orbCd = _isBoss ? (_downCount >= 4 ? 3.0f : 4.4f) : 4.6f;
 
         if (_windup > 0f) {
             // Brief telegraph before melee lunge.
@@ -110,16 +125,15 @@ internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
 
             _attackCooldown -= dt;
             if (_attackCooldown <= 0f && dist < 3.1f && !hero.cState.dead && !hero.cState.invulnerable) {
-                _windup = _isAwakening ? 0.65f : (_isBoss ? 0.58f : 0.42f);
-                _attackCooldown = _isAwakening ? 3.2f : (_isBoss ? 3.4f : 2.3f);
-                NativeFx.PlaySfx(NativeFx.TryGetFocusChargeClip(), 0.28f, 0.88f);
+                _windup = _isAwakening ? 0.65f : (_isBoss ? (enraged ? 0.44f : 0.56f) : 0.42f);
+                _attackCooldown = meleeCd;
+                NativeFx.PlaySfx(NativeFx.TryGetFocusChargeClip(), 0.28f, enraged ? 0.78f : 0.88f);
             }
 
-            // Regular field only: vanilla-style Shade Soul projectile at medium range.
-            if (!_isBoss && !_isAwakening) {
+            if (allowOrbs) {
                 _orbCooldown -= dt;
                 if (_orbCooldown <= 0f && dist is >= 4.2f and <= 13.5f && !hero.cState.dead) {
-                    _orbCooldown = 4.6f;
+                    _orbCooldown = orbCd;
                     FireVoidOrb(toHero.normalized);
                 }
             }
@@ -128,7 +142,7 @@ internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
         transform.position += (Vector3)(_velocity * dt);
         float windupNorm = _windup > 0f ? Clamp01(1f - _windup / 0.65f) : 0f;
         _flare.DrawShade(transform.position, _shell.position, clock, windupNorm, _hitFlash,
-            _remaining, _maxHits, _facing);
+            _remaining, _maxHits, _facing, enraged);
     }
 
     private void PerformMeleeLunge(Vector3 toHero, HeroController hero) {
@@ -154,10 +168,10 @@ internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
 
     public void Hit(HitInstance hit) {
         var coop = HybridCoopManager.Instance;
-        int weight = RemoteDownedHitbox.GetReviveHitWeight(hit);
+        int damage = RemoteDownedHitbox.GetReviveHitDamage(hit, _isAwakening);
         if (_router == null || coop == null || coop.Downed.IsDowned ||
             !coop.Downed.IsPartnerDowned || !coop.Transport.IsConnected ||
-            coop.Transport.PartnerPlayerId != _partnerId || weight <= 0) return;
+            coop.Transport.PartnerPlayerId != _partnerId || damage <= 0) return;
 
         float now = Time.unscaledTime;
         if (now < _nextHitTime) return;
@@ -175,7 +189,7 @@ internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
         var packet = new ReviveStatePacket {
             TargetPlayerId = _partnerId,
             EventType = ReviveEventType.ReviveHit,
-            RemainingHits = (byte)weight,
+            RemainingHits = (ushort)Clamp(damage, 1, ushort.MaxValue),
             Episode = _episode,
             Scene = coop.Downed.PartnerDownScene
         };

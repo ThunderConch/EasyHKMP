@@ -82,7 +82,7 @@ internal sealed partial class SoulFlare {
     }
 
     internal void DrawShade(Vector3 pos, Vector3 shellPos, float clock, float windup, float hitFlash,
-        int remaining, int maxHits, float facing) {
+        int remaining, int maxHits, float facing, bool enraged = false) {
         BeginFrame();
         pos.z = Min(pos.z, shellPos.z) - 0.12f;
 
@@ -111,19 +111,31 @@ internal sealed partial class SoulFlare {
             }
         }
 
-        // Core Void head + twin Void horns silhouette.
-        Glow(pos + Vector3.up * 0.05f, 0.88f, Ink, 0.94f);
+        // Core Void head + twin Void horns silhouette (deeper Void aura at 4+ downs).
+        if (enraged) {
+            float auraPulse = 1.28f + 0.16f * Sin(clock * 6.5f);
+            Glow(pos, auraPulse, Ink, 0.78f);
+            for (int k = 0; k < 4; k++) {
+                float a = clock * 2.2f + k * (PI * 0.5f);
+                Streak(pos + Dir(a) * 0.35f, a + 0.8f, 0.72f, 0.11f, Ink, 0.68f);
+            }
+        }
+        Glow(pos + Vector3.up * 0.05f, enraged ? 0.98f : 0.88f, Ink, 0.96f);
         Glow(pos + Vector3.up * 0.08f, 0.62f, Ink, 0.98f);
-        Streak(pos + new Vector3(-0.22f, 0.25f, 0f), PI * 0.5f + 0.34f, 0.62f, 0.16f, Ink, 0.95f);
-        Streak(pos + new Vector3(0.22f, 0.25f, 0f), PI * 0.5f - 0.34f, 0.62f, 0.16f, Ink, 0.95f);
+        Streak(pos + new Vector3(-0.22f, 0.25f, 0f), PI * 0.5f + 0.34f, enraged ? 0.72f : 0.62f, 0.16f, Ink, 0.95f);
+        Streak(pos + new Vector3(0.22f, 0.25f, 0f), PI * 0.5f - 0.34f, enraged ? 0.72f : 0.62f, 0.16f, Ink, 0.95f);
 
-        // Luminous Hollow Knight Shade eyes (glowing pure white, intensifying during attack windup).
-        float eyeBoost = 1f + windup * 0.65f;
+        // Luminous Hollow Knight Shade eyes (glowing pure white, fiercer when enraged or winding up).
+        float eyeBoost = (enraged ? 1.38f : 1f) + windup * 0.65f;
         float eyeShift = facing * 0.12f;
         Vector3 leftEye = pos + new Vector3(eyeShift - 0.13f, 0.08f, 0f);
         Vector3 rightEye = pos + new Vector3(eyeShift + 0.13f, 0.08f, 0f);
-        Glow(leftEye, 0.11f * eyeBoost, Pearl, 0.96f, 1.35f);
-        Glow(rightEye, 0.11f * eyeBoost, Pearl, 0.96f, 1.35f);
+        if (enraged) {
+            Glow(leftEye, 0.22f * eyeBoost, Blue, 0.62f, 1.35f);
+            Glow(rightEye, 0.22f * eyeBoost, Blue, 0.62f, 1.35f);
+        }
+        Glow(leftEye, 0.11f * eyeBoost, Pearl, 0.98f, 1.35f);
+        Glow(rightEye, 0.11f * eyeBoost, Pearl, 0.98f, 1.35f);
 
         // Subtle pale Soul aura around the Shade during melee windup or hit flash.
         if (windup > 0.05f) {
@@ -134,13 +146,15 @@ internal sealed partial class SoulFlare {
             Halo(pos, 0.45f + (1f - hitFlash) * 0.95f, Pearl, hitFlash * 0.85f);
         }
 
-        // Arched diegetic Soul pips right above the Shade's horns.
+        // Arched diegetic Soul pips right above the Shade's horns (1 pip for awakening, up to 6 proportional pips for real HP).
         if (maxHits > 0 && remaining > 0) {
-            int filled = Max(0, maxHits - remaining);
-            float spread = Min(2.15f, 0.28f * (maxHits - 1));
-            var basePos = pos + new Vector3(0f, 1.05f, 0f);
-            for (int i = 0; i < maxHits; i++) {
-                float u = maxHits == 1 ? 0f : (i / (float)(maxHits - 1)) * 2f - 1f;
+            int pipCount = maxHits == 1 ? 1 : Min(maxHits, 6);
+            float ratio = Clamp01(1f - remaining / (float)maxHits);
+            int filled = Clamp(FloorToInt(ratio * pipCount + 0.001f), 0, pipCount);
+            float spread = Min(2.0f, 0.30f * (pipCount - 1));
+            var basePos = pos + new Vector3(0f, 1.08f, 0f);
+            for (int i = 0; i < pipCount; i++) {
+                float u = pipCount == 1 ? 0f : (i / (float)(pipCount - 1)) * 2f - 1f;
                 float x = u * (spread * 0.5f);
                 float y = (1f - u * u) * 0.22f + 0.03f * Sin(clock * 3.4f + i * 0.7f);
                 var pip = basePos + new Vector3(x, y, 0f);

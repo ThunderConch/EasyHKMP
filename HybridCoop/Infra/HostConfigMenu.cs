@@ -10,7 +10,7 @@ namespace EasyHKMP.HybridCoop.Infra
     [Serializable]
     public class HostConfigSettings
     {
-        public float BossHpMultiplier = 1.8f;        // 1.0x ~ 3.0x
+        public float BossHpMultiplier = 1.5f;        // 1.0x ~ 3.0x
         public float BossSoulGainMultiplier = 1.0f;  // 0.5x ~ 1.5x
         public bool AllowUnvisitedBenchWarp = false; // 미방문 벤치 워프 허용 (기본 꺼짐: 시퀀스 브레이크 방지)
         public bool AllowFieldRevive = false;        // 일반 필드 빈사 구출 허용 (같은 방에 동료가 있을 때만)
@@ -20,7 +20,7 @@ namespace EasyHKMP.HybridCoop.Infra
 
         public void Clamp()
         {
-            if (float.IsNaN(BossHpMultiplier)) BossHpMultiplier = 1.8f;
+            if (float.IsNaN(BossHpMultiplier)) BossHpMultiplier = 1.5f;
             if (float.IsNaN(BossSoulGainMultiplier)) BossSoulGainMultiplier = 1f;
             BossHpMultiplier = Mathf.Clamp(BossHpMultiplier, 1.0f, 3.0f);
             BossSoulGainMultiplier = Mathf.Clamp(BossSoulGainMultiplier, 0.5f, 1.5f);
@@ -48,7 +48,7 @@ namespace EasyHKMP.HybridCoop.Infra
         private float _sentSoul;
         private bool _sentUnvisitedWarp;
         private bool _sentFieldRevive;
-        private float _remoteHp = 1.8f;
+        private float _remoteHp = 1.5f;
         private float _remoteSoul = 1f;
         private bool _remoteUnvisitedWarp;
         private bool _remoteFieldRevive;
@@ -170,7 +170,7 @@ namespace EasyHKMP.HybridCoop.Infra
         private void OnPartnerDisconnected(ushort id)
         {
             _visible = false;
-            _remoteHp = 1.8f;
+            _remoteHp = 1.5f;
             _remoteSoul = 1f;
             _remoteUnvisitedWarp = false;
             _remoteFieldRevive = false;

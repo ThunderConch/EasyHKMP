@@ -43,10 +43,10 @@ namespace EasyHKMP.HybridCoop.Revive
             var coop = HybridCoopManager.Instance;
             // When the partner's escaped ReviveShade is active, the rescuer strikes the Shade rather than the empty shell.
             if (coop?.ReviveUI?.HasPartnerShade == true) return;
-            int weight = GetReviveHitWeight(hit);
+            int damage = GetReviveHitDamage(hit, coop?.Downed?.IsPartnerAwakening == true);
             if (!IsActiveDownedTarget || _router == null || coop == null || coop.Downed.IsDowned ||
                 !coop.Downed.IsPartnerDowned || !coop.Transport.IsConnected ||
-                coop.Transport.PartnerPlayerId != RemotePlayerId || weight <= 0) return;
+                coop.Transport.PartnerPlayerId != RemotePlayerId || damage <= 0) return;
 
             uint episode = coop.Downed.PartnerDownEpisode;
             if (_episode != episode)
@@ -63,37 +63,48 @@ namespace EasyHKMP.HybridCoop.Revive
             {
                 TargetPlayerId = RemotePlayerId,
                 EventType = ReviveEventType.ReviveHit,
-                RemainingHits = (byte)weight,
+                RemainingHits = (ushort)Mathf.Clamp(damage, 1, ushort.MaxValue),
                 Episode = episode,
                 Scene = coop.Downed.PartnerDownScene
             };
             _router.SendReliable(HybridPacketId.ReviveState, packet.Serialize());
         }
 
-        // Normal nail slashes count as 1 hit; Nail Arts and Spells count as 2 hits for risk-reward rescues.
-        internal static int GetReviveHitWeight(HitInstance hit)
+        // Uses real Hollow Knight attack damage (nail upgrades, Strength, Nail Arts, Spells, Shaman Stone).
+        // King's Pass first encounter stays a clean 1-hit awakening.
+        internal static int GetReviveHitDamage(HitInstance hit, bool awakening)
         {
             var hero = HeroController.instance;
             if (hit.IsExtraDamage || !hit.Source || !hero) return 0;
 
+            bool valid = false;
             if (hit.AttackType == AttackTypes.Spell)
             {
-                return hit.Source.transform.IsChildOf(hero.transform) ||
+                valid = hit.Source.transform.IsChildOf(hero.transform) ||
                     hit.Source.name.Contains("Fireball") || hit.Source.name.Contains("Quake") ||
-                    hit.Source.name.Contains("Scream") ? 2 : 0;
+                    hit.Source.name.Contains("Scream");
             }
-
-            if (hit.AttackType != AttackTypes.Nail) return 0;
-
-            Transform attacks = hero.transform.Find("Attacks");
-            if (!attacks || !hit.Source.transform.IsChildOf(attacks)) return 0;
-
-            for (Transform part = hit.Source.transform; part != attacks; part = part.parent)
+            else if (hit.AttackType == AttackTypes.Nail)
             {
-                if (part.name is "Great Slash" or "Dash Slash" or "Cyclone Slash") return 2;
-                if (part.TryGetComponent<NailSlash>(out _)) return 1;
+                Transform attacks = hero.transform.Find("Attacks");
+                if (attacks && hit.Source.transform.IsChildOf(attacks))
+                {
+                    for (Transform part = hit.Source.transform; part != attacks; part = part.parent)
+                    {
+                        if (part.TryGetComponent<NailSlash>(out _) ||
+                            part.name is "Great Slash" or "Dash Slash" or "Cyclone Slash")
+                        {
+                            valid = true;
+                            break;
+                        }
+                    }
+                }
             }
-            return 0;
+
+            if (!valid) return 0;
+            if (awakening) return 1;
+            float mult = hit.Multiplier > 0f ? hit.Multiplier : 1f;
+            return Mathf.Max(1, Mathf.RoundToInt(hit.DamageDealt * mult));
         }
     }
 }
