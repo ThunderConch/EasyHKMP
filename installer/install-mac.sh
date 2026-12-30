@@ -608,6 +608,9 @@ main() {
     check_writable
 
     if [ ! -f "$here/files/$folder/HKMP.dll" ]; then
+        if [ "$folder" != "HKMP-1.5.12620" ] && [ -f "$here/files/HKMP-1.5.12620/HKMP.dll" ]; then
+            fail "이 설치 파일은 최신 할로우 나이트(1.5.12620)용입니다. 스팀에서 할로우 나이트 베타를 '없음(최신 1.5.12620)'으로 변경한 뒤 다시 실행해 주세요. / This installer is for Hollow Knight 1.5.12620. In Steam, set Hollow Knight Betas to 'None' (latest 1.5.12620) and run again."
+        fi
         # Started without the rest of the zip
         step 'Downloading Easy HKMP'
         download "$RELEASE_URL" "$TEMP/mod.zip" || fail 'Could not download Easy HKMP. Check your internet connection and try again.'

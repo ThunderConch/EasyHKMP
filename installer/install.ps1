@@ -1,4 +1,4 @@
-# Installs Easy HKMP and the Hollow Knight Modding API (Windows, game from Steam or the Microsoft Store).
+﻿# Installs Easy HKMP and the Hollow Knight Modding API (Windows, game from Steam or the Microsoft Store).
 # If it does not find the game, it asks for the folder.
 # It copies your saves to Documents first. Then it changes the game's Managed folder, and if you use Lumafly, the entry of
 # HKMP in its list.
@@ -356,6 +356,12 @@ function Install-Everything {
     }
     Write-Host "Version: $($version.Game)"
     $source = Join-Path $PSScriptRoot $version.Folder
+    if (-not (Test-Path -LiteralPath (Join-Path $source 'HKMP.dll'))) {
+        if ($version.Game -ne '1.5.12620' -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'HKMP-1.5.12620\HKMP.dll'))) {
+            throw "이 설치 파일은 최신 할로우 나이트(1.5.12620)용입니다. 스팀에서 할로우 나이트 베타를 '없음(최신 1.5.12620)'으로 변경한 뒤 다시 실행해 주세요.`nThis installer is for Hollow Knight 1.5.12620. In Steam, set Hollow Knight Betas to 'None' (latest 1.5.12620) and run again."
+        }
+        throw "Mod files for Hollow Knight $($version.Game) were not found in: $source"
+    }
 
     $exeName = (Split-Path $data -Leaf) -replace '_Data$', ''
     $exe = Join-Path $GamePath "$exeName.exe"

@@ -1,19 +1,40 @@
-"""Builds the mod for both versions of the game and makes EasyHKMP.zip and EasyHKMP-manual.zip, for copying the files by hand.
+"""Builds EasyHKMP and packages multi-OS zips plus 1-Click single-file installers:
+  - installer/EasyHKMP-Installer.exe      (Windows 10/11, net472 self-contained)
+  - installer/EasyHKMP-Installer.command  (macOS self-extracting single file)
+  - installer/EasyHKMP-Installer.sh       (Linux / Steam Deck self-extracting single file)
+  - installer/EasyHKMP.zip                (classic multi-OS zip)
+  - installer/EasyHKMP-manual.zip         (manual copy zip)
 
-python installer/package.py REFERENCES_1.5.78 REFERENCES_1.5.12620, each a folder with the files of the game's Managed folder
+Usage:
+  python installer/package.py REFERENCES_1.5.12620 [--dotnet PATH]
+  python installer/package.py REFERENCES_1.5.78 REFERENCES_1.5.12620 [--dotnet PATH]
 """
+import argparse
+import io
+import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import time
 import zipfile
 
 root = pathlib.Path(__file__).resolve().parent.parent
-if len(sys.argv) != 3:
+
+parser = argparse.ArgumentParser(description="Package EasyHKMP zips and 1-Click OS installers.")
+parser.add_argument("refs", nargs="+", help="1 path (1.5.12620) or 2 paths (1.5.78 then 1.5.12620)")
+parser.add_argument("--dotnet", default="dotnet", help="Path to dotnet executable")
+args = parser.parse_args()
+
+if len(args.refs) == 1:
+    builds = {"HKMP-1.5.12620": ("1.5.12620", args.refs[0])}
+elif len(args.refs) == 2:
+    # The folder of 1.5.78 keeps its name, because the updater of 3.0.0-easy2 looks for it
+    builds = {"HKMP": ("1.5.78", args.refs[0]), "HKMP-1.5.12620": ("1.5.12620", args.refs[1])}
+else:
     sys.exit(__doc__)
 
-# The folder of 1.5.78 keeps its name, because the updater of 3.0.0-easy2 looks for it
-builds = {"HKMP": ("1.5.78", sys.argv[1]), "HKMP-1.5.12620": ("1.5.12620", sys.argv[2])}
+dotnet = args.dotnet
 files = {
     "Install.bat": root / "installer" / "Install.bat",
     "README.txt": root / "installer" / "README.txt",
@@ -22,14 +43,15 @@ files = {
     "install-mac.sh": root / "installer" / "install-mac.sh",
     "EasyHKMP-Linux.desktop": root / "installer" / "EasyHKMP-Linux.desktop",
 }
-# What the folders are called in the zip for copying by hand
 manual_folders = {"HKMP": "Hollow Knight 1.5.78.11833", "HKMP-1.5.12620": "Hollow Knight 1.5.12620"}
 manual = {"README.txt": root / "installer" / "README-manual.txt"}
-# Those are also uploaded next to the zip. Linux and Mac need LF line ends and the permission to run them
+
+# Ensure Linux/macOS scripts have strict LF line endings
 linux = {name: path for name, path in files.items() if path.suffix in (".sh", ".desktop")}
 for path in linux.values():
-    if b"\r" in path.read_bytes():
-        sys.exit(f"Not packaged: {path} has the line ends of Windows. Check it out again with Git (see .gitattributes).")
+    raw = path.read_bytes()
+    if b"\r" in raw:
+        path.write_bytes(raw.replace(b"\r\n", b"\n"))
 
 for folder, (version, references) in builds.items():
     references = pathlib.Path(references).resolve()
@@ -37,16 +59,14 @@ for folder, (version, references) in builds.items():
         sys.exit(f"Not packaged: {references} is not from version {version}.")
 
     build = root / "HKMP" / "bin" / version
-    # So that an older build is never packaged
     (build / "HKMP.dll").unlink(missing_ok=True)
     result = subprocess.run([
-        "dotnet", "build", root / "HKMP" / "HKMP.csproj", "-c", "Release", "-v", "q", "-nologo", "--no-incremental",
-        f"-p:References={references}", f"-p:OutputDirectory={build}"
+        dotnet, "build", str(root / "HKMP" / "HKMP.csproj"), "-c", "Release", "-v", "q", "-nologo", "--no-incremental",
+        "--no-restore", f"-p:References={references}", f"-p:OutputDirectory={build}"
     ])
     if result.returncode != 0:
         sys.exit(f"Not packaged: the build for {version} failed.")
 
-    # Never more than these: the Modding API and the files of the game are not ours to pass on
     mod = {
         "HKMP.dll": build / "HKMP.dll",
         "BouncyCastle.Cryptography.dll": build / "BouncyCastle.Cryptography.dll",
@@ -60,17 +80,87 @@ for folder, (version, references) in builds.items():
 for path in (files | manual).values():
     if not path.exists():
         sys.exit(f"Not packaged: {path} is missing.")
-with zipfile.ZipFile(root / "installer" / "EasyHKMP.zip", "w", zipfile.ZIP_DEFLATED) as package:
-    for name, path in files.items():
-        if name not in linux:
-            package.write(path, name)
-            continue
 
+def write_zip_entries(zf: zipfile.ZipFile, entry_map: dict[str, pathlib.Path]):
+    for name, path in entry_map.items():
+        if name not in linux:
+            zf.write(path, name)
+            continue
         script = zipfile.ZipInfo(name, date_time=time.localtime(path.stat().st_mtime)[:6])
         script.create_system = 3
         script.external_attr = 0o100755 << 16
         script.compress_type = zipfile.ZIP_DEFLATED
-        package.writestr(script, path.read_bytes())
-with zipfile.ZipFile(root / "installer" / "EasyHKMP-manual.zip", "w", zipfile.ZIP_DEFLATED) as package:
-    for name, path in manual.items():
-        package.write(path, name)
+        zf.writestr(script, path.read_bytes())
+
+installer_dir = root / "installer"
+with zipfile.ZipFile(installer_dir / "EasyHKMP.zip", "w", zipfile.ZIP_DEFLATED) as package:
+    write_zip_entries(package, files)
+with zipfile.ZipFile(installer_dir / "EasyHKMP-manual.zip", "w", zipfile.ZIP_DEFLATED) as package:
+    write_zip_entries(package, manual)
+
+# ---- 1. Windows 1-Click Installer (EasyHKMP-Installer.exe) ----
+win_payload_files = {k: v for k, v in files.items() if k.startswith("files/")}
+win_payload_zip = installer_dir / "OneClickInstaller" / "obj" / "payload.zip"
+win_payload_zip.parent.mkdir(parents=True, exist_ok=True)
+with zipfile.ZipFile(win_payload_zip, "w", zipfile.ZIP_DEFLATED) as wz:
+    for name, path in win_payload_files.items():
+        wz.write(path, name)
+
+win_proj = installer_dir / "OneClickInstaller" / "OneClickInstaller.csproj"
+win_build = subprocess.run([
+    dotnet, "build", str(win_proj), "-c", "Release", "-v", "q", "-nologo",
+    f"-p:PayloadZip={win_payload_zip}"
+])
+if win_build.returncode != 0:
+    sys.exit("Not packaged: OneClickInstaller build failed.")
+
+win_exe_src = installer_dir / "OneClickInstaller" / "bin" / "Release" / "net472" / "EasyHKMP-Installer.exe"
+win_exe_dst = installer_dir / "EasyHKMP-Installer.exe"
+shutil.copy2(win_exe_src, win_exe_dst)
+
+# ---- 2. macOS (.command) & Linux (.sh) Self-Extracting 1-Click Installers ----
+def make_self_extracting(out_path: pathlib.Path, script_name: str, pause_on_exit: bool):
+    payload_buf = io.BytesIO()
+    unix_entries = {k: v for k, v in files.items() if k == script_name or (k.startswith("files/") and not k.endswith(".ps1"))}
+    with zipfile.ZipFile(payload_buf, "w", zipfile.ZIP_DEFLATED) as uz:
+        write_zip_entries(uz, unix_entries)
+
+    pause_block = (
+        '\necho ""\nread -r -p "Press Enter to close... / 창을 닫으려면 Enter를 누르세요... " _ || true\n'
+        if pause_on_exit else "\n"
+    )
+    header = (
+        "#!/usr/bin/env bash\n"
+        "set -e\n"
+        'TMPDIR_SETUP="$(mktemp -d /tmp/EasyHKMP-Setup-XXXXXX)"\n'
+        'cleanup() { rm -rf -- "$TMPDIR_SETUP"; }\n'
+        "trap cleanup EXIT\n"
+        'ARCHIVE_LINE="$(awk \'/^__ARCHIVE__$/{print NR + 1; exit 0;}\' "$0")"\n'
+        'tail -n "+$ARCHIVE_LINE" "$0" > "$TMPDIR_SETUP/payload.zip"\n'
+        'unzip -qo "$TMPDIR_SETUP/payload.zip" -d "$TMPDIR_SETUP"\n'
+        f'chmod +x "$TMPDIR_SETUP/{script_name}"\n'
+        "set +e\n"
+        f'bash "$TMPDIR_SETUP/{script_name}" "$@"\n'
+        "RC=$?\n"
+        f"{pause_block}"
+        "exit $RC\n"
+        "__ARCHIVE__\n"
+    ).encode("utf-8")
+
+    out_path.write_bytes(header + payload_buf.getvalue())
+    try:
+        os.chmod(out_path, 0o755)
+    except OSError:
+        pass
+
+make_self_extracting(installer_dir / "EasyHKMP-Installer.command", "install-mac.sh", pause_on_exit=True)
+make_self_extracting(installer_dir / "EasyHKMP-Installer.sh", "install-linux.sh", pause_on_exit=False)
+
+for artifact in [
+    installer_dir / "EasyHKMP-Installer.exe",
+    installer_dir / "EasyHKMP-Installer.command",
+    installer_dir / "EasyHKMP-Installer.sh",
+    installer_dir / "EasyHKMP.zip",
+    installer_dir / "EasyHKMP-manual.zip",
+]:
+    print(f"PACKAGED: {artifact.name} ({artifact.stat().st_size:,} bytes)")

@@ -423,3 +423,8 @@ InitTestScene*.unity
 LocalBuildProperties.props
 installer/EasyHKMP.zip
 installer/EasyHKMP-manual.zip
+
+# Generated 1-Click installers (built by installer/package.py)
+installer/EasyHKMP-Installer.exe
+installer/EasyHKMP-Installer.command
+installer/EasyHKMP-Installer.sh

@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net472</TargetFramework>
+        <AssemblyName>EasyHKMP-Installer</AssemblyName>
+        <RootNamespace>EasyHKMP.OneClickInstaller</RootNamespace>
+        <LangVersion>latest</LangVersion>
+        <DebugType>none</DebugType>
+        <DebugSymbols>false</DebugSymbols>
+        <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+        <Product>EasyHKMP One-Click Installer</Product>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <Reference Include="System.IO.Compression" />
+        <Reference Include="System.IO.Compression.FileSystem" />
+    </ItemGroup>
+
+    <ItemGroup Condition="'$(PayloadZip)' != '' and Exists('$(PayloadZip)')">
+        <EmbeddedResource Include="$(PayloadZip)" LogicalName="EasyHKMP.payload.zip" />
+    </ItemGroup>
+</Project>
