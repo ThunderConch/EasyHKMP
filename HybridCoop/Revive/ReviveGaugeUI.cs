@@ -68,26 +68,45 @@ namespace EasyHKMP.HybridCoop.Revive
         {
             if (downed && !_partnerDowned) _partnerDownedAt = Time.unscaledTime;
             _partnerDowned = downed;
-            _partnerMaxHits = downCount > 0 ? DownedController.HitsForDown(downCount) : 0;
+            _partnerMaxHits = downed && downCount == 0 ? 1 : (downCount > 0 ? DownedController.HitsForDown(downCount) : 0);
             _partnerRemainingHits = remainingHits;
         }
 
         private void OnGUI()
         {
-            if (_partnerDowned && _remotePartnerTransform != null && !_learnedRescue)
+            var downedCtrl = Core.HybridCoopManager.Instance?.Downed;
+            if (_partnerDowned && _remotePartnerTransform != null)
             {
-                Hkmp.Ui.CoopHud.DelayedWhisper(
-                    CoopText.Pick("Strike with nail or spell to revive", "대못·주문으로 타격해 구출"),
-                    Time.unscaledTime - _partnerDownedAt, 3.5f);
-                return;
+                if (downedCtrl?.IsPartnerAwakening == true)
+                {
+                    Hkmp.Ui.CoopHud.DelayedWhisper(
+                        CoopText.Pick("Strike with your nail to awaken", "대못으로 타격해 깨우기"),
+                        Time.unscaledTime - _partnerDownedAt, 4.0f);
+                    return;
+                }
+                if (!_learnedRescue)
+                {
+                    Hkmp.Ui.CoopHud.DelayedWhisper(
+                        CoopText.Pick("Strike with nail or spell to revive", "대못·주문으로 타격해 구출"),
+                        Time.unscaledTime - _partnerDownedAt, 3.5f);
+                    return;
+                }
             }
 
-            var downedCtrl = Core.HybridCoopManager.Instance?.Downed;
-            if (downedCtrl != null && downedCtrl.IsDowned && HeroController.SilentInstance != null && !_learnedDowned)
+            if (downedCtrl != null && downedCtrl.IsDowned && HeroController.SilentInstance != null)
             {
-                Hkmp.Ui.CoopHud.DelayedWhisper(
-                    CoopText.Pick("Partner can strike to revive", "동료의 대못으로 부활"),
-                    Time.unscaledTime - _localDownedAt, 4.5f);
+                if (downedCtrl.IsAwakening)
+                {
+                    Hkmp.Ui.CoopHud.DelayedWhisper(
+                        CoopText.Pick("Awaiting partner's nail · [Jump] Awaken", "동료의 대못을 기다리는 중 · [점프] 일어나기"),
+                        Time.unscaledTime - _localDownedAt, 6.0f);
+                }
+                else if (!_learnedDowned)
+                {
+                    Hkmp.Ui.CoopHud.DelayedWhisper(
+                        CoopText.Pick("Partner can strike to revive", "동료의 대못으로 부활"),
+                        Time.unscaledTime - _localDownedAt, 4.5f);
+                }
             }
         }
     }

@@ -25,14 +25,14 @@ internal sealed class FallenMask : MonoBehaviour {
         if (!visible) return;
         if (!pose) {
             pose = new GameObject("HybridCoop Fallen Mask").AddComponent<FallenMask>();
-            pose.Setup(target);
+            pose.Setup(target, silent: maxHits == 1);
         }
         pose._remaining = remaining;
         pose._maxHits = maxHits;
         pose.Draw();
     }
 
-    private void Setup(Transform target) {
+    private void Setup(Transform target, bool silent = false) {
         _target = target;
         var hero = HeroController.SilentInstance;
         var animator = hero ? hero.GetComponent<tk2dSpriteAnimator>() : null;
@@ -67,7 +67,7 @@ internal sealed class FallenMask : MonoBehaviour {
         _body = body;
         _wasHidden = body.forceRenderingOff;
         body.forceRenderingOff = true;
-        Core.NativeFx.SpawnVoidBurst(target.position + Vector3.up * 0.2f, 0.72f, 0.85f);
+        if (!silent) Core.NativeFx.SpawnVoidBurst(target.position + Vector3.up * 0.2f, 0.72f, 0.85f);
     }
 
     // Clip the atlas mesh in sprite space so packed/rotated sprites keep their own UVs.

@@ -16,12 +16,16 @@ namespace EasyHKMP.HybridCoop.Revive
         private const int SoulCap = 20;
         private const float DownedSpeed = 0.2f;
         private const float ReviveProtection = 2f;
+        private const string AwakeningScene = "Tutorial_01";
+        private const float SelfAwakenDelay = 6f;
 
         internal static int HitsForDown(int downCount) =>
             Math.Min(3 + Math.Max(0, downCount - 1) * 2, MaximumHits);
 
         public bool IsDowned { get; private set; }
         public bool IsPartnerDowned { get; private set; }
+        internal bool IsAwakening { get; private set; }
+        internal bool IsPartnerAwakening => IsPartnerDowned && PartnerDownCount == 0;
         public int DownCount { get; private set; }
         public int RemainingHits { get; private set; }
         public int MaxHitsForCurrentDown { get; private set; }
@@ -49,6 +53,8 @@ namespace EasyHKMP.HybridCoop.Revive
         private bool _encounterEnded;
         private bool _allowVanillaDeath;
         private bool _wasAtSpaBench;
+        private bool _awakeningDone;
+        private float _awakeningStartedAt;
 
         public void Initialize(IHybridTransport transport, HybridPacketRouter router)
         {
@@ -98,8 +104,11 @@ namespace EasyHKMP.HybridCoop.Revive
 
         private bool IsProtected => IsDowned || Time.unscaledTime < _protectedUntil;
 
-        private void OnMove(On.HeroController.orig_Move orig, HeroController self, float direction) =>
+        private void OnMove(On.HeroController.orig_Move orig, HeroController self, float direction)
+        {
+            if (IsAwakening) { orig(self, 0f); return; }
             orig(self, IsDowned ? direction * DownedSpeed : direction);
+        }
 
         private void OnTakeHealth(On.PlayerData.orig_TakeHealth orig, PlayerData self, int amount)
         {
@@ -163,16 +172,18 @@ namespace EasyHKMP.HybridCoop.Revive
             switch (packet.EventType)
             {
                 case ReviveEventType.EnteredDowned:
-                    if (packet.TargetPlayerId != sender || !BossArenaDetector.IsReviveRuleScene() || _encounterEnded ||
-                        packet.Episode <= PartnerDownEpisode || packet.DownCount == 0 ||
-                        packet.RemainingHits != HitsForDown(packet.DownCount)) return;
+                    bool awakening = packet.Scene == AwakeningScene && packet.DownCount == 0 && packet.RemainingHits == 1;
+                    if (packet.TargetPlayerId != sender || packet.Episode <= PartnerDownEpisode) return;
+                    if (!awakening && (!BossArenaDetector.IsReviveRuleScene() || _encounterEnded ||
+                        packet.DownCount == 0 || packet.RemainingHits != HitsForDown(packet.DownCount))) return;
 
-                    HybridCoopManager.Instance?.ReviveUI?.Fracture();
+                    if (awakening) NativeFx.PlaySfx(NativeFx.TryGetFocusChargeClip(), 0.22f, 1.15f);
+                    else HybridCoopManager.Instance?.ReviveUI?.Fracture();
                     PartnerDownEpisode = packet.Episode;
                     PartnerDownScene = packet.Scene;
                     _soulGranted = 0;
                     SetPartnerState(sender, true, packet.DownCount, packet.RemainingHits);
-                    CheckPartyWipe();
+                    if (!awakening) CheckPartyWipe();
                     break;
 
                 case ReviveEventType.ReviveHit:
@@ -245,6 +256,7 @@ namespace EasyHKMP.HybridCoop.Revive
         private void Revive(HeroController hero)
         {
             IsDowned = false;
+            IsAwakening = false;
             _protectedUntil = Time.unscaledTime + ReviveProtection;
             hero.MaxHealth();
             SendLocalState(ReviveEventType.Revived);
@@ -287,6 +299,7 @@ namespace EasyHKMP.HybridCoop.Revive
                 HeroController.instance.AddHealth(1);
 
             IsDowned = false;
+            IsAwakening = false;
             _protectedUntil = 0;
             RemainingHits = 0;
             MaxHitsForCurrentDown = 0;
@@ -368,6 +381,25 @@ namespace EasyHKMP.HybridCoop.Revive
 
             if (IsDowned && !HasPartnerInScene()) ForceClearDownedState();
 
+            // Silent Team Cherry-style first encounter in King's Pass: guest begins dormant as a Vessel
+            // with 1 Soul pip until the host wakes them with a single nail tap (or self-awakens after 6s).
+            if (IsAwakening)
+            {
+                if (Time.unscaledTime - _awakeningStartedAt >= SelfAwakenDelay)
+                {
+                    var actions = GameManager.UnsafeInstance?.inputHandler?.inputActions;
+                    if (actions != null && (actions.jump.WasPressed || actions.attack.WasPressed))
+                    {
+                        HybridCoopManager.Instance?.ReviveUI?.Rattle(false, true);
+                        Revive(hero);
+                    }
+                }
+            }
+            else if (!_awakeningDone && !_transport.IsHost && !IsDowned && !IsPartnerDowned)
+            {
+                TryBeginAwakening(hero);
+            }
+
             float now = Time.unscaledTime;
             if (now < _nextSafetySample) return;
             _nextSafetySample = now + 0.2f;
@@ -385,6 +417,28 @@ namespace EasyHKMP.HybridCoop.Revive
             if (hero.cState.onGround && !hero.cState.hazardDeath && !hero.cState.transitioning &&
                 TryGroundedPosition(hero, hero.transform.position, 1.5f, out Vector2 safe)) _lastSafePosition = safe;
             else if (IsDowned && hero.transform.position.y < -30f) RecoverFromHazard(hero);
+        }
+
+        private void TryBeginAwakening(HeroController hero)
+        {
+            var game = GameManager.UnsafeInstance;
+            var data = PlayerData.instance;
+            if (!game || data == null || data.visitedDirtmouth ||
+                UnitySceneManager.GetActiveScene().name != AwakeningScene ||
+                game.gameState != GlobalEnums.GameState.PLAYING || game.IsInSceneTransition ||
+                !hero.cState.onGround || hero.cState.dead || hero.cState.transitioning ||
+                !HasPartnerInScene())
+                return;
+
+            _awakeningDone = true;
+            IsAwakening = true;
+            _awakeningStartedAt = Time.unscaledTime;
+            IsDowned = true;
+            _episode++;
+            _downedScene = AwakeningScene;
+            DownCount = 0;
+            RemainingHits = MaxHitsForCurrentDown = 1;
+            SendLocalState(ReviveEventType.EnteredDowned);
         }
 
         private void RecoverFromHazard(HeroController hero)
