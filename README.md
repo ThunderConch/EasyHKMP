@@ -3,8 +3,8 @@
 </p>
 
 <h3 align="center">
-  할로우 나이트 2인 협동 모드 (HybridCoop · 그림자 부활 · 1-Click 설치기)<br>
-  Hollow Knight 2-Player Co-op Mod over Steam — No VPN, No Port Forwarding.
+  할로우 나이트 2인 협동 & 결투 모드 (HybridCoop · 그림자 부활 · 결투의 시련 · 1-Click 설치기)<br>
+  Hollow Knight 2-Player Co-op & PvP Boss Brawl Mod over Steam — No VPN, No Port Forwarding.
 </h3>
 
 <p align="center">
@@ -23,7 +23,8 @@
 | **원격 원작 그림자 대리 처치** | 일반 필드 사망 후 남은 파트너의 원작 그림자를 대신 처치해 어느 방에 있든 깨진 영혼 그릇과 지오를 원격 복구 |
 | **4단계 보스 어그로 & 보스방 소환** | 보스방 입구 엘든링식 영혼 빛기둥 소환(`B` / `G`), 최소 2초 유지·폭딜 위협도·지속 피로도·힐 견제/부활 보호 4단계 보스 어그로, 보스 체력 기본 `1.5x` |
 | **필드 잡몹 공유 (기본 ON)** | 일반 필드 잡몹도 원작 체력 `1.0x` + 개인 지오 드랍으로 함께 사냥(`F10`에서 다음 방부터 토글 가능, 생명혈 고치는 개인 유지) |
-| **원작 톤 미감 & 다이이제틱 HUD** | 청록 유령 염색 제거, 닉네임·체력 숫자 기본 OFF(설정에서 ON 가능), 파트너 몸체 다이이제틱 체력 오라, 왕의 길 첫 조우 각성 연출, 업기(`G`)·벤치 워프(`V` 홀드) |
+| **원작 톤 미감 · 오디오 믹스 & 다이이제틱 HUD** | 청록 유령 염색 제거, 닉네임·체력 숫자 기본 OFF(설정에서 ON 가능), 파트너 몸체 다이이제틱 체력 오라, 2인 외형 자동 구분/중복 방지(`Three Prongs`), 2인 청감 검증 기반 피격 헤드룸·클리핑 방지 오디오, 왕의 길 첫 조우 각성 연출, 업기(`G`)·벤치 워프(`V` 홀드) |
+| **결투의 시련 (Trial of Rivals)** | 바보들의 투기장 4번째 영혼 표지판 & 멀티플레이 메뉴 해금 · 9가면/순수 대못/40부적/11칸 임시 평준화(세이브 100% 원복) · 3/5 스톡 시스템 · 수집가 보스 유리병 4타 막타 쟁탈 → **호넷(Hornet)** 직접 변신(0.7초 포효 락 · 40% 폭딜 캡 · 그로기) · 텍스트 0줄 다이이제틱 석판/대못 레버 준비실 |
 
 ---
 
@@ -54,6 +55,7 @@
 | **감정 표현 휠** | `G` 길게(`0.22초+`) | 왼쪽 스틱 클릭 |
 | **합류·투표 거절** | `N` | `↓ + 빠른 지도(LB/L1)` |
 | **파트너 벤치 워프** | `V` (`1.2초` 홀드) | `↓ + 빠른 지도(LB/L1)` 홀드 |
+| **결투 표지판 / 준비 벤치 / 초대 수락** | `↑` / `F` | `↑` (준비실 레버는 대못 전용) |
 | **채팅** | `T` | 설정에서 지정 가능 |
 
 ---
@@ -64,6 +66,9 @@
   - [HybridCoop 핵심 아키텍처](docs/design/01-hybrid-coop-core/overview.md)
   - [그림자 부활 & 첫 조우 GDD](docs/design/02-shade-revive/shade-revive-gdd.md) · [미감 & 검증](docs/design/02-shade-revive/aesthetic-and-verification.md)
   - [3-OS 1-Click 설치기 사양](docs/design/03-one-click-installer/installer-spec.md)
+  - [결투의 시련 (Trial of Rivals) GDD](docs/design/04-trial-of-rivals/boss-brawl-gdd.md)
+  - [기획 · 배포 의사결정 기록 (`D-01`~`D-18`)](docs/design/open-design-decisions.md)
+- **인게임 통합 QA 가이드 (`QA-01`~`QA-42`)**: [docs/qa/in-game-qa-guide.md](docs/qa/in-game-qa-guide.md) · [로컬 2인 회귀 기록](docs/qa/local-duo-regression.md) · [결투 연출 & 2인 음향 검증](docs/qa/trial-feel.md)
 - **HKMP 명령어 · 서버 설정 · 커스텀 스킨 · 개발 빌드 가이드**: [docs/HKMP.md](docs/HKMP.md) · [FORK_CHANGES.md](FORK_CHANGES.md)
 - **개인정보 / 텔레메트리**: 이 포크(`ThunderConch/EasyHKMP`)는 플레이어 수 집계 텔레메트리를 비활성화했으며, 게임 시작 시 GitHub 최신 릴리스 버전 확인만 수행합니다(`설정 > HKMP`에서 끌 수 있습니다).
 - **1-Click 패키징 명령**:

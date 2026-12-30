@@ -64,11 +64,13 @@ namespace EasyHKMP.HybridCoop.Revive
             SyncPartnerShade(coop, downed);
 
             FallenMask.Sync(ref _local, hero ? hero.transform : null, localDown,
-                localDown ? downed.RemainingHits : 0, localDown ? downed.MaxHitsForCurrentDown : 0);
+                localDown ? downed.RemainingHits : 0, localDown ? downed.MaxHitsForCurrentDown : 0,
+                arriving: localDown && downed.IsReviveArriving);
             // When the partner's escaped Shade is active, the Shade displays the Soul pips above itself.
             FallenMask.Sync(ref _remote, _remotePartnerTransform, _partnerDowned,
                 _partnerDowned && !_partnerShade ? _partnerRemainingHits : 0,
-                _partnerDowned && !_partnerShade ? _partnerMaxHits : 0);
+                _partnerDowned && !_partnerShade ? _partnerMaxHits : 0,
+                arriving: false);
         }
 
         private void SyncPartnerShade(Core.HybridCoopManager coop, DownedController downed)

@@ -7,11 +7,10 @@ namespace EasyHKMP.HybridCoop.TrialOfRivals;
 internal static class CollectorGlass {
     private static SpawnJarControl _source;
     private static bool _searched;
-    private static AudioClip _contact;
 
     internal static bool Contact(float volume, float pitch) {
-        if (!_contact) _contact = NativeFx.FindClip("sword_hit_window_1");
-        if (_contact) NativeFx.PlaySfx(_contact, volume, pitch);
+        var clip = NativeFx.FindClip("sword_hit_window_1");
+        if (clip) NativeFx.PlaySfx(clip, volume, pitch);
         else return Sound(volume * 0.45f, pitch);
         return true;
     }
@@ -50,13 +49,9 @@ internal static class CollectorGlass {
         var clips = Source.breakSound.Clips;
         if (clips == null || clips.Length == 0) return false;
         // Both clients should hear the same shower of glass on the winning strike.
-        foreach (var clip in clips) {
-            if (!clip || clip.name != "globe_break_larger") continue;
-            NativeFx.PlaySfx(clip, volume, pitch);
-            return true;
-        }
-        if (!clips[0]) return false;
-        NativeFx.PlaySfx(clips[0], volume, pitch);
+        int index = CollectorGlassPolicy.SelectBreakClipIndex(clips.Length, i => clips[i] ? clips[i].name : null);
+        if (index < 0 || !clips[index]) return false;
+        NativeFx.PlaySfx(clips[index], volume, pitch);
         return true;
     }
 

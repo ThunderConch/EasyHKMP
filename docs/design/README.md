@@ -1,6 +1,6 @@
 # EasyHKMP — HybridCoop & Trial of Rivals 설계 문서
 
-> **핵심 철학**: *"모드 티를 지우고, 팀 체리가 직접 만든 것처럼."*  
+> **핵심 철학**: *"모드 티를 지우고, 팀 체리가 직접 만든 것처럼."*<br>
 > 할로우 나이트(Hollow Knight)의 침묵, 긴장감, 원작 레벨 디자인을 훼손하지 않으면서 **둘이서 함께 모험하고, 보스를 공략하고, 때로는 투기장에서 겨루는** 2인 멀티플레이 확장 설계 문서 모음입니다.
 
 ---
@@ -20,18 +20,19 @@
 
 ## 문서 구조 (기능 · 브랜치별 정리)
 
-| 디렉터리 | 문서 | 대상 브랜치 | 핵심 의도 |
+| 디렉터리 | 문서 | 통합 상태 (`easy-hkmp`) | 핵심 의도 |
 |---|---|---|---|
-| `01-hybrid-coop-core/` | [overview.md](01-hybrid-coop-core/overview.md) | `easy-hkmp` | **왜 "필드 잡몹 공유 기본 ON(F10 전환) + 공유 보스" 하이브리드인가?** 전용 세이브, 동행(Carry), 벤치 워프, 보스 소환 사인, NPC 투표, 왕의 길 침묵 각성 |
-| `02-shade-revive/` | [shade-revive-gdd.md](02-shade-revive/shade-revive-gdd.md) | `feat/shade-revive` | **보스전 탈출 그림자 부활** · 다운 횟수 에스컬레이션 & 부활 체력 체감 · 일반 필드 기본 OFF 이유 · 크로스씬 그림자 처치 · 13개 엣지 케이스 |
-| `02-shade-revive/` | [aesthetic-and-verification.md](02-shade-revive/aesthetic-and-verification.md) | `feat/shade-revive` | **Ink & Soul 비주얼/오디오 가이드** · 시머 우선/지연 속삭임 UI · `VisualShowcase` & `HybridSmoke` 자동 검증 |
-| `03-one-click-installer/` | [installer-spec.md](03-one-click-installer/installer-spec.md) | `feat/shade-revive` | **Win · macOS · Linux/Steam Deck 원클릭 설치기** — 압축 해제 없이 파일 1개로 Steam 경로·게임 버전 자동 판별 + 세이브 백업 |
-| `04-trial-of-rivals/` | [boss-brawl-gdd.md](04-trial-of-rivals/boss-brawl-gdd.md) | `feat/trial-of-rivals` | **결투의 시련 (Trial of Rivals)** — 3스톡 · 4타 보스 영혼 유리병 · 15초 비대칭 보스 변신 · 40% 리키 버킷 · 준비실 석판/레버 & 드르륵 다이얼 |
+| `01-hybrid-coop-core/` | [overview.md](01-hybrid-coop-core/overview.md) | `easy-hkmp` 통합 완료 | **왜 "필드 잡몹 공유 기본 ON(F10 전환) + 공유 보스" 하이브리드인가?** 전용 세이브, 동행(Carry), 벤치 워프, 보스 소환 사인, NPC 투표, 왕의 길 침묵 각성 |
+| `02-shade-revive/` | [shade-revive-gdd.md](02-shade-revive/shade-revive-gdd.md) | `easy-hkmp` 통합 완료 *(보존: `feat/shade-revive`)* | **보스전 탈출 그림자 부활** · 다운 횟수 에스컬레이션 & 부활 체력 체감 · 일반 필드 기본 OFF 이유 · 크로스씬 그림자 처치 · 13개 엣지 케이스 |
+| `02-shade-revive/` | [aesthetic-and-verification.md](02-shade-revive/aesthetic-and-verification.md) | `easy-hkmp` 통합 완료 | **Ink & Soul 비주얼/오디오 가이드** · 시머 우선/지연 속삭임 UI · `VisualShowcase` & `HybridSmoke` 자동 검증 |
+| `03-one-click-installer/` | [installer-spec.md](03-one-click-installer/installer-spec.md) | `easy-hkmp` 통합 완료 | **Win · macOS · Linux/Steam Deck 원클릭 설치기** — 압축 해제 없이 파일 1개로 Steam 경로·게임 버전 자동 판별 + 세이브 백업 |
+| `04-trial-of-rivals/` | [boss-brawl-gdd.md](04-trial-of-rivals/boss-brawl-gdd.md) | `easy-hkmp` 통합 완료 *(동기화: `feat/trial-of-rivals`)* | **결투의 시련 (Trial of Rivals)** — 3↔5스톡 · 4타 수집가 보스 영혼 유리병 · 15초 호넷 비대칭 보스 변신 · 40% 리키 버킷 · 준비실 석판/레버 & 64비트 다이얼 |
+| *(결정 기록)* | [open-design-decisions.md](open-design-decisions.md) | `easy-hkmp` 확정 기록 | `D-01`~`D-18` 배포·버전·기획·오디오 의사결정 확정 이력 |
 
 ---
 
 ## 구현 현황 요약
 
-- **완료 & 병합 기반 (`easy-hkmp`)**: Steam P2P 연결, 전용 코옵 프로필, 하이브리드 코옵 코어, 동행(Carry), 벤치 워프, 보스 소환 사인, NPC 선택 투표, 왕의 길 각성 연출
-- **PR #1 구현 완료 (`feat/shade-revive`)**: 필드 잡몹 공유 기본 ON(F10 전환), 4단계 보스 어그로, 탈출 그림자 부활, 다운 횟수 에스컬레이션 & 부활 체력 체감, 크로스씬 원격 그림자 처치, 13개 엣지 케이스 하드닝, `VisualShowcase`, 3 OS 1-Click 설치기
-- **Phase 1 구현 완료 (`feat/trial-of-rivals`)**: 바보들의 투기장 아레나 + 3↔5스톡 + 4타 유리병 + 호넷 `IBrawlBoss` + 준비실 다이이제틱 석판/레버 & 64비트 다이얼 + 솔로 표지판 인게임 오버레이 → 추후 Phase 2(거짓 기사·그림) → Phase 3+(전체 본편 보스 확장)
+- **통합 기본 브랜치 (`easy-hkmp`, `3.0.0-easy24-hybrid15` / 프로토콜 `trial-8`)**: Steam P2P 연결, 전용 코옵 프로필, 하이브리드 코옵 코어, 필드 잡몹 공유 기본 ON(F10 전환), 4단계 보스 어그로, 탈출 그림자 부활 & 크로스씬 원격 그림자 처치, 2인 외형 자동 구분(`Three Prongs`), 2인 청감 검증 오디오 믹스, 3-OS 1-Click 설치기, **결투의 시련 Phase 1(호넷·수집가 유리병·준비실 석판/레버·솔로 표지판 인게임 오버레이)** 전량 통합 완료
+- **보존 브랜치 (`feat/shade-revive`, `3.0.0-easy24-hybrid14` / 프로토콜 `shade-6`)**: 결투의 시련 미포함 Co-op + 그림자 부활 전용 스냅샷
+- **추후 확장 (`feat/trial-of-rivals`)**: 2인 Steam 원격 QA 완료 후 Phase 2(거짓 기사·그림) → Phase 3+(전체 본편 보스 확장) 진행

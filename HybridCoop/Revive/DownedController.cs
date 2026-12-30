@@ -40,6 +40,7 @@ namespace EasyHKMP.HybridCoop.Revive
         internal uint PartnerDownEpisode { get; private set; }
         internal string PartnerDownScene { get; private set; }
         internal uint LocalDownEpisode => _episode;
+        internal bool IsReviveArriving => _reviveArriving;
         internal bool IsRemoteReviveProtected => Time.unscaledTime < _remoteProtectedUntil;
 
         public event Action<ushort, bool, int, int> OnPartnerDownStateChanged;
@@ -77,8 +78,7 @@ namespace EasyHKMP.HybridCoop.Revive
         private int _downedRejectCount;
 
         private AudioSource _hitVoice;
-        private float _hitGain;
-        private const float HitHeadroom = 0.54f;
+        private HitHeadroomState _hitHeadroom;
 
         private void PlayHeroSound(On.HeroAudioController.orig_PlaySound orig, HeroAudioController controller,
             GlobalEnums.HeroSounds sound, bool vibration)
@@ -86,22 +86,31 @@ namespace EasyHKMP.HybridCoop.Revive
             if (sound == GlobalEnums.HeroSounds.TAKE_HIT && controller)
             {
                 var voice = controller.takeHit;
-                if (_transport.IsConnected && voice && voice != _hitVoice)
+                if (_transport != null && _transport.IsConnected && voice)
                 {
-                    RestoreHitGain();
-                    _hitVoice = voice;
-                    _hitGain = voice.volume;
-                    voice.volume = _hitGain * HitHeadroom;
+                    if (_hitVoice && voice != _hitVoice) RestoreHitGain();
+                    if (_hitHeadroom.TryAttenuate(true, voice == _hitVoice, voice.volume, out float scaled))
+                    {
+                        _hitVoice = voice;
+                        voice.volume = scaled;
+                    }
                 }
-                else if (!_transport.IsConnected) RestoreHitGain();
+                else if (_transport == null || !_transport.IsConnected) RestoreHitGain();
             }
             orig(controller, sound, vibration);
         }
 
         private void RestoreHitGain()
         {
-            if (_hitVoice && Mathf.Approximately(_hitVoice.volume, _hitGain * HitHeadroom))
-                _hitVoice.volume = _hitGain;
+            if (_hitVoice)
+            {
+                if (_hitHeadroom.TryRestore(_hitVoice.volume, out float restored))
+                    _hitVoice.volume = restored;
+            }
+            else
+            {
+                _hitHeadroom.Reset();
+            }
             _hitVoice = null;
         }
 

@@ -357,6 +357,44 @@ Gameplay.Run(Check);
         "trial diamond hollow: border ring is opaque");
     Check(EasyHKMP.HybridCoop.TrialOfRivals.TrialDiamondMask.EvaluateAlpha(1f, 1f, filled: false) < 0.001f,
         "trial diamond hollow: square corner is completely transparent");
+
+    // FallenMask reset policy regression checks (P1-1: remote re-down with remaining == 0 must reset stale rising pose)
+    Check(!FallenMaskPolicy.ShouldResetPose(visible: true, targetMatches: true, down: true, arriving: true, rising: true),
+        "fallen mask: local revive arrival preserves rising mask while down is still locked");
+    Check(FallenMaskPolicy.ShouldResetPose(visible: true, targetMatches: true, down: true, arriving: false, rising: true),
+        "fallen mask: remote or local re-down resets stale rising mask even when remaining == 0");
+    Check(!FallenMaskPolicy.ShouldResetPose(visible: true, targetMatches: true, down: false, arriving: false, rising: true),
+        "fallen mask: post-revive reveal continues while finishing and not downed");
+    Check(FallenMaskPolicy.ShouldResetPose(visible: false, targetMatches: true, down: false, arriving: false, rising: false),
+        "fallen mask: invisible pose resets cleanly");
+    Check(FallenMaskPolicy.ShouldResetPose(visible: true, targetMatches: false, down: true, arriving: true, rising: true),
+        "fallen mask: target swap resets pose");
+
+    // HitHeadroomState regression checks (co-op takeHit attenuation, no double-attenuation, safe restore)
+    var headroom = new HitHeadroomState();
+    Check(!headroom.TryAttenuate(isConnected: false, sameVoice: false, currentVolume: 1.0f, out _),
+        "hit headroom: solo/disconnected mode leaves takeHit at 100%");
+    Check(headroom.TryAttenuate(isConnected: true, sameVoice: false, currentVolume: 1.0f, out float scaled1) && Math.Abs(scaled1 - 0.54f) < 1e-4f,
+        "hit headroom: connected mode scales takeHit to 54%");
+    Check(!headroom.TryAttenuate(isConnected: true, sameVoice: true, currentVolume: scaled1, out _),
+        "hit headroom: rapid consecutive hit on same voice does not double-attenuate (0.54 * 0.54)");
+    Check(headroom.TryRestore(scaled1, out float restored1) && Math.Abs(restored1 - 1.0f) < 1e-4f && !headroom.Active,
+        "hit headroom: restores exact original volume once playback ends or disconnects");
+    Check(headroom.TryAttenuate(isConnected: true, sameVoice: false, currentVolume: 0.8f, out float scaled2) && Math.Abs(scaled2 - 0.432f) < 1e-4f,
+        "hit headroom: re-attenuates cleanly after prior restore");
+    Check(!headroom.TryRestore(0.95f, out _) && !headroom.Active,
+        "hit headroom: does not clobber externally modified SFX volume during playback");
+
+    // CollectorGlassPolicy deterministic clip selection checks
+    var jarClips1 = new string?[] { "globe_break_1", "globe_break_larger", "globe_break_2" };
+    Check(CollectorGlassPolicy.SelectBreakClipIndex(jarClips1.Length, i => jarClips1[i]) == 1,
+        "collector glass: prefers deterministic globe_break_larger regardless of index");
+    var jarClips2 = new string?[] { null, "globe_break_2", null };
+    Check(CollectorGlassPolicy.SelectBreakClipIndex(jarClips2.Length, i => jarClips2[i]) == 1,
+        "collector glass: falls back to first non-null clip when clips[0] is null");
+    var jarClips3 = new string?[] { null, null };
+    Check(CollectorGlassPolicy.SelectBreakClipIndex(jarClips3.Length, i => jarClips3[i]) == -1,
+        "collector glass: returns -1 when all clips are null");
 }
 
 static void Check(bool condition, string name) {

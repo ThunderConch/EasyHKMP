@@ -1632,9 +1632,9 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
                 var hero = HeroController.SilentInstance;
                 var data = PlayerData.instance;
                 if (hero && data != null) {
-                    NativeFx.PlaySfx(NativeFx.TryGetTakeHitClip(), 0.75f, 0.92f);
                     int incomingDamage = data.overcharmed ? 2 : 1;
                     if (GetTotalHealth(data) <= incomingDamage) {
+                        NativeFx.PlaySfx(NativeFx.TryGetTakeHitClip(), 0.75f, 0.92f);
                         // Shatter remaining HUD white/blue masks cleanly via TakeHealth(1) before stock refill.
                         int rem = GetTotalHealth(data);
                         _syncingHudVitals = true;
