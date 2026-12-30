@@ -4,7 +4,7 @@ using UnityEngine.SceneManagement;
 using EasyHKMP.HybridCoop.Core;
 using Hkmp.Api.Client;
 namespace UnityEngine {
-    public class Obj { public static implicit operator bool(Obj o) => o != null; }
+    public class Obj { public string name; public static implicit operator bool(Obj o) => o != null; }
     public class MonoBehaviour : Obj {
         public GameObject gameObject = new();
         public Transform transform => gameObject.transform;

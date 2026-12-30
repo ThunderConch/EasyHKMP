@@ -28,6 +28,8 @@ namespace EasyHKMP.HybridCoop.BossInstance
         private const float ReadyTimeoutSeconds = 10f;
         private const float ReadyTimeScale = 0.0001f;
         private const float GateRange = 4f;
+        private const float EntranceRange = 6.5f;
+        private static bool _learnedEntranceSummon;
 
         // These encounters lack a common gameplay-scene prefix. Use the gate's actual destination and entry point.
         private static readonly HashSet<string> OrdinaryBossDestinations = new HashSet<string>(StringComparer.Ordinal)
@@ -49,6 +51,8 @@ namespace EasyHKMP.HybridCoop.BossInstance
         private float? _previousTimeScale;
         private Bench _originalBench;
         private string _wipeScene;
+        private bool _showingEntranceSign;
+        private float _entranceSignAt;
 
         internal bool HasActiveEncounter => _summon?.Phase == Phase.Fighting &&
             UnitySceneManager.GetActiveScene().name == _summon.Scene;
@@ -72,6 +76,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
             public string Gate;
             public Bench RequesterBench;
             public Phase Phase;
+            public bool StartedInRoom;
             public float StartedAt;
             public float Deadline;
             public bool PartnerArrivalShown;
@@ -159,7 +164,29 @@ namespace EasyHKMP.HybridCoop.BossInstance
                 return;
             }
 
-            if (!_transport.IsConnected || !CanTransition() || !Input.GetKeyDown(KeyCode.B))
+            if (!_transport.IsConnected || !CanTransition())
+            {
+                HideEntranceSign();
+                return;
+            }
+
+            // Elden Ring-style boss entrance summon: inside an ordinary boss room's safe entry zone
+            // (before walking in to wake the boss), show a subtle shimmering Soul sign on the floor.
+            TransitionPoint entranceGate = FindBossEntranceGate();
+            if (entranceGate != null)
+            {
+                ShowEntranceSign();
+                if (Input.GetKeyDown(KeyCode.B) || CoopInput.CarryPressed())
+                {
+                    _learnedEntranceSummon = true;
+                    HideEntranceSign();
+                    SendBossSummonRequest(UnitySceneManager.GetActiveScene().name, entranceGate.name, startedInRoom: true);
+                }
+                return;
+            }
+
+            HideEntranceSign();
+            if (!Input.GetKeyDown(KeyCode.B))
                 return;
 
             Vector3 position = HeroController.instance.transform.position;
@@ -178,6 +205,46 @@ namespace EasyHKMP.HybridCoop.BossInstance
 
             if (nearest)
                 SendBossSummonRequest(nearest.targetScene, nearest.entryPoint);
+        }
+
+        private bool IsPartnerInLocalScene()
+        {
+            if (_transport is not EasyHKMPTransportAdapter adapter) return false;
+            return adapter.ClientManager.GetPlayer(_transport.PartnerPlayerId)?.IsInLocalScene == true;
+        }
+
+        private TransitionPoint FindBossEntranceGate()
+        {
+            string scene = UnitySceneManager.GetActiveScene().name;
+            if (!OrdinaryBossDestinations.Contains(scene) || IsPartnerInLocalScene()) return null;
+
+            Vector3 position = HeroController.instance.transform.position;
+            TransitionPoint nearest = null;
+            float best = EntranceRange * EntranceRange;
+            foreach (var gate in TransitionPoint.TransitionPoints)
+            {
+                if (!gate || !gate.isActiveAndEnabled || string.IsNullOrEmpty(gate.name)) continue;
+                float d = ((Vector2)(gate.transform.position - position)).sqrMagnitude;
+                if (d >= best) continue;
+                best = d;
+                nearest = gate;
+            }
+            return nearest;
+        }
+
+        private void ShowEntranceSign()
+        {
+            if (_showingEntranceSign) return;
+            _showingEntranceSign = true;
+            _entranceSignAt = Time.unscaledTime;
+            HybridCoopManager.Instance?.Effects?.SummonRing(HeroController.SilentInstance?.gameObject);
+        }
+
+        private void HideEntranceSign()
+        {
+            if (!_showingEntranceSign) return;
+            _showingEntranceSign = false;
+            if (_summon == null) HybridCoopManager.Instance?.Effects?.EndSummon();
         }
 
         private bool CanTransition()
@@ -203,7 +270,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
             IsBossDestination(scene) && !string.IsNullOrEmpty(gate) && gate.Length <= 80 &&
             Application.CanStreamedLevelBeLoaded(scene);
 
-        public void SendBossSummonRequest(string bossSceneName, string entryGateName)
+        public void SendBossSummonRequest(string bossSceneName, string entryGateName, bool startedInRoom = false)
         {
             if (!_transport.IsConnected || _summon != null || !CanTransition() ||
                 !IsValidDestination(bossSceneName, entryGateName))
@@ -216,6 +283,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
                 Gate = entryGateName,
                 RequesterBench = Bench.Capture(PlayerData.instance),
                 Phase = Phase.OutgoingOffer,
+                StartedInRoom = startedInRoom,
                 StartedAt = Time.realtimeSinceStartup,
                 Deadline = Time.realtimeSinceStartup + SummonTimeoutSeconds
             };
@@ -250,13 +318,23 @@ namespace EasyHKMP.HybridCoop.BossInstance
         private void OnGUI()
         {
             var summon = _summon;
-            if (summon == null || summon.Phase != Phase.OutgoingOffer) return;
-            float elapsed = Time.realtimeSinceStartup - summon.StartedAt;
-            var cfg = HybridCoopManager.Instance?.Config;
-            KeyCode dec = cfg != null ? cfg.DeclineKey : KeyCode.N;
-            Hkmp.Ui.CoopHud.DelayedWhisper(
-                Hkmp.Ui.CoopText.Pick($"Waiting for partner · [{dec} / ↓+Map] Cancel", $"동료 응답 대기 중 · [{dec} / ↓+지도] 취소"),
-                elapsed, 4.0f);
+            if (summon != null && summon.Phase == Phase.OutgoingOffer)
+            {
+                float elapsed = Time.realtimeSinceStartup - summon.StartedAt;
+                var cfg = HybridCoopManager.Instance?.Config;
+                KeyCode dec = cfg != null ? cfg.DeclineKey : KeyCode.N;
+                Hkmp.Ui.CoopHud.DelayedWhisper(
+                    Hkmp.Ui.CoopText.Pick($"Waiting for partner · [{dec} / ↓+Map] Cancel", $"동료 응답 대기 중 · [{dec} / ↓+지도] 취소"),
+                    elapsed, 4.0f);
+                return;
+            }
+
+            if (_showingEntranceSign && !_learnedEntranceSummon)
+            {
+                Hkmp.Ui.CoopHud.DelayedWhisper(
+                    Hkmp.Ui.CoopText.Pick("[B / ↑+Map] Summon partner", "[B / ↑+지도] 동료 소환"),
+                    Time.unscaledTime - _entranceSignAt, 3.5f);
+            }
         }
 
         private void HandleBossInstancePacket(ushort senderId, byte[] payload)
@@ -372,6 +450,15 @@ namespace EasyHKMP.HybridCoop.BossInstance
                 return;
             }
 
+            // Already waiting inside the boss room's safe entrance: skip ascent & reload!
+            if (summon.StartedInRoom && UnitySceneManager.GetActiveScene().name == summon.Scene)
+            {
+                summon.Phase = Phase.Loading;
+                summon.Deadline = Time.realtimeSinceStartup + ReadyTimeoutSeconds;
+                CheckLocalReady(summon);
+                return;
+            }
+
             summon.Phase = Phase.Ascending;
             summon.FinishAt = Time.realtimeSinceStartup + 1.05f;
             summon.Deadline = summon.FinishAt + ReadyTimeoutSeconds;
@@ -433,7 +520,8 @@ namespace EasyHKMP.HybridCoop.BossInstance
             summon.Phase = Phase.Descending;
             summon.FinishAt = Time.realtimeSinceStartup + 0.92f;
             summon.Deadline = summon.FinishAt + ReadyTimeoutSeconds;
-            HybridCoopManager.Instance?.Effects?.BossArrival(HeroController.instance.gameObject, false);
+            if (!summon.StartedInRoom)
+                HybridCoopManager.Instance?.Effects?.BossArrival(HeroController.instance.gameObject, false);
             ShowPartnerArrival(summon);
         }
 
@@ -445,7 +533,8 @@ namespace EasyHKMP.HybridCoop.BossInstance
             if (partner?.IsInLocalScene != true || !partner.PlayerObject)
                 return;
             summon.PartnerArrivalShown = true;
-            HybridCoopManager.Instance?.Effects?.BossArrival(partner.PlayerObject, true);
+            // If we were already standing at the entrance, play the full arrival pillar on the partner.
+            HybridCoopManager.Instance?.Effects?.BossArrival(partner.PlayerObject, !summon.StartedInRoom);
         }
 
         private void OnBossFsmUpdate(On.HutongGames.PlayMaker.Fsm.orig_Update orig, Fsm fsm)
@@ -525,6 +614,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
 
         private void OnSceneChanged(Scene previous, Scene next)
         {
+            HideEntranceSign();
             var summon = _summon;
             if (summon == null)
                 return;
