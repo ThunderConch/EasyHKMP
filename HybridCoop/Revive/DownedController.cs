@@ -73,6 +73,7 @@ namespace EasyHKMP.HybridCoop.Revive
         private bool _downedAcked;
         private float _nextDownedResendAt;
         private int _downedResendLeft;
+        private int _downedRejectCount;
 
         public void Initialize(IHybridTransport transport, HybridPacketRouter router)
         {
@@ -177,6 +178,7 @@ namespace EasyHKMP.HybridCoop.Revive
             if (!self.cState.onGround) RecoverFromHazard(self);
             _downedAcked = false;
             _downedResendLeft = 5;
+            _downedRejectCount = 0;
             _nextDownedResendAt = Time.unscaledTime + 1.0f;
             SendLocalState(ReviveEventType.EnteredDowned);
             HybridCoopManager.Instance?.ReviveUI?.Fracture();
@@ -261,15 +263,21 @@ namespace EasyHKMP.HybridCoop.Revive
                     {
                         _downedAcked = true;
                         _downedResendLeft = 0;
+                        _downedRejectCount = 0;
                     }
                     break;
 
                 case ReviveEventType.DownedReject:
-                    if (IsDowned && !_downedAcked && !_reviveArriving &&
+                    if (IsDowned && !_downedAcked && !_reviveArriving && !IsAwakening &&
                         packet.TargetPlayerId == _transport.LocalPlayerId &&
                         packet.Episode == _episode)
                     {
-                        HandleAbandonedDown();
+                        // Require 2 consecutive rejections so a 1-frame boss-death race does not falsely wipe.
+                        _downedRejectCount++;
+                        if (_downedRejectCount >= 2)
+                        {
+                            HandleAbandonedDown();
+                        }
                     }
                     break;
 
@@ -311,7 +319,8 @@ namespace EasyHKMP.HybridCoop.Revive
                     if (packet.EventType == ReviveEventType.Revived || packet.RemainingHits == 0)
                     {
                         _completedPartnerEpisode = Math.Max(_completedPartnerEpisode, PartnerDownEpisode);
-                        if (packet.DownCount > 0) _remoteProtectedUntil = Time.unscaledTime + ReviveProtection;
+                        // Align remote protection window with local 0.45s SoulReturn arrival + 2.0s invulnerability.
+                        if (packet.DownCount > 0) _remoteProtectedUntil = Time.unscaledTime + SoulReturn.Duration + ReviveProtection;
                     }
                     SetPartnerState(sender, packet.RemainingHits > 0, packet.DownCount, packet.RemainingHits);
                     break;
@@ -515,6 +524,7 @@ namespace EasyHKMP.HybridCoop.Revive
             IsAwakening = false;
             _downedAcked = false;
             _downedResendLeft = 0;
+            _downedRejectCount = 0;
             _protectedUntil = 0;
             _remoteProtectedUntil = 0;
             RemainingHits = 0;
@@ -624,13 +634,18 @@ namespace EasyHKMP.HybridCoop.Revive
             if (IsDowned && !HasPartnerInScene()) HandleAbandonedDown();
 
             // Retry EnteredDowned up to 5 times (1s interval) until the partner acknowledges receipt.
-            // If all retries expire with no ACK, exit the downed lock safely instead of stranding the player.
+            // Awakening keeps gently resending while waiting for the host; combat downs exit safely on expiry.
             if (IsDowned && !_downedAcked && !_reviveArriving && Time.unscaledTime >= _nextDownedResendAt)
             {
                 if (_downedResendLeft > 0)
                 {
                     _downedResendLeft--;
                     _nextDownedResendAt = Time.unscaledTime + 1.0f;
+                    SendLocalState(ReviveEventType.EnteredDowned);
+                }
+                else if (IsAwakening)
+                {
+                    _nextDownedResendAt = Time.unscaledTime + 2.0f;
                     SendLocalState(ReviveEventType.EnteredDowned);
                 }
                 else
@@ -694,6 +709,10 @@ namespace EasyHKMP.HybridCoop.Revive
             _downedScene = AwakeningScene;
             DownCount = 0;
             RemainingHits = MaxHitsForCurrentDown = 1;
+            _downedAcked = false;
+            _downedResendLeft = 5;
+            _downedRejectCount = 0;
+            _nextDownedResendAt = Time.unscaledTime + 1.0f;
 
             // Place the guest's dormant shell ~12-16 units right of the host (just past King's Pass first jump/attack).
             Vector2 origin = hero.transform.position;

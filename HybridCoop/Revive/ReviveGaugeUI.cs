@@ -44,19 +44,10 @@ namespace EasyHKMP.HybridCoop.Revive
             var pose = partner ? _remote : _local;
             if (pose) pose.Knock(last);
 
-            if (last)
+            if (last && partner && _partnerShade)
             {
-                if (partner && _partnerShade)
-                {
-                    _partnerShade.DefeatAndReturnSoul();
-                    _partnerShade = null;
-                }
-                else if (!partner)
-                {
-                    var hero = HeroController.SilentInstance;
-                    if (hero && hero.TryGetComponent<Renderer>(out var body))
-                        Core.SoulReturn.Launch(hero.transform.position + new Vector3(0.4f, 2.2f, 0f), hero.transform, body);
-                }
+                _partnerShade.DefeatAndReturnSoul();
+                _partnerShade = null;
             }
         }
 

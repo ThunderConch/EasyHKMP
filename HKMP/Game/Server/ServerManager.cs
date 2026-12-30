@@ -2300,7 +2300,7 @@ internal abstract class ServerManager : IServerManager {
     /// <param name="id">The ID of the player.</param>
     /// <param name="health">The <see cref="PlayerHealth"/> packet data.</param>
     private void OnPlayerHealth(ushort id, PlayerHealth health) {
-        if (!InternalServerSettings.ShowHealth && !IsLocalCoop ||
+        if (!InternalServerSettings.ShowHealth && !IsLocalCoop && !IsHybridRoom ||
             !_playerData.TryGetValue(id, out var playerData) ||
             playerData.Health != null && health.Number <= playerData.Health.Number) {
             return;
