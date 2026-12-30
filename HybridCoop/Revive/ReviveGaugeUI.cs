@@ -4,9 +4,7 @@ using UnityEngine;
 namespace EasyHKMP.HybridCoop.Revive
 {
     /// <summary>
-    /// 빈사 상태 연출(갈라진 가면, 영혼 피프)을 관리합니다.
-    /// 즉각 텍스트를 띄우지 않고 가면·피프의 반짝임으로 먼저 알린 뒤,
-    /// 일정 시간 행동이 없을 때만 할로우 나이트 집중 튜토리얼처럼 서서히 속삭임 문구를 띄웁니다.
+    /// 빈사 상태 연출(갈라진 껍질, 빠져나온 그림자, 영혼 회귀, 어둠 속 다가오는 빛)을 총괄합니다.
     /// </summary>
     public class ReviveGaugeUI : MonoBehaviour
     {
@@ -16,6 +14,7 @@ namespace EasyHKMP.HybridCoop.Revive
         private Transform _remotePartnerTransform;
         private FallenMask _local, _remote;
         private MaskRattle _rattle;
+        private ReviveShade _partnerShade;
         private bool _partnerDowned;
         private int _partnerRemainingHits;
         private int _partnerMaxHits;
@@ -23,7 +22,14 @@ namespace EasyHKMP.HybridCoop.Revive
         private float _partnerDownedAt;
         private bool _wasLocalDowned;
 
-        private void Awake() => _rattle = gameObject.AddComponent<MaskRattle>();
+        internal bool HasPartnerShade => _partnerShade != null;
+
+        private void Awake()
+        {
+            _rattle = gameObject.AddComponent<MaskRattle>();
+            gameObject.AddComponent<AwakeningOverlay>();
+        }
+
         internal void Fracture() => _rattle.Fracture();
         internal void Release() => _rattle.Release();
 
@@ -36,25 +42,87 @@ namespace EasyHKMP.HybridCoop.Revive
             _rattle.Strike(last);
             var pose = partner ? _remote : _local;
             if (pose) pose.Knock(last);
+
+            if (last)
+            {
+                if (partner && _partnerShade)
+                {
+                    _partnerShade.DefeatAndReturnSoul();
+                    _partnerShade = null;
+                }
+                else if (!partner)
+                {
+                    var hero = HeroController.SilentInstance;
+                    if (hero && hero.TryGetComponent<Renderer>(out var body))
+                        Core.SoulReturn.Launch(hero.transform.position + new Vector3(0.4f, 2.2f, 0f), hero.transform, body);
+                }
+            }
         }
 
         private void LateUpdate()
         {
             var hero = HeroController.SilentInstance;
-            var downed = Core.HybridCoopManager.Instance?.Downed;
+            var coop = Core.HybridCoopManager.Instance;
+            var downed = coop?.Downed;
             bool localDown = downed != null && downed.IsDowned;
             if (localDown && !_wasLocalDowned) _localDownedAt = Time.unscaledTime;
             if (!localDown && _wasLocalDowned) _learnedDowned = true;
             _wasLocalDowned = localDown;
 
+            SyncPartnerShade(coop, downed);
+
             FallenMask.Sync(ref _local, hero ? hero.transform : null, localDown,
                 localDown ? downed.RemainingHits : 0, localDown ? downed.MaxHitsForCurrentDown : 0);
+            // When the partner's escaped Shade is active, the Shade displays the Soul pips above itself.
             FallenMask.Sync(ref _remote, _remotePartnerTransform, _partnerDowned,
-                _partnerDowned ? _partnerRemainingHits : 0, _partnerDowned ? _partnerMaxHits : 0);
+                _partnerDowned && !_partnerShade ? _partnerRemainingHits : 0,
+                _partnerDowned && !_partnerShade ? _partnerMaxHits : 0);
+        }
+
+        private void SyncPartnerShade(Core.HybridCoopManager coop, DownedController downed)
+        {
+            bool shouldExist = _partnerDowned && _remotePartnerTransform &&
+                _remotePartnerTransform.gameObject.activeInHierarchy &&
+                coop != null && downed != null && !downed.IsDowned;
+
+            if (!shouldExist)
+            {
+                if (_partnerShade)
+                {
+                    Destroy(_partnerShade.gameObject);
+                    _partnerShade = null;
+                }
+                return;
+            }
+
+            if (!_partnerShade && _remotePartnerTransform.TryGetComponent<Renderer>(out var body))
+            {
+                bool awakening = downed.IsPartnerAwakening;
+                bool isBoss = !awakening && Core.BossArenaDetector.IsReviveRuleScene();
+                _partnerShade = ReviveShade.Spawn(
+                    coop.Transport.PartnerPlayerId,
+                    coop.Router,
+                    _remotePartnerTransform,
+                    body,
+                    awakening,
+                    isBoss,
+                    _partnerRemainingHits,
+                    _partnerMaxHits,
+                    downed.PartnerDownEpisode);
+            }
+            else if (_partnerShade)
+            {
+                _partnerShade.UpdateProgress(_partnerRemainingHits, _partnerMaxHits);
+            }
         }
 
         private void OnDisable()
         {
+            if (_partnerShade)
+            {
+                Destroy(_partnerShade.gameObject);
+                _partnerShade = null;
+            }
             FallenMask.Sync(ref _local, null, false);
             FallenMask.Sync(ref _remote, null, false);
         }
@@ -80,33 +148,24 @@ namespace EasyHKMP.HybridCoop.Revive
                 if (downedCtrl?.IsPartnerAwakening == true)
                 {
                     Hkmp.Ui.CoopHud.DelayedWhisper(
-                        CoopText.Pick("Strike with your nail to awaken", "대못으로 타격해 깨우기"),
-                        Time.unscaledTime - _partnerDownedAt, 4.0f);
+                        CoopText.Pick("Subdue the Shade with your nail", "대못으로 그림자를 제압하세요"),
+                        Time.unscaledTime - _partnerDownedAt, 4.5f);
                     return;
                 }
                 if (!_learnedRescue)
                 {
                     Hkmp.Ui.CoopHud.DelayedWhisper(
-                        CoopText.Pick("Strike with nail or spell to revive", "대못·주문으로 타격해 구출"),
-                        Time.unscaledTime - _partnerDownedAt, 3.5f);
+                        CoopText.Pick("Subdue partner's Shade to revive", "동료의 그림자를 제압해 부활"),
+                        Time.unscaledTime - _partnerDownedAt, 3.8f);
                     return;
                 }
             }
 
-            if (downedCtrl != null && downedCtrl.IsDowned && HeroController.SilentInstance != null)
+            if (downedCtrl != null && downedCtrl.IsDowned && HeroController.SilentInstance != null && !downedCtrl.IsAwakening && !_learnedDowned)
             {
-                if (downedCtrl.IsAwakening)
-                {
-                    Hkmp.Ui.CoopHud.DelayedWhisper(
-                        CoopText.Pick("Awaiting partner's nail", "동료의 대못을 기다리는 중"),
-                        Time.unscaledTime - _localDownedAt, 5.0f);
-                }
-                else if (!_learnedDowned)
-                {
-                    Hkmp.Ui.CoopHud.DelayedWhisper(
-                        CoopText.Pick("Partner can strike to revive", "동료의 대못으로 부활"),
-                        Time.unscaledTime - _localDownedAt, 4.5f);
-                }
+                Hkmp.Ui.CoopHud.DelayedWhisper(
+                    CoopText.Pick("Move your shell to choose a safe spot", "껍질을 옮겨 안전한 부활 위치를 잡으세요"),
+                    Time.unscaledTime - _localDownedAt, 4.5f);
             }
         }
     }

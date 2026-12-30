@@ -1,0 +1,169 @@
+using UnityEngine;
+using static UnityEngine.Mathf;
+
+namespace EasyHKMP.HybridCoop.Core;
+
+// Draws the signature Soul-return arc: silky pure-white Soul ribbons flying from a defeated
+// ReviveShade straight into the downed player's cracked shell to reassemble and revive them.
+internal sealed class SoulReturn : MonoBehaviour {
+    private const float Duration = 0.52f;
+    private SoulFlare _flare;
+    private Vector3 _from;
+    private Transform _target;
+    private Vector3 _fallbackTo;
+    private float _start;
+    private bool _arrived;
+
+    internal static void Launch(Vector3 from, Transform target, Renderer refBody) {
+        if (!refBody) return;
+        var go = new GameObject("HybridCoop Soul Return");
+        var ret = go.AddComponent<SoulReturn>();
+        ret._from = from;
+        ret._target = target;
+        ret._fallbackTo = target ? target.position : from;
+        ret._start = Time.time;
+        ret._flare = new SoulFlare(go, refBody);
+        NativeFx.SpawnVoidBurst(from, 0.9f, 0.85f);
+        ret.LateUpdate();
+    }
+
+    private void LateUpdate() {
+        float t = Clamp01((Time.time - _start) / Duration);
+        Vector3 to = _target ? _target.position + Vector3.up * 0.25f : _fallbackTo;
+        _fallbackTo = to;
+        _flare.DrawSoulReturn(_from, to, t, Time.time);
+
+        if (t >= 1f && !_arrived) {
+            _arrived = true;
+            NativeFx.SpawnFocusBurst(to, 1.2f, 1.5f);
+            Destroy(gameObject, 0.12f);
+        }
+    }
+
+    private void OnDestroy() => _flare?.Dispose();
+}
+
+internal sealed partial class SoulFlare {
+    internal void DrawSoulReturn(Vector3 from, Vector3 to, float t, float clock) {
+        BeginFrame();
+        from.z = to.z = Min(from.z, to.z) - 0.15f;
+        float side = to.x >= from.x ? 1f : -1f;
+        float ease = SmoothStep(0f, 1f, t);
+
+        // Departure Void & Soul burst at the defeated Shade's position.
+        if (t < 0.55f) {
+            Impact(from, t / 0.55f, 1.65f, Blue);
+        }
+
+        // 4 silky Soul strands arcing from the defeated Shade into the cracked shell.
+        Vector3 head = Vector3.Lerp(from, to, ease) + Vector3.up * (Sin(PI * ease) * 1.45f);
+        for (int j = 0; j < 4; j++) {
+            float spread = (j - 1.5f) * 0.36f;
+            var col = j % 2 == 0 ? Pearl : Blue;
+            for (int i = 0; i <= 20; i++) {
+                float s = i / 20f;
+                float u = Clamp01(ease - s * 0.38f);
+                float arch = Sin(PI * u) * (1.35f + spread * 0.55f);
+                var p = Vector3.Lerp(from, to, u) + new Vector3(side * spread * Sin(PI * u) * 0.45f, arch + 0.12f * Sin(u * 9f + clock * 5f + j), 0f);
+                float env = Sin(PI * s) * (1f - t * 0.25f);
+                float w = (j % 2 == 0 ? 0.085f : 0.055f) * (1f - s * 0.65f);
+                RibbonPoint(_light, p, new Vector3(-side * 0.25f, 1f, 0f) * w, col, env * 0.85f, s, i);
+            }
+        }
+
+        Glow(head, 0.85f, Blue, (1f - 0.3f * ease) * 0.68f);
+        Glow(head, 0.42f, Pearl, 0.95f);
+
+        // Arrival flash as the Soul snaps into the shell.
+        if (t > 0.78f) {
+            Impact(to, (t - 0.78f) / 0.22f, 1.9f, Blue);
+        }
+        Submit();
+    }
+
+    internal void DrawShade(Vector3 pos, Vector3 shellPos, float clock, float windup, float hitFlash,
+        int remaining, int maxHits, float facing) {
+        BeginFrame();
+        pos.z = Min(pos.z, shellPos.z) - 0.12f;
+
+        // Subtle dark-soul tether connecting the Shade to its abandoned shell on the ground.
+        float dist = Vector3.Distance(pos, shellPos);
+        if (dist > 0.4f && dist < 14f) {
+            for (int i = 0; i <= 14; i++) {
+                float s = i / 14f;
+                Vector3 p = Vector3.Lerp(shellPos + Vector3.up * 0.15f, pos, s) +
+                    new Vector3(Sin(s * PI * 2f + clock * 2.4f) * 0.16f * Sin(PI * s), 0f, 0f);
+                float env = Sin(PI * s) * 0.32f;
+                RibbonPoint(_ink, p, Vector3.right * 0.09f, Ink, env, s, i);
+                RibbonPoint(_light, p, Vector3.right * 0.032f, Blue, env * 0.55f, s, i);
+            }
+        }
+
+        // Flowing Void cloak wisps drifting down from the hovering Shade.
+        for (int j = 0; j < 3; j++) {
+            float xOff = (j - 1) * 0.18f;
+            for (int i = 0; i <= 12; i++) {
+                float s = i / 12f;
+                float sway = Sin(clock * 4.2f - s * 4.5f + j * 1.3f) * (0.14f + 0.12f * s);
+                var p = pos + new Vector3(xOff + sway, -0.15f - s * 1.05f, 0f);
+                float w = (0.28f - 0.05f * Abs(j - 1)) * (1f - s * 0.78f);
+                RibbonPoint(_ink, p, Vector3.right * w, Ink, (1f - s * 0.75f) * 0.92f, s, i);
+            }
+        }
+
+        // Core Void head + twin Void horns silhouette.
+        Glow(pos + Vector3.up * 0.05f, 0.88f, Ink, 0.94f);
+        Glow(pos + Vector3.up * 0.08f, 0.62f, Ink, 0.98f);
+        Streak(pos + new Vector3(-0.22f, 0.25f, 0f), PI * 0.5f + 0.34f, 0.62f, 0.16f, Ink, 0.95f);
+        Streak(pos + new Vector3(0.22f, 0.25f, 0f), PI * 0.5f - 0.34f, 0.62f, 0.16f, Ink, 0.95f);
+
+        // Luminous Hollow Knight Shade eyes (glowing pure white, intensifying during attack windup).
+        float eyeBoost = 1f + windup * 0.65f;
+        float eyeShift = facing * 0.12f;
+        Vector3 leftEye = pos + new Vector3(eyeShift - 0.13f, 0.08f, 0f);
+        Vector3 rightEye = pos + new Vector3(eyeShift + 0.13f, 0.08f, 0f);
+        Glow(leftEye, 0.11f * eyeBoost, Pearl, 0.96f, 1.35f);
+        Glow(rightEye, 0.11f * eyeBoost, Pearl, 0.96f, 1.35f);
+
+        // Subtle pale Soul aura around the Shade during melee windup or hit flash.
+        if (windup > 0.05f) {
+            Halo(pos, 0.55f + (1f - windup) * 0.45f, Blue, windup * 0.58f, 1f, clock * 2f);
+        }
+        if (hitFlash > 0.02f) {
+            Glow(pos, 1.05f, Pearl, hitFlash * 0.72f);
+            Halo(pos, 0.45f + (1f - hitFlash) * 0.95f, Pearl, hitFlash * 0.85f);
+        }
+
+        // Arched diegetic Soul pips right above the Shade's horns.
+        if (maxHits > 0 && remaining > 0) {
+            int filled = Max(0, maxHits - remaining);
+            float spread = Min(2.15f, 0.28f * (maxHits - 1));
+            var basePos = pos + new Vector3(0f, 1.05f, 0f);
+            for (int i = 0; i < maxHits; i++) {
+                float u = maxHits == 1 ? 0f : (i / (float)(maxHits - 1)) * 2f - 1f;
+                float x = u * (spread * 0.5f);
+                float y = (1f - u * u) * 0.22f + 0.03f * Sin(clock * 3.4f + i * 0.7f);
+                var pip = basePos + new Vector3(x, y, 0f);
+                if (i < filled) {
+                    float pulse = 0.88f + 0.12f * Sin(clock * 5f + i);
+                    Glow(pip, 0.22f, Ink, 0.45f);
+                    Glow(pip, 0.20f * pulse, Blue, 0.55f);
+                    Glow(pip, 0.11f * pulse, Pearl, 0.95f);
+                } else {
+                    Glow(pip, 0.18f, Ink, 0.42f);
+                    Halo(pip, 0.115f, Pearl, 0.46f);
+                }
+            }
+        }
+        Submit();
+    }
+
+    internal void DrawVoidOrb(Vector3 pos, float clock) {
+        BeginFrame();
+        float pulse = 0.9f + 0.1f * Sin(clock * 12f);
+        Glow(pos, 0.52f * pulse, Ink, 0.92f);
+        Halo(pos, 0.36f * pulse, Blue, 0.58f, 1f, clock * 3f);
+        Glow(pos, 0.20f * pulse, Pearl, 0.88f);
+        Submit();
+    }
+}

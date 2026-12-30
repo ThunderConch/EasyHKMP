@@ -41,6 +41,8 @@ namespace EasyHKMP.HybridCoop.Revive
         public void Hit(HitInstance hit)
         {
             var coop = HybridCoopManager.Instance;
+            // When the partner's escaped ReviveShade is active, the rescuer strikes the Shade rather than the empty shell.
+            if (coop?.ReviveUI?.HasPartnerShade == true) return;
             int weight = GetReviveHitWeight(hit);
             if (!IsActiveDownedTarget || _router == null || coop == null || coop.Downed.IsDowned ||
                 !coop.Downed.IsPartnerDowned || !coop.Transport.IsConnected ||
@@ -69,7 +71,7 @@ namespace EasyHKMP.HybridCoop.Revive
         }
 
         // Normal nail slashes count as 1 hit; Nail Arts and Spells count as 2 hits for risk-reward rescues.
-        private static int GetReviveHitWeight(HitInstance hit)
+        internal static int GetReviveHitWeight(HitInstance hit)
         {
             var hero = HeroController.instance;
             if (hit.IsExtraDamage || !hit.Source || !hero) return 0;

@@ -145,6 +145,7 @@ namespace EasyHKMP.HybridCoop.Revive
 
             RemainingHits = MaxHitsForCurrentDown = HitsForDown(DownCount);
             self.CancelSuperDash();
+            if (!self.cState.onGround) RecoverFromHazard(self);
             SendLocalState(ReviveEventType.EnteredDowned);
             HybridCoopManager.Instance?.ReviveUI?.Fracture();
             CheckPartyWipe();
@@ -452,6 +453,23 @@ namespace EasyHKMP.HybridCoop.Revive
             _downedScene = AwakeningScene;
             DownCount = 0;
             RemainingHits = MaxHitsForCurrentDown = 1;
+
+            // Place the guest's dormant shell ~12-16 units right of the host (just past King's Pass first jump/attack).
+            Vector2 origin = hero.transform.position;
+            if (_transport is EasyHKMPTransportAdapter adapter)
+            {
+                var hostObj = adapter.ClientManager.GetPlayer(_transport.PartnerPlayerId)?.PlayerObject;
+                if (hostObj) origin = hostObj.transform.position;
+            }
+            foreach (float dx in new[] { 14f, 12f, 16f, 10f, 18f })
+            {
+                if (TryGroundedPosition(hero, origin + new Vector2(dx, 3.5f), 8f, out var safe))
+                {
+                    PlaceHero(hero, safe);
+                    break;
+                }
+            }
+
             SendLocalState(ReviveEventType.EnteredDowned);
         }
 
