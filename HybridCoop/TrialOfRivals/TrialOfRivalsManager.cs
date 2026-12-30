@@ -32,6 +32,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
     private const float SceneSettleTimeout = 30f;
 
     public static bool PendingMenuLaunch { get; set; }
+    public static bool IsTrialOnlySession { get; set; }
 
     public bool IsMatchActive { get; private set; }
     public bool IsLoadoutActive => _loadout.IsActive;
@@ -412,6 +413,11 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
 
     private void ToggleLocalReady() {
         if (!IsPrepPhase) return;
+        // Disallow staying Ready while seated on the prep bench swapping charms.
+        if (_prepRoom != null && _prepRoom.IsSeatedOnBench) {
+            ResetLocalReady();
+            return;
+        }
         _localReady = !_localReady;
         _prepRoom?.SyncReady(_localReady, _remoteReady);
         SendPacket(TrialEvent.ReadyState, w => w.Write(_localReady));
@@ -575,9 +581,10 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
             RequestEntry();
         }
 
-        // Recover standardized loadout & save lock if an arena warp silently failed or timed out.
+        // Recover standardized loadout & save lock if an arena warp silently failed or timed out,
+        // and route through ReturnToOriginScene so a player who landed in Colosseum is never stranded.
         if (_pendingStartAfterWarp && now >= _pendingWarpDeadline) {
-            LeaveTrial(notifyPartner: true);
+            LeaveTrialAndReturn();
             return;
         }
 
@@ -609,10 +616,12 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
 
         float dt = Time.deltaTime;
 
-        // Safety fallback if Guest does not receive Host's MatchEnd within 3s: void/cancel match cleanly (no fake defeat).
+        // Safety fallback if Guest does not receive Host's MatchEnd within 3s: notify Host with MatchAbort
+        // so both sides mutually void the match and return cleanly to the Prep Room (no fake defeat).
         if (_awaitingHostMatchEnd && !_finishingMatch && now >= _awaitingHostMatchEndUntil) {
             _awaitingHostMatchEnd = false;
             if (_transport != null && _transport.IsConnected && UnitySceneManager.GetActiveScene().name == ArenaScene) {
+                SendPacket(TrialEvent.MatchAbort, w => w.Write(_matchGen));
                 ReturnToPrepForRematch();
             } else {
                 ReturnToOriginScene();
@@ -741,6 +750,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         _lastSyncedStocks = _stocks.LocalStocks;
 
         SendPacket(TrialEvent.StockSync, w => {
+            w.Write(_matchGen);
             w.Write((byte)_stocks.LocalStocks);
             w.Write((byte)hp);
             w.Write((byte)maxHp);
@@ -1314,10 +1324,10 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
                 Destroy(_remoteGroggyHurtbox);
                 _remoteGroggyHurtbox = null;
             }
-            HeroController.SilentInstance?.AddMPCharge(11);
             NativeFx.SpawnFocusBurst(remote.position, 1.15f, 1.0f);
             NativeFx.PlaySfx(NativeFx.TryGetTakeHitClip(), 0.72f, 1.05f);
-            SendPacket(TrialEvent.GroggyBonusHit, null);
+            // +11 bonus Soul is granted ONLY upon GroggyBonusConfirm so expired groggy never awards free Soul.
+            SendPacket(TrialEvent.GroggyBonusHit, w => w.Write(_matchGen));
         };
     }
 
@@ -1403,6 +1413,9 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
             }
 
             case TrialEvent.StockSync: {
+                if (!IsMatchActive || ms.Position + 8 > ms.Length) break;
+                uint gen = r.ReadUInt32();
+                if (gen != _matchGen) break;
                 int stocks = r.ReadByte();
                 int hp = r.ReadByte();
                 int maxHp = Max(1, (int)r.ReadByte());
@@ -1527,11 +1540,15 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
             }
 
             case TrialEvent.GroggyBonusHit: {
-                if (!IsLocalGroggy) break;
+                if (!IsMatchActive || !IsLocalGroggy) break;
+                if (ms.Position + 4 <= ms.Length && r.ReadUInt32() != _matchGen) break;
                 _groggyUntil = 0f;
                 _wasLocalGroggy = false;
                 if (_localGroggyAuraGo) _localGroggyAuraGo.SetActive(false);
                 ReleaseLocalForcedAnimation();
+
+                // Confirm valid groggy strike back to attacker so they receive +11 Soul exactly once.
+                SendPacket(TrialEvent.GroggyBonusConfirm, w => w.Write(_matchGen));
 
                 var hero = HeroController.SilentInstance;
                 var data = PlayerData.instance;
@@ -1548,6 +1565,25 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
                         SendPacket(TrialEvent.BossExpire, null);
                         StartExpiryRestore();
                     }
+                }
+                break;
+            }
+
+            case TrialEvent.GroggyBonusConfirm: {
+                if (!IsMatchActive || sender != _transport.PartnerPlayerId) break;
+                if (ms.Position + 4 <= ms.Length && r.ReadUInt32() != _matchGen) break;
+                HeroController.SilentInstance?.AddMPCharge(11);
+                break;
+            }
+
+            case TrialEvent.MatchAbort: {
+                if (!IsMatchActive || _finishingMatch || sender != _transport.PartnerPlayerId) break;
+                if (ms.Position + 4 <= ms.Length && r.ReadUInt32() != _matchGen) break;
+                _awaitingHostMatchEnd = false;
+                if (UnitySceneManager.GetActiveScene().name == ArenaScene) {
+                    ReturnToPrepForRematch();
+                } else {
+                    ReturnToOriginScene();
                 }
                 break;
             }
@@ -1703,6 +1739,10 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
             _prepRoom = null;
         }
 
+        // End any active Boss transform (and restore remote PvP body damage suppression) BEFORE restoring PvP override.
+        EndBossLocalInternal(broken: false);
+        DespawnActiveJar();
+
         SetTrialUiSuppression(false);
 
         try {
@@ -1729,9 +1769,6 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         _wasLocalGroggy = false;
         _remoteGroggyUntil = 0f;
         _roarLockUntil = 0f;
-
-        EndBossLocalInternal(broken: false);
-        DespawnActiveJar();
 
         if (_remoteGroggyHurtbox) {
             Destroy(_remoteGroggyHurtbox);

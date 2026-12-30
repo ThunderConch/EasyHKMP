@@ -22,7 +22,9 @@ public enum TrialEvent : byte {
     MatchEnd = 16,
     LeaveTrial = 17,
     ConfigToggleRequest = 18,
-    ConfigSync = 19
+    ConfigSync = 19,
+    MatchAbort = 20,
+    GroggyBonusConfirm = 21
 }
 
 public enum TrialConfigTarget : byte {

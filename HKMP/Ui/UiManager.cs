@@ -291,6 +291,7 @@ internal class UiManager : IUiManager {
     internal void OpenSoloConnectOverlay() {
         if (_netClient.IsConnected || _connectGroup == null || _connectInterface == null) return;
         EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.PendingMenuLaunch = true;
+        EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession = true;
         _soloConnectOverlayOpen = true;
         HeroController.SilentInstance?.RelinquishControl();
         Cursor.visible = true;
@@ -700,8 +701,10 @@ internal class UiManager : IUiManager {
         }
         _hybridLobby.Open(hosting);
         if (_soloConnectOverlayOpen) {
-            // Player is already in-game via the Colosseum solo signpost: mark current save ready
-            // and keep the lobby visible until Start fires CloseSoloConnectOverlay().
+            // Player is already in-game via the Colosseum solo signpost (Trial-Only session):
+            // skip co-op profile selection, keep the invite/waiting HUD visible, and auto-launch
+            // straight into the Trial Prep Room as soon as the partner connects & readies.
+            _hybridLobby.AutoStartWhenPartnerReady = hosting;
             _hybridLobby.SetReady(CloseSoloConnectOverlay);
         }
         ShowHybridLobbyPage();
@@ -852,6 +855,7 @@ internal class UiManager : IUiManager {
         _pendingSteamHost = null;
         _pendingSteamError = null;
         EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.PendingMenuLaunch = false;
+        EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession = false;
 
         if (_soloConnectOverlayOpen) {
             CloseSoloConnectOverlay();
@@ -1194,8 +1198,9 @@ internal class UiManager : IUiManager {
     public void OnClientDisconnect() {
         bool stopHosting = IsInHybridLobby && _hybridLobby.IsHosting;
         ClearHybridLobby();
+        EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.PendingMenuLaunch = false;
+        EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession = false;
         if (_soloConnectOverlayOpen) {
-            EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.PendingMenuLaunch = false;
             CloseSoloConnectOverlay();
         }
         if (stopHosting) RequestServerStopHostEvent?.Invoke();

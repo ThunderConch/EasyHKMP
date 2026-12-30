@@ -326,6 +326,13 @@ namespace EasyHKMP.HybridCoop.Infra
                 return;
             }
 
+            // Solo-signpost Trial-Only session: leave the solo save strictly untouched by co-op snapshots.
+            if (EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession)
+            {
+                orig(game, slotId, callback);
+                return;
+            }
+
             if (UsesDedicatedProfiles)
             {
                 uint saveEpoch = _trialSaveEpoch;
@@ -361,7 +368,8 @@ namespace EasyHKMP.HybridCoop.Infra
 
         internal void RecordBench(BenchVisit visit)
         {
-            if (HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive == true) return;
+            if (HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive == true ||
+                EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession) return;
             if (!HasLoadedSlot || Benches.ContainsKey(visit.Key)) return;
             Benches.Add(visit.Key, visit);
             // The native bench save can complete before PlayerData.atBench becomes true.
@@ -370,7 +378,8 @@ namespace EasyHKMP.HybridCoop.Infra
 
         private bool SaveSnapshot(int slotId, bool dedicated)
         {
-            if (HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive == true) return false;
+            if (HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive == true ||
+                EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession) return false;
             if (slotId <= 0 || PlayerData.instance == null) return false;
             try
             {

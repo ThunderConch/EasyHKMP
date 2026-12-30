@@ -73,11 +73,13 @@ namespace EasyHKMP.HybridCoop.Exploration
         private bool HasCoopSlot => _transport is not EasyHKMPTransportAdapter
             || HybridCoopManager.Instance?.SaveManager?.HasLoadedSlot == true;
 
-        private bool CanApplyProgress => _transport is not EasyHKMPTransportAdapter
-            || (HasCoopSlot && GameManager.UnsafeInstance && GameManager.instance.gameState == GameState.PLAYING
-                && !GameManager.instance.IsInSceneTransition);
+        private bool CanApplyProgress => !EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession
+            && (_transport is not EasyHKMPTransportAdapter
+                || (HasCoopSlot && GameManager.UnsafeInstance && GameManager.instance.gameState == GameState.PLAYING
+                    && !GameManager.instance.IsInSceneTransition));
 
         private bool CanTrackProgress => HasCoopSlot
+            && !EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession
             && HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive != true
             && (_transport is EasyHKMPTransportAdapter adapter
                 ? adapter.ClientManager.IsHybridRoom : _transport.IsConnected);

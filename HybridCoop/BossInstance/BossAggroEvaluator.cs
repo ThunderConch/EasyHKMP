@@ -30,8 +30,9 @@ public sealed class BossAggroEvaluator {
     public const float ThreatWindowSeconds = 3.0f;
     public const float FatigueStartSeconds = 6.0f;
     public const float FatigueRatePerSecond = 14.0f;
+    public const float FatigueDecayPerSecond = 8.0f;
     public const float FatigueMaxPenalty = 36.0f;
-    public const float ThreatCap = 28.0f;
+    public const float ThreatCap = 25.0f;
     public const float FocusHealBonus = 14.0f;
     public const float ReviveProtectionPenalty = 1000.0f;
     public const float SwitchMargin = 4.5f;
@@ -49,10 +50,15 @@ public sealed class BossAggroEvaluator {
     }
 
     private readonly List<DamageSample> _samples = new();
+    private readonly Dictionary<int, float> _fatigue = new();
+    private float _lastEvalTime = float.NegativeInfinity;
     private int _prevAliveCount;
     public int? CurrentTarget { get; private set; }
     public float LockedUntil { get; private set; } = float.NegativeInfinity;
     public float TrackingSince { get; private set; } = float.NegativeInfinity;
+
+    public float GetFatiguePenalty(int playerKey) =>
+        _fatigue.TryGetValue(playerKey, out float f) ? f : 0f;
 
     public void RecordDamage(int playerKey, int damage, float now) {
         if (damage <= 0) return;
@@ -108,13 +114,18 @@ public sealed class BossAggroEvaluator {
         }
         _prevAliveCount = aliveCount;
 
+        // Update gradual fatigue state:
+        // - Only accumulate fatigue on CurrentTarget when >= 2 alive players and tracked > 6.0s.
+        // - Non-targeted players (or solo survivor) recover fatigue smoothly at -8/s instead of
+        //   snapping to 0 immediately on switch, preventing 2-second aggro ping-pong.
+        float dt = float.IsNegativeInfinity(_lastEvalTime) ? 0f : Math.Max(0f, now - _lastEvalTime);
+        _lastEvalTime = now;
+        UpdateFatigue(now, dt, hasCurrent ? currentCand.PlayerKey : (int?)null, aliveCount);
+
         // Stage 1: Minimum 2.0s hold (unless current target became downed/absent or just revived).
         if (hasCurrent && !currentCand.IsReviveProtected && now < LockedUntil) {
             return currentCand.PlayerKey;
         }
-
-        float trackedSeconds = hasCurrent ? Math.Max(0f, now - TrackingSince) : 0f;
-        bool applyFatigue = hasCurrent && aliveCount >= 2 && trackedSeconds > FatigueStartSeconds;
 
         int? bestKey = null;
         float bestScore = float.NegativeInfinity;
@@ -124,7 +135,7 @@ public sealed class BossAggroEvaluator {
             var c = candidates[i];
             if (c.IsDowned) continue;
 
-            float score = ScoreCandidate(c, now, applyFatigue && c.PlayerKey == currentCand.PlayerKey ? trackedSeconds : 0f);
+            float score = ScoreCandidate(c, now);
             if (hasCurrent && c.PlayerKey == currentCand.PlayerKey) {
                 currentScore = score;
             }
@@ -154,15 +165,37 @@ public sealed class BossAggroEvaluator {
         return CurrentTarget;
     }
 
-    private float ScoreCandidate(AggroCandidate c, float now, float continuousTrackedSeconds) {
-        // Stage 2: Proximity + Recent 3s Burst Damage Threat (capped below FatigueMaxPenalty so rotation still works late-game)
+    private void UpdateFatigue(float now, float dt, int? activeTarget, int aliveCount) {
+        if (dt <= 0f) return;
+
+        // Decay fatigue for everyone not actively accumulating it.
+        var keys = new List<int>(_fatigue.Keys);
+        for (int i = 0; i < keys.Count; i++) {
+            int k = keys[i];
+            if (aliveCount >= 2 && activeTarget.HasValue && k == activeTarget.Value) continue;
+            float next = Math.Max(0f, _fatigue[k] - FatigueDecayPerSecond * dt);
+            if (next <= 0.001f) _fatigue.Remove(k);
+            else _fatigue[k] = next;
+        }
+
+        if (aliveCount >= 2 && activeTarget.HasValue) {
+            float prevTracked = Math.Max(0f, (now - dt) - TrackingSince);
+            float curTracked = Math.Max(0f, now - TrackingSince);
+            if (curTracked > FatigueStartSeconds) {
+                float overDt = Math.Min(dt, curTracked - Math.Max(prevTracked, FatigueStartSeconds));
+                float prev = _fatigue.TryGetValue(activeTarget.Value, out float f) ? f : 0f;
+                _fatigue[activeTarget.Value] = Math.Min(FatigueMaxPenalty, prev + Math.Max(0f, overDt) * FatigueRatePerSecond);
+            }
+        }
+    }
+
+    private float ScoreCandidate(AggroCandidate c, float now) {
+        // Stage 2: Proximity + Recent 3s Burst Damage Threat (capped at 25 so 6-8s fatigue rotation works even late-game)
         float proximity = 100f / (Math.Max(0f, c.Distance) + 2.5f);
         float threat = Math.Min(ThreatCap, GetRecentThreatDamage(c.PlayerKey, now) * 0.45f);
 
-        // Stage 3: Continuous Target Fatigue after 6s (reaches strong shift by 7.5~8.5s)
-        float fatiguePenalty = continuousTrackedSeconds > FatigueStartSeconds
-            ? Math.Min(FatigueMaxPenalty, (continuousTrackedSeconds - FatigueStartSeconds) * FatigueRatePerSecond)
-            : 0f;
+        // Stage 3: Stored fatigue penalty (accumulates after 6s up to 36, decays gradually at -8/s after switch)
+        float fatiguePenalty = GetFatiguePenalty(c.PlayerKey);
 
         // Stage 4: Heal Pressure & Post-Revive 2s Protection
         float focusBonus = c.IsFocusing ? FocusHealBonus : 0f;
@@ -183,6 +216,8 @@ public sealed class BossAggroEvaluator {
         CurrentTarget = null;
         LockedUntil = float.NegativeInfinity;
         TrackingSince = float.NegativeInfinity;
+        _lastEvalTime = float.NegativeInfinity;
+        _fatigue.Clear();
         _prevAliveCount = 0;
     }
 }

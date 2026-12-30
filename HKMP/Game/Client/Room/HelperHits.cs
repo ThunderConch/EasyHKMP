@@ -175,7 +175,12 @@ internal class HelperHits {
         if (values.Length == 1) {
             // Some enemies wake up from this
             FSMUtility.SendEventToGameObject(enemy, "TOOK DAMAGE");
-            healthManager.ApplyExtraDamage(damage);
+            EnemyTargeting.ActiveRemoteAttacker = playerObject;
+            try {
+                healthManager.ApplyExtraDamage(damage);
+            } finally {
+                EnemyTargeting.ActiveRemoteAttacker = null;
+            }
             return;
         }
 
@@ -196,6 +201,7 @@ internal class HelperHits {
 
         _isApplying = true;
         RemoteNail.IsExactDamage = true;
+        EnemyTargeting.ActiveRemoteAttacker = playerObject;
         try {
             healthManager.Hit(new HitInstance {
                 Source = attacks ? attacks : RemoteNail.Get(playerObject).gameObject,
@@ -207,6 +213,7 @@ internal class HelperHits {
                 IgnoreInvulnerable = values[5] > 0
             });
         } finally {
+            EnemyTargeting.ActiveRemoteAttacker = null;
             _isApplying = false;
             RemoteNail.IsExactDamage = false;
             ReflectionHelper.SetField(healthManager, "evasionByHitRemaining", evasion);

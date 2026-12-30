@@ -54,7 +54,9 @@ internal sealed class TrialSignpost : MonoBehaviour {
             if (mgr != null && HybridCoopManager.Instance.Transport?.IsConnected == true) {
                 mgr.RequestEntry();
             } else {
-                // Solo play: open the multiplayer host/join panel immediately with Trial launch queued.
+                // Solo play: safely persist the current solo save once before opening the in-game
+                // Trial-Only multiplayer overlay HUD (without returning to Main Menu or touching co-op slots).
+                try { GameManager.UnsafeInstance?.SaveGame(); } catch { }
                 NativeFx.PlayBeaconChime(true);
                 Hkmp.Ui.UiManager.Instance?.OpenSoloConnectOverlay();
             }

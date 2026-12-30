@@ -165,17 +165,14 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
         _pageCount = Max(1, (entries.Count + SlotsPerPage - 1) / SlotsPerPage);
         bool useDial = entries.Count > SlotsPerPage;
 
-        // Compact, well-bounded horizontal layout so even 7+ bosses (6 slots + ◀/▶ levers) stay inside
-        // the Colosseum floor and never overlap Rule tablets or the left arena gate.
-        _exitTablet = CreateTabletNode("Prep_Exit", new Vector3(-10.2f, 0f, 0f), () => {
-            _exitTablet.HitFlash = 1f;
-            _onExitStrike?.Invoke();
-        });
-        _stocksTablet = CreateTabletNode("Rule_Stocks", new Vector3(-8.2f, 0f, 0f), () => {
+        // Keep every rule tablet and the Exit tablet well inside the arena's safe inner flat floor:
+        //   [◆◆◆]  [🏺🏺]  [Bench]     ◀ [Boss Pool...] ▶     [Ready Statue]   [Exit]
+        // Placing Exit outside the Ready Statue on the right keeps it far from the left TransitionPoint gate.
+        _stocksTablet = CreateTabletNode("Rule_Stocks", new Vector3(-7.6f, 0f, 0f), () => {
             _stocksTablet.HitFlash = 1f;
             _onToggleRequest?.Invoke(TrialConfigTarget.Stocks, 0);
         });
-        _jarTablet = CreateTabletNode("Rule_JarFreq", new Vector3(-6.2f, 0f, 0f), () => {
+        _jarTablet = CreateTabletNode("Rule_JarFreq", new Vector3(-5.6f, 0f, 0f), () => {
             _jarTablet.HitFlash = 1f;
             _onToggleRequest?.Invoke(TrialConfigTarget.JarFrequency, 0);
         });
@@ -183,7 +180,7 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
         // Temporary Prep Bench (non-hittable; sit/stand via Up key to open native Charm UI).
         _benchGo = new GameObject("Prep_Bench");
         _benchGo.transform.SetParent(transform, false);
-        _benchGo.transform.localPosition = new Vector3(-4.0f, 0f, 0f);
+        _benchGo.transform.localPosition = new Vector3(-3.4f, 0f, 0f);
         _benchFlare = new SoulFlare(_benchGo, _refBody);
 
         // Center-Right: Boss Pool Zone (slot-based, auto-scales to 6-slot rotating stone dial when > 6)
@@ -215,11 +212,15 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
             _dotsFlare = new SoulFlare(_dotsGo, _refBody);
         }
 
-        // Far-Right: Ready Statue
-        float readyX = useDial ? poolCenterX + (visibleSlots - 1) * slotSpacing * 0.5f + slotSpacing + 2.0f : 6.4f;
+        // Far-Right: Ready Statue + safe inner-right Exit Tablet
+        float readyX = useDial ? poolCenterX + (visibleSlots - 1) * slotSpacing * 0.5f + slotSpacing + 2.0f : 6.0f;
         _readyStatue = CreateTabletNode("Ready_Statue", new Vector3(readyX, 0f, 0f), () => {
             _readyStatue.HitFlash = 1f;
             _onReadyToggle?.Invoke();
+        });
+        _exitTablet = CreateTabletNode("Prep_Exit", new Vector3(readyX + 2.2f, 0f, 0f), () => {
+            _exitTablet.HitFlash = 1f;
+            _onExitStrike?.Invoke();
         });
 
         BindSlotsForPage(0);
@@ -403,6 +404,7 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
                 _seatedOnBench = true;
                 _nextBenchToggleAt = Time.unscaledTime + 0.35f;
                 _benchCharmHash = ComputeCharmHash();
+                _onBenchCharmsChanged?.Invoke(); // Automatically unready while seated on the bench swapping charms.
                 if (PlayerData.instance != null) PlayerData.instance.atBench = true;
                 hero.MaxHealth();
                 NativeFx.SpawnFocusBurst(_benchGo.transform.position + Vector3.up * 0.7f, 0.75f, 0.8f);

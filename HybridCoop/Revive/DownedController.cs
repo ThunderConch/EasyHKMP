@@ -282,7 +282,13 @@ namespace EasyHKMP.HybridCoop.Revive
                     int next = Math.Max(0, RemainingHits - damage);
                     HybridCoopManager.Instance?.ReviveUI?.Rattle(false, next == 0);
                     RemainingHits = next;
-                    if (RemainingHits == 0) BeginReviveWithSoulReturn(HeroController.instance);
+                    if (RemainingHits == 0)
+                    {
+                        Vector3? shadeOrigin = packet.HasShadePos
+                            ? new Vector3(packet.ShadeX, packet.ShadeY, 0f)
+                            : (Vector3?)null;
+                        BeginReviveWithSoulReturn(HeroController.instance, shadeOrigin);
+                    }
                     else SendLocalState(ReviveEventType.DownedProgress);
                     break;
 
@@ -312,7 +318,8 @@ namespace EasyHKMP.HybridCoop.Revive
                     break;
 
                 case ReviveEventType.PartyWipe:
-                    if (!_transport.IsHost && IsDowned && packet.TargetPlayerId == _transport.LocalPlayerId && packet.Episode == _episode)
+                    if (!_transport.IsHost && IsDowned && !_reviveArriving &&
+                        packet.TargetPlayerId == _transport.LocalPlayerId && packet.Episode == _episode)
                         ExecutePartyWipe();
                     break;
 
@@ -351,7 +358,7 @@ namespace EasyHKMP.HybridCoop.Revive
 
         private void Send(ReviveStatePacket packet) => _router.SendReliable(HybridPacketId.ReviveState, packet.Serialize());
 
-        private void BeginReviveWithSoulReturn(HeroController hero)
+        private void BeginReviveWithSoulReturn(HeroController hero, Vector3? shadeOrigin)
         {
             if (IsAwakening)
             {
@@ -366,7 +373,8 @@ namespace EasyHKMP.HybridCoop.Revive
             var refBody = hero ? hero.GetComponent<Renderer>() : null;
             if (hero && refBody)
             {
-                SoulReturn.Launch(hero.transform.position + new Vector3(0.4f, 3.6f, 0f), hero.transform, refBody);
+                Vector3 origin = shadeOrigin ?? (hero.transform.position + new Vector3(0.4f, 3.6f, 0f));
+                SoulReturn.Launch(origin, hero.transform, refBody);
             }
             if (_reviveArrival != null) StopCoroutine(_reviveArrival);
             _reviveArrival = StartCoroutine(CompleteReviveOnArrivalRoutine(hero));
