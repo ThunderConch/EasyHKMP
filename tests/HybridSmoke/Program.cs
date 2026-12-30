@@ -124,6 +124,46 @@ Gameplay.Run(Check);
     Check(stocks.ConsumeLocalStock() && stocks.LocalStocks == 2, "first stock loss triggers refill");
     Check(stocks.ConsumeLocalStock() && stocks.LocalStocks == 1, "second stock loss triggers refill");
     Check(!stocks.ConsumeLocalStock() && stocks.LocalStocks == 0, "final stock loss triggers match finish");
+
+    // 4. TrialMatchConfig diegetic rules: stocks 3<->5, 3-tier jar intervals, boss bitmask & Pure Knight mode
+    var cfg = new EasyHKMP.HybridCoop.TrialOfRivals.TrialMatchConfig();
+    uint allThree = EasyHKMP.HybridCoop.TrialOfRivals.TrialMatchConfig.BitFor(EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind.Hornet)
+                  | EasyHKMP.HybridCoop.TrialOfRivals.TrialMatchConfig.BitFor(EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind.FalseKnight)
+                  | EasyHKMP.HybridCoop.TrialOfRivals.TrialMatchConfig.BitFor(EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind.Grimm);
+    cfg.Reset(allThree);
+    Check(cfg.MaxStocks == 3 && cfg.JarFrequencyTier == 1 && !cfg.IsPureKnightMode,
+        "TrialMatchConfig defaults to 3 stocks, default jar frequency, all bosses enabled");
+
+    cfg.ApplyToggle(EasyHKMP.HybridCoop.TrialOfRivals.TrialConfigTarget.Stocks, 0, allThree);
+    Check(cfg.MaxStocks == 5, "stocks lever toggles 3 -> 5");
+    cfg.ApplyToggle(EasyHKMP.HybridCoop.TrialOfRivals.TrialConfigTarget.Stocks, 0, allThree);
+    Check(cfg.MaxStocks == 3, "stocks lever toggles 5 -> 3");
+
+    Check(cfg.GetJarInterval() == (20f, 25f), "jar tier 1 returns default 20-25s");
+    cfg.ApplyToggle(EasyHKMP.HybridCoop.TrialOfRivals.TrialConfigTarget.JarFrequency, 0, allThree);
+    Check(cfg.JarFrequencyTier == 2 && cfg.GetJarInterval() == (10f, 12f), "jar tier 2 returns mayhem 10-12s");
+    cfg.ApplyToggle(EasyHKMP.HybridCoop.TrialOfRivals.TrialConfigTarget.JarFrequency, 0, allThree);
+    Check(cfg.JarFrequencyTier == 0 && cfg.GetJarInterval() == (35f, 40f), "jar tier 0 returns rare 35-40s");
+
+    // Disable Hornet & Grimm, leaving only FalseKnight enabled
+    cfg.ApplyToggle(EasyHKMP.HybridCoop.TrialOfRivals.TrialConfigTarget.BossBit,
+        (byte)EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind.Hornet, allThree);
+    cfg.ApplyToggle(EasyHKMP.HybridCoop.TrialOfRivals.TrialConfigTarget.BossBit,
+        (byte)EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind.Grimm, allThree);
+    Check(!cfg.IsPureKnightMode &&
+          cfg.PickRandomEnabledBoss(0) == EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind.FalseKnight &&
+          cfg.PickRandomEnabledBoss(7) == EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind.FalseKnight,
+        "PickRandomEnabledBoss returns only enabled bosses");
+
+    // Turn off remaining boss -> Pure Knight mode skips jar spawn completely
+    cfg.ApplyToggle(EasyHKMP.HybridCoop.TrialOfRivals.TrialConfigTarget.BossBit,
+        (byte)EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind.FalseKnight, allThree);
+    var pureJar = new EasyHKMP.HybridCoop.TrialOfRivals.TrialJarState();
+    pureJar.ScheduleNext(0f, 10f);
+    Check(cfg.IsPureKnightMode &&
+          cfg.PickRandomEnabledBoss(0) == EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind.None &&
+          !pureJar.TrySpawn(50f, bossActive: false, 100f, pureKnightMode: cfg.IsPureKnightMode),
+        "all bosses OFF activates Pure Knight mode and suppresses boss jar spawns");
 }
 
 static void Check(bool condition, string name) {

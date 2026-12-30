@@ -20,7 +20,15 @@ public enum TrialEvent : byte {
     BossExpire = 14,
     GroggyBonusHit = 15,
     MatchEnd = 16,
-    LeaveTrial = 17
+    LeaveTrial = 17,
+    ConfigToggleRequest = 18,
+    ConfigSync = 19
+}
+
+public enum TrialConfigTarget : byte {
+    Stocks = 1,
+    JarFrequency = 2,
+    BossBit = 3
 }
 
 public enum BrawlBossKind : byte {
@@ -36,6 +44,77 @@ public enum BossAttackSlot : byte {
     GroundSpell = 3,
     AirSpell = 4,
     Backstep = 5
+}
+
+// Host-authoritative diegetic match rules configured via arena stone tablets & nail levers.
+// Pure C# so it is deterministically unit-testable in HybridSmoke without Unity.
+public sealed class TrialMatchConfig {
+    public byte MaxStocks { get; private set; } = 3;
+    public byte JarFrequencyTier { get; private set; } = 1; // 0: Rare (35-40s), 1: Default (20-25s), 2: Mayhem (10-12s)
+    public uint EnabledBossMask { get; private set; }
+
+    public bool IsPureKnightMode => EnabledBossMask == 0u;
+
+    public static uint BitFor(BrawlBossKind kind) =>
+        kind == BrawlBossKind.None ? 0u : (1u << (int)kind);
+
+    public void Reset(uint registeredBossMask) {
+        MaxStocks = 3;
+        JarFrequencyTier = 1;
+        EnabledBossMask = registeredBossMask;
+    }
+
+    public void ApplySync(byte maxStocks, byte jarFrequencyTier, uint enabledBossMask) {
+        MaxStocks = maxStocks >= 5 ? (byte)5 : (byte)3;
+        JarFrequencyTier = (byte)(jarFrequencyTier % 3);
+        EnabledBossMask = enabledBossMask;
+    }
+
+    public bool IsBossEnabled(BrawlBossKind kind) {
+        uint bit = BitFor(kind);
+        return bit != 0u && (EnabledBossMask & bit) != 0u;
+    }
+
+    public void ApplyToggle(TrialConfigTarget target, byte arg, uint registeredBossMask) {
+        switch (target) {
+            case TrialConfigTarget.Stocks:
+                MaxStocks = MaxStocks == 3 ? (byte)5 : (byte)3;
+                break;
+
+            case TrialConfigTarget.JarFrequency:
+                JarFrequencyTier = (byte)((JarFrequencyTier + 1) % 3);
+                break;
+
+            case TrialConfigTarget.BossBit: {
+                var kind = (BrawlBossKind)arg;
+                uint bit = BitFor(kind);
+                if (bit != 0u && (registeredBossMask & bit) != 0u) {
+                    EnabledBossMask ^= bit;
+                }
+                break;
+            }
+        }
+    }
+
+    public (float minSeconds, float maxSeconds) GetJarInterval() => JarFrequencyTier switch {
+        0 => (35f, 40f),
+        2 => (10f, 12f),
+        _ => (20f, 25f)
+    };
+
+    public BrawlBossKind PickRandomEnabledBoss(int randomIndex) {
+        if (EnabledBossMask == 0u) return BrawlBossKind.None;
+
+        var enabled = new List<BrawlBossKind>(8);
+        for (int i = 1; i < 32; i++) {
+            if ((EnabledBossMask & (1u << i)) != 0u) {
+                enabled.Add((BrawlBossKind)i);
+            }
+        }
+        if (enabled.Count == 0) return BrawlBossKind.None;
+        int idx = ((randomIndex % enabled.Count) + enabled.Count) % enabled.Count;
+        return enabled[idx];
+    }
 }
 
 // 2-float leaky bucket (0.14s hold) enforcing a 40% single-cast burst damage cap on Boss Armor.
@@ -111,8 +190,8 @@ public sealed class TrialJarState {
         NextSpawnAt = now + Math.Max(1f, offsetSeconds);
     }
 
-    public bool TrySpawn(float now, bool bossActive, float spawnX) {
-        if (bossActive || Active || now < NextSpawnAt) return false;
+    public bool TrySpawn(float now, bool bossActive, float spawnX, bool pureKnightMode = false) {
+        if (pureKnightMode || bossActive || Active || now < NextSpawnAt) return false;
         JarId++;
         Active = true;
         HitsRemaining = MaxHits;

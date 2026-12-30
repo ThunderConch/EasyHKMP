@@ -44,10 +44,12 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
     private HybridPacketRouter _router;
     private readonly TrialLoadoutSnapshot _loadout = new();
     private readonly TrialStockState _stocks = new();
+    private readonly TrialMatchConfig _config = new();
     private readonly TrialJarState _jarState = new();
     private readonly TrialArmorBucket _armorBucket = new();
 
     private TrialStockHud _hud;
+    private TrialPrepRoom _prepRoom;
     private BossSoulJar _activeJar;
     private IBrawlBoss _activeBoss;
     private GameObject _remoteGroggyHurtbox;
@@ -166,7 +168,11 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
     private void EnterArenaPrep(int maxStocks) {
         _incomingOffer = false;
         _outgoingOffer = false;
-        _stocks.Reset(maxStocks);
+        _config.Reset(BrawlBossRegistry.RegisteredMask);
+        if (maxStocks >= 5 && _config.MaxStocks == 3) {
+            _config.ApplyToggle(TrialConfigTarget.Stocks, 0, BrawlBossRegistry.RegisteredMask);
+        }
+        _stocks.Reset(_config.MaxStocks);
         _loadout.ApplyStandardizedLoadout();
         _pendingStartAfterWarp = true;
         IsPrepPhase = false;
@@ -224,10 +230,53 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         IsPrepPhase = true;
         _localReady = false;
         _remoteReady = false;
-        _prepEndsAt = Time.unscaledTime + PrepAutoStartSeconds;
-        UpdatePrepPrompt();
+        _prepEndsAt = float.PositiveInfinity; // Driven diegetically by both players striking the Ready Statue.
+        _hud.PrepPrompt = null; // Zero text UI in the arena prep room.
+
+        if (hero) {
+            var refBody = hero.GetComponent<Renderer>();
+            if (_prepRoom) Destroy(_prepRoom.gameObject);
+            _prepRoom = TrialPrepRoom.Spawn(
+                new Vector3(_arenaCenterX, _arenaFloorY, 0f),
+                refBody,
+                _config,
+                OnLocalConfigToggle,
+                ToggleLocalReady);
+        }
+        if (_transport.IsHost) {
+            BroadcastConfigSync();
+        }
         NativeFx.PlayBeaconChime(false);
         _beginArenaCoroutine = null;
+    }
+
+    private void OnLocalConfigToggle(TrialConfigTarget target, byte arg) {
+        if (!IsPrepPhase) return;
+        if (_transport.IsHost) {
+            _config.ApplyToggle(target, arg, BrawlBossRegistry.RegisteredMask);
+            BroadcastConfigSync();
+            _prepRoom?.SyncConfig(_config, playClack: true);
+        } else {
+            SendPacket(TrialEvent.ConfigToggleRequest, w => {
+                w.Write((byte)target);
+                w.Write(arg);
+            });
+        }
+    }
+
+    private void BroadcastConfigSync() {
+        SendPacket(TrialEvent.ConfigSync, w => {
+            w.Write(_config.MaxStocks);
+            w.Write(_config.JarFrequencyTier);
+            w.Write(_config.EnabledBossMask);
+        });
+    }
+
+    private void ToggleLocalReady() {
+        if (!IsPrepPhase) return;
+        _localReady = !_localReady;
+        _prepRoom?.SyncReady(_localReady, _remoteReady);
+        SendPacket(TrialEvent.ReadyState, w => w.Write(_localReady));
     }
 
     private void BeginActiveCombat() {
@@ -235,6 +284,12 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         IsPrepPhase = false;
         IsMatchActive = true;
         _hud.PrepPrompt = null;
+
+        if (_prepRoom) {
+            _prepRoom.SinkAndDestroy();
+            _prepRoom = null;
+        }
+        _stocks.Reset(_config.MaxStocks);
 
         _bossOwner = 0;
         _groggyUntil = 0f;
@@ -272,9 +327,9 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         _hud.ResetTracker(_stocks.RemoteStocks);
         _remoteMasks = _hud.RemoteMasks;
 
-        if (_transport.IsHost) {
-            float firstDelay = UnityEngine.Random.Range(TrialJarState.MinSpawnInterval, TrialJarState.MaxSpawnInterval);
-            _jarState.ScheduleNext(Time.unscaledTime, firstDelay);
+        if (_transport.IsHost && !_config.IsPureKnightMode) {
+            var (minI, maxI) = _config.GetJarInterval();
+            _jarState.ScheduleNext(Time.unscaledTime, UnityEngine.Random.Range(minI, maxI));
         }
 
         NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.72f, 1.0f);
@@ -323,19 +378,14 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
             }
         }
 
-        // Prep phase: allow charm setup, press F to Ready (or auto-start after PrepAutoStartSeconds).
+        // Prep phase: zero-text diegetic tablets + Ready Statue (F key remains as optional shortcut).
         if (IsPrepPhase) {
-            if (!_localReady && Input.GetKeyDown(KeyCode.F)) {
-                _localReady = true;
-                NativeFx.PlayBeaconChime(true);
-                SendPacket(TrialEvent.ReadyState, w => w.Write(true));
-                UpdatePrepPrompt();
+            if (Input.GetKeyDown(KeyCode.F)) {
+                ToggleLocalReady();
             }
-            if (_transport.IsHost && ((_localReady && _remoteReady) || now >= _prepEndsAt)) {
+            if (_transport.IsHost && _localReady && _remoteReady) {
                 SendPacket(TrialEvent.MatchStart, null);
                 BeginActiveCombat();
-            } else {
-                UpdatePrepPrompt();
             }
             return;
         }
@@ -344,11 +394,11 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
 
         float dt = Time.deltaTime;
 
-        // 1) Host-authoritative Boss Soul Glass Jar scheduling (paused while a boss is active).
-        if (_transport.IsHost && !_finishingMatch) {
+        // 1) Host-authoritative Boss Soul Glass Jar scheduling (paused during boss, disabled in Pure Knight mode).
+        if (_transport.IsHost && !_finishingMatch && !_config.IsPureKnightMode) {
             bool bossActive = _bossOwner != 0;
             float spawnX = _arenaCenterX + UnityEngine.Random.Range(-5.5f, 5.5f);
-            if (!bossActive && _jarState.TrySpawn(now, false, spawnX)) {
+            if (!bossActive && _jarState.TrySpawn(now, false, spawnX, _config.IsPureKnightMode)) {
                 float floorY = SampleArenaFloorY(_jarState.SpawnX, _arenaFloorY);
                 SpawnJarVisual(_jarState.JarId, _jarState.SpawnX, floorY);
                 SendPacket(TrialEvent.JarSpawn, w => {
@@ -358,7 +408,8 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
                 });
             }
 
-            float nextDelay = UnityEngine.Random.Range(TrialJarState.MinSpawnInterval, TrialJarState.MaxSpawnInterval);
+            var (minI, maxI) = _config.GetJarInterval();
+            float nextDelay = UnityEngine.Random.Range(minI, maxI);
             if (_jarState.CheckExpired(now, nextDelay)) {
                 DespawnActiveJar();
                 SendPacket(TrialEvent.JarState, w => {
@@ -411,15 +462,11 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
     }
 
     private void UpdatePrepPrompt() {
+        // Zero text UI during arena prep phase; minimal prompt only for pre-entry invite consent.
         if (_incomingOffer) {
             _hud.PrepPrompt = CoopText.Pick("Trial of Rivals invite — Press [F] to accept", "결투의 시련 초대 — [F] 키로 수락");
         } else if (_outgoingOffer) {
             _hud.PrepPrompt = CoopText.Pick("Waiting for partner to accept Trial of Rivals...", "상대의 결투의 시련 수락을 기다리는 중...");
-        } else if (IsPrepPhase) {
-            int secs = Max(0, CeilToInt(_prepEndsAt - Time.unscaledTime));
-            _hud.PrepPrompt = _localReady
-                ? CoopText.Pick($"Ready! Waiting for partner ({secs}s)", $"준비 완료! 상대 대기 중 ({secs}초)")
-                : CoopText.Pick($"Equip charms · Press [F] when ready ({secs}s)", $"부적 세팅 후 [F] 준비 완료 ({secs}초)");
         } else {
             _hud.PrepPrompt = null;
         }
@@ -683,17 +730,20 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
             _activeJar.Shatter(hitterId == _transport.LocalPlayerId);
             _activeJar = null;
         }
+        BrawlBossKind chosen = _config.PickRandomEnabledBoss(UnityEngine.Random.Range(0, 1024));
+        if (chosen == BrawlBossKind.None) return;
+
         SendPacket(TrialEvent.BossTransform, w => {
             w.Write(hitterId);
-            w.Write((byte)BrawlBossKind.Hornet);
+            w.Write((byte)chosen);
         });
-        StartBossTransform(hitterId, BrawlBossKind.Hornet);
+        StartBossTransform(hitterId, chosen);
     }
 
     private void StartBossTransform(ushort ownerId, BrawlBossKind kind) {
         EndBossLocalInternal(broken: false);
         _bossOwner = ownerId;
-        _activeBoss = new HornetBrawlBoss();
+        _activeBoss = BrawlBossRegistry.Create(kind);
         _roarStartedAt = Time.unscaledTime;
         _roarLockUntil = _roarStartedAt + RoarLockSeconds;
         _bossEndsAt = _roarStartedAt + _activeBoss.MaxDuration;
@@ -816,9 +866,9 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
             adapter.ClientManager.SetRemotePlayerPvpBodySuppressed(prevOwner, false);
         }
         SuppressBossRestrictedCharms(false);
-        if (_transport != null && _transport.IsHost && IsMatchActive) {
-            float delay = UnityEngine.Random.Range(TrialJarState.MinSpawnInterval, TrialJarState.MaxSpawnInterval);
-            _jarState.ScheduleNext(Time.unscaledTime, delay);
+        if (_transport != null && _transport.IsHost && IsMatchActive && !_config.IsPureKnightMode) {
+            var (minI, maxI) = _config.GetJarInterval();
+            _jarState.ScheduleNext(Time.unscaledTime, UnityEngine.Random.Range(minI, maxI));
         }
     }
 
@@ -922,7 +972,27 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
 
             case TrialEvent.ReadyState: {
                 _remoteReady = ms.Position < ms.Length && r.ReadBoolean();
-                UpdatePrepPrompt();
+                _prepRoom?.SyncReady(_localReady, _remoteReady);
+                break;
+            }
+
+            case TrialEvent.ConfigToggleRequest: {
+                if (!_transport.IsHost || !IsPrepPhase || ms.Position + 2 > ms.Length) break;
+                var target = (TrialConfigTarget)r.ReadByte();
+                byte arg = r.ReadByte();
+                _config.ApplyToggle(target, arg, BrawlBossRegistry.RegisteredMask);
+                BroadcastConfigSync();
+                _prepRoom?.SyncConfig(_config, playClack: true);
+                break;
+            }
+
+            case TrialEvent.ConfigSync: {
+                if (ms.Position + 6 > ms.Length) break;
+                byte stocks = r.ReadByte();
+                byte jarTier = r.ReadByte();
+                uint mask = r.ReadUInt32();
+                _config.ApplySync(stocks, jarTier, mask);
+                _prepRoom?.SyncConfig(_config, playClack: true);
                 break;
             }
 
@@ -1198,6 +1268,10 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
 
         EndBossLocalInternal(broken: false);
         DespawnActiveJar();
+        if (_prepRoom) {
+            Destroy(_prepRoom.gameObject);
+            _prepRoom = null;
+        }
 
         if (_remoteGroggyHurtbox) {
             Destroy(_remoteGroggyHurtbox);
