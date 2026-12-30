@@ -440,7 +440,7 @@ finish() {
 }
 
 main() {
-    local here='' entry game folder release name linux_hash windows_hash platform waited=0 oldest documents from
+    local here='' entry game folder release name linux_hash windows_hash platform waited=0 recommended need_msg documents from
     local -a manifests
     MANIFEST='' TEMP='' MANAGED='' GAME=${1:-}
 
@@ -490,7 +490,7 @@ main() {
 
     entry=$(find_version)
     if [ -z "$entry" ]; then
-        if [ -f "$here/files/HKMP/HKMP.dll" ]; then
+        if [ -n "$here" ] && [ -f "$here/files/HKMP/HKMP.dll" ]; then
             recommended=${VERSIONS[${#VERSIONS[@]} - 1]%%|*}
             need_msg="${VERSIONS[0]%%|*} or $recommended"
         else
