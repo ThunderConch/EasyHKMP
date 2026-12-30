@@ -7,7 +7,7 @@ namespace EasyHKMP.HybridCoop.Core;
 // Borrows Hollow Knight's own Focus/Void particles, burst sprites and audio clips
 // so every custom co-op visual and sound shares the base game's authentic palette.
 internal static class NativeFx {
-    private const int SourcePoolSize = 4;
+    private const int SourcePoolSize = 10;
     private static GameObject _audioHost;
     private static AudioSource[] _sources;
     private static AudioSource _channelSource;

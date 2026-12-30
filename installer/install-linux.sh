@@ -5,15 +5,15 @@
 # HKMP in its list. It never needs sudo.
 #
 # Use it from the extracted EasyHKMP.zip, or without downloading anything first:
-#   curl -fsSL https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/install-linux.sh | bash
+#   curl -fsSL https://github.com/ThunderConch/EasyHKMP/releases/latest/download/install-linux.sh | bash
 # On a Steam Deck, EasyHKMP-Linux.desktop does the same with a double-click. Firefox adds .download to its name, which has to
 # be removed first.
 # Run it again if you change the Compatibility setting of the game in Steam, because the two versions need other files.
 # If it does not find the game, it asks for the folder. You can also add it: ./install-linux.sh "/path/to/Hollow Knight"
 
 APP_ID=367520
-RELEASE_URL='https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/EasyHKMP.zip'
-SCRIPT_URL='https://github.com/Connor-Kasper/EasyHKMP/releases/latest/download/install-linux.sh'
+RELEASE_URL='https://github.com/ThunderConch/EasyHKMP/releases/latest/download/EasyHKMP.zip'
+SCRIPT_URL='https://github.com/ThunderConch/EasyHKMP/releases/latest/download/install-linux.sh'
 API_URL='https://github.com/hk-modding/api/releases/download'
 
 # The versions of the game that the mod works with, the newest one first. The newest one is what Steam installs by itself.

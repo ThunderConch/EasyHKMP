@@ -92,7 +92,9 @@ namespace EasyHKMP.HybridCoop.Core
             NpcVote.Initialize(Transport, Router, NpcVoteUI, Config);
             TrialOfRivals = gameObject.AddComponent<TrialOfRivalsManager>();
             TrialOfRivals.Initialize(Transport, Router);
+#if DEBUG
             gameObject.AddComponent<Testing.VisualShowcase>();
+#endif
 
             if (transport is EasyHKMPTransportAdapter adapter)
             {

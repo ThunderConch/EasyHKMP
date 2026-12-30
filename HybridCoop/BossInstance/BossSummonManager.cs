@@ -54,8 +54,12 @@ namespace EasyHKMP.HybridCoop.BossInstance
         private bool _showingEntranceSign;
         private float _entranceSignAt;
 
+        private float _fightStartedAt = float.NegativeInfinity;
+
         internal bool HasActiveEncounter => _summon?.Phase == Phase.Fighting &&
             UnitySceneManager.GetActiveScene().name == _summon.Scene;
+        internal bool IsPartnerEntryGraceActive => HasActiveEncounter &&
+            Time.realtimeSinceStartup - _fightStartedAt < 4f;
 
         private enum Phase
         {
@@ -372,7 +376,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
                         StartSummon(summon);
                         break;
                     case BossInstanceEvent.SummonDecline when summon.Phase == Phase.OutgoingOffer:
-                    case BossInstanceEvent.Cancel when summon.Phase != Phase.Fighting:
+                    case BossInstanceEvent.Cancel:
                         CancelPendingRequest("Partner cancelled boss summon.");
                         break;
                     case BossInstanceEvent.SceneReadyAck when !_transport.IsHost && summon.Phase == Phase.WaitForHost:
@@ -529,6 +533,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
 
         private void BeginFight(Summon summon)
         {
+            _fightStartedAt = Time.realtimeSinceStartup;
             summon.Phase = Phase.Descending;
             summon.FinishAt = Time.realtimeSinceStartup + 0.92f;
             summon.Deadline = summon.FinishAt + ReadyTimeoutSeconds;
@@ -631,7 +636,10 @@ namespace EasyHKMP.HybridCoop.BossInstance
             if (summon == null)
                 return;
             if (summon.Phase == Phase.Fighting && next.name != summon.Scene)
+            {
+                SendEvent(BossInstanceEvent.Cancel, summon.Id);
                 CancelPendingRequest("Left the boss room.");
+            }
             else if (summon.Phase == Phase.Ascending || (summon.Phase is Phase.Ready or Phase.Descending && next.name != summon.Scene))
             {
                 SendEvent(BossInstanceEvent.Cancel, summon.Id);
