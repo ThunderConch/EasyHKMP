@@ -72,6 +72,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
             public string Gate;
             public Bench RequesterBench;
             public Phase Phase;
+            public float StartedAt;
             public float Deadline;
             public bool PartnerArrivalShown;
             public float FinishAt;
@@ -133,6 +134,16 @@ namespace EasyHKMP.HybridCoop.BossInstance
                     return;
                 }
 
+                if (summon.Phase == Phase.OutgoingOffer)
+                {
+                    var cfg = HybridCoopManager.Instance?.Config;
+                    if (CoopInput.DeclinePressed(cfg != null ? cfg.DeclineKey : KeyCode.N))
+                    {
+                        SendEvent(BossInstanceEvent.Cancel, summon.Id);
+                        CancelPendingRequest("Boss summon cancelled.");
+                        return;
+                    }
+                }
                 if (summon.Phase == Phase.Ascending && Time.realtimeSinceStartup >= summon.FinishAt)
                     Travel(summon);
                 else if (summon.Phase == Phase.Descending && Time.realtimeSinceStartup >= summon.FinishAt)
@@ -205,9 +216,11 @@ namespace EasyHKMP.HybridCoop.BossInstance
                 Gate = entryGateName,
                 RequesterBench = Bench.Capture(PlayerData.instance),
                 Phase = Phase.OutgoingOffer,
+                StartedAt = Time.realtimeSinceStartup,
                 Deadline = Time.realtimeSinceStartup + SummonTimeoutSeconds
             };
             _summon = summon;
+            HybridCoopManager.Instance?.Effects?.SummonRing(HeroController.SilentInstance?.gameObject);
 
             using (var stream = new MemoryStream())
             using (var writer = new BinaryWriter(stream))
@@ -232,6 +245,18 @@ namespace EasyHKMP.HybridCoop.BossInstance
             _summon = null;
             _ui.Hide();
             ReleaseReadinessPause();
+        }
+
+        private void OnGUI()
+        {
+            var summon = _summon;
+            if (summon == null || summon.Phase != Phase.OutgoingOffer) return;
+            float elapsed = Time.realtimeSinceStartup - summon.StartedAt;
+            var cfg = HybridCoopManager.Instance?.Config;
+            KeyCode dec = cfg != null ? cfg.DeclineKey : KeyCode.N;
+            Hkmp.Ui.CoopHud.DelayedWhisper(
+                Hkmp.Ui.CoopText.Pick($"Waiting for partner · [{dec} / ↓+Map] Cancel", $"동료 응답 대기 중 · [{dec} / ↓+지도] 취소"),
+                elapsed, 4.0f);
         }
 
         private void HandleBossInstancePacket(ushort senderId, byte[] payload)

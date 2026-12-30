@@ -45,7 +45,7 @@ namespace UnityEngine {
     public static class Time {
         public static float unscaledTime,deltaTime,realtimeSinceStartup,timeScale=1;
     }
-    public enum KeyCode { None,G,B }
+    public enum KeyCode { None,G,B,N }
     public static class Input {
         public static KeyCode key;
         public static bool GetKey(KeyCode k)=>key==k;
@@ -138,7 +138,7 @@ namespace On.HutongGames.PlayMaker {
         public static event Action<orig_Update,global::HutongGames.PlayMaker.Fsm> Update;
     }
 }
-namespace Hkmp.Ui { static class CoopHud { public static void Whisper(string hint,float age){} } static class CoopText { public static string Pick(string en,string ko)=>en; } }
+namespace Hkmp.Ui { static class CoopHud { public static void Whisper(string hint,float age){} public static void DelayedWhisper(string hint,float elapsed,float delay=3.5f){} } static class CoopText { public static string Pick(string en,string ko)=>en; } }
 namespace Hkmp.Util { static class SceneUtil { public static bool IsNonGameplayScene(string s)=>false; } }
 namespace Hkmp.Game.Client.Entity { static class BossHealth { public static bool IsBossObject(GameObject obj)=>true; } }
 namespace Hkmp.Api.Client {
@@ -147,10 +147,12 @@ namespace Hkmp.Api.Client {
         public GameObject PlayerObject=new();
     }
 }
+namespace EasyHKMP.HybridCoop.Infra { public class HostConfigSettings { public KeyCode DeclineKey = KeyCode.N; } }
 namespace EasyHKMP.HybridCoop.Core {
     public class HybridCoopManager {
         public static HybridCoopManager Instance;
         public HybridPacketRouter Router;
+        public Infra.HostConfigSettings Config = new();
         public Revive.DownedController Downed=new();
         public HybridCoopManager Effects=>this;
         public int mounts,drops,arrivals,bursts;

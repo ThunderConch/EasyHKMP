@@ -11,6 +11,8 @@ namespace EasyHKMP.HybridCoop.BossInstance
         private bool _visible;
         private string _bossSceneName;
         private float _remainingSeconds;
+        private float _timeoutSeconds;
+        private float _shownAt;
         private Action _onAccept;
         private Action _onDecline;
 
@@ -20,6 +22,8 @@ namespace EasyHKMP.HybridCoop.BossInstance
         {
             _bossSceneName = RegionName(bossSceneName);
             _remainingSeconds = timeoutSeconds;
+            _timeoutSeconds = Mathf.Max(1f, timeoutSeconds);
+            _shownAt = Time.unscaledTime;
             _onAccept = onAccept;
             _onDecline = onDecline;
             _visible = true;
@@ -87,13 +91,18 @@ namespace EasyHKMP.HybridCoop.BossInstance
         private void OnGUI()
         {
             if (!_visible) return;
+            float elapsed = Time.unscaledTime - _shownAt;
+            float urgency = 1f - Mathf.Clamp01(_remainingSeconds / _timeoutSeconds);
+            float s = Hkmp.Ui.CoopHud.Scale;
+            Hkmp.Ui.CoopHud.Beacon(new Vector2(Screen.width - 36f * s, 38f * s), elapsed, urgency, _bossSceneName, captionLeft: true);
+
             var cfg = Core.HybridCoopManager.Instance?.Config;
             KeyCode acc = cfg?.AcceptKey ?? KeyCode.Y;
             KeyCode dec = cfg?.DeclineKey ?? KeyCode.N;
-            Hkmp.Ui.CoopHud.Box(new Rect(Screen.width - 330f, 20f, 310f, 70f),
-                !Hkmp.Ui.CoopText.Korean
-                    ? $"{_bossSceneName}  ({Mathf.CeilToInt(_remainingSeconds)}s)\n[{acc} / ↑+Map] Join  ·  [{dec} / ↓+Map] Decline"
-                    : $"{_bossSceneName}  ({Mathf.CeilToInt(_remainingSeconds)}초)\n[{acc} / ↑+지도] 합류  ·  [{dec} / ↓+지도] 거절");
+            Hkmp.Ui.CoopHud.DelayedWhisper(
+                Hkmp.Ui.CoopText.Pick($"[{acc} / ↑+Map] Join boss  ·  [{dec} / ↓+Map] Decline",
+                    $"[{acc} / ↑+지도] 보스 합류  ·  [{dec} / ↓+지도] 거절"),
+                elapsed, 3.5f);
         }
     }
 }

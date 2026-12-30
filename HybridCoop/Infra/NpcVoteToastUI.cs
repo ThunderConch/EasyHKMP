@@ -12,6 +12,8 @@ namespace EasyHKMP.HybridCoop.Infra
         private bool _visible;
         private string _description;
         private float _remainingSeconds;
+        private float _timeoutSeconds;
+        private float _shownAt;
         private Action _onAccept;
         private Action _onDecline;
 
@@ -19,6 +21,8 @@ namespace EasyHKMP.HybridCoop.Infra
         {
             _description = description;
             _remainingSeconds = timeoutSeconds;
+            _timeoutSeconds = Mathf.Max(1f, timeoutSeconds);
+            _shownAt = Time.unscaledTime;
             _onAccept = onAccept;
             _onDecline = onDecline;
             _visible = true;
@@ -64,13 +68,18 @@ namespace EasyHKMP.HybridCoop.Infra
         private void OnGUI()
         {
             if (!_visible) return;
+            float elapsed = Time.unscaledTime - _shownAt;
+            float urgency = 1f - Mathf.Clamp01(_remainingSeconds / _timeoutSeconds);
+            float s = Hkmp.Ui.CoopHud.Scale;
+            Hkmp.Ui.CoopHud.Beacon(new Vector2(Screen.width * 0.5f - 110f * s, 38f * s), elapsed, urgency, _description, captionLeft: false);
+
             var cfg = Core.HybridCoopManager.Instance?.Config;
             KeyCode acc = cfg?.AcceptKey ?? KeyCode.Y;
             KeyCode dec = cfg?.DeclineKey ?? KeyCode.N;
-            Hkmp.Ui.CoopHud.Box(new Rect(Screen.width * 0.5f - 170f, 24f, 340f, 70f),
-                !Hkmp.Ui.CoopText.Korean
-                    ? $"{_description}  ({Mathf.CeilToInt(_remainingSeconds)}s)\n[{acc} / ↑+Map] Accept  ·  [{dec} / ↓+Map] Decline"
-                    : $"{_description}  ({Mathf.CeilToInt(_remainingSeconds)}초)\n[{acc} / ↑+지도] 동의  ·  [{dec} / ↓+지도] 거절");
+            Hkmp.Ui.CoopHud.DelayedWhisper(
+                Hkmp.Ui.CoopText.Pick($"[{acc} / ↑+Map] Accept  ·  [{dec} / ↓+Map] Decline",
+                    $"[{acc} / ↑+지도] 동의  ·  [{dec} / ↓+지도] 거절"),
+                elapsed, 3.5f);
         }
     }
 }

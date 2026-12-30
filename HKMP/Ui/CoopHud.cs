@@ -4,36 +4,130 @@ using UnityEngine;
 namespace Hkmp.Ui;
 
 // Keep IMGUI notices on the same game font as the multiplayer menu without changing other mods' skins.
+// Follows Hollow Knight's native "shimmer first, whisper only if unacted" pattern (like the Focus prompt).
 internal static class CoopHud {
     private static GUIStyle _box;
     private static GUIStyle _label;
+    private static GUIStyle _whisper;
+    private static GUIStyle _caption;
+    private static Texture2D _glowTex;
+
     internal static float Scale => Mathf.Clamp(Mathf.Min(Screen.width / 960f, Screen.height / 540f), 1f, 2.5f);
 
-    private static GUIStyle Style(ref GUIStyle cached, GUIStyle source, TextAnchor alignment) {
+    private static GUIStyle Style(ref GUIStyle cached, GUIStyle source, TextAnchor alignment, float sizeMult = 1f) {
         cached ??= new GUIStyle(source) {
             alignment = alignment, wordWrap = true, richText = false,
             normal = { textColor = Color.white }
         };
         cached.font = UiFonts.HudFont;
-        cached.fontSize = Mathf.RoundToInt(16f * Scale);
+        cached.fontSize = Mathf.RoundToInt(16f * sizeMult * Scale);
         return cached;
+    }
+
+    private static Texture2D GetGlowTex() {
+        if (_glowTex) return _glowTex;
+        const int size = 32;
+        var pixels = new Color32[size * size];
+        for (int y = 0; y < size; y++) {
+            for (int x = 0; x < size; x++) {
+                float dx = (x + 0.5f) / size * 2f - 1f;
+                float dy = (y + 0.5f) / size * 2f - 1f;
+                float r = Mathf.Sqrt(dx * dx + dy * dy);
+                float a = r >= 1f ? 0f : Mathf.SmoothStep(1f, 0f, r) * Mathf.Exp(-2.8f * r * r);
+                pixels[y * size + x] = new Color32(255, 255, 255, (byte)Mathf.Clamp(Mathf.RoundToInt(a * 255f), 0, 255));
+            }
+        }
+        _glowTex = new Texture2D(size, size, TextureFormat.RGBA32, false) {
+            filterMode = FilterMode.Bilinear,
+            wrapMode = TextureWrapMode.Clamp,
+            hideFlags = HideFlags.HideAndDontSave
+        };
+        _glowTex.SetPixels32(pixels);
+        _glowTex.Apply(false, true);
+        return _glowTex;
     }
 
     internal static void Label(string text) =>
         GUILayout.Label(text, Style(ref _label, GUI.skin.label, TextAnchor.MiddleLeft));
 
-    private static GUIStyle _whisper;
-
     internal static void Whisper(string hint, float age) {
         var style = Style(ref _whisper, GUI.skin.label, TextAnchor.MiddleCenter);
         float alpha = age < 0f ? 0.9f : Mathf.SmoothStep(0f, 1f, Mathf.Min(age * 4f, (2f - age) * 2f));
-        var rect = new Rect(0, Screen.height * 0.8f, Screen.width, 36f * Scale);
+        DrawWhisper(hint, alpha, Screen.height * 0.82f, style);
+    }
+
+    // Stays completely invisible while elapsed < delay; if the player hasn't acted, gently fades in
+    // with a slow breathing pulse—mirroring Hollow Knight's delayed Focus tutorial prompt.
+    internal static void DelayedWhisper(string hint, float elapsed, float delay = 3.5f) {
+        if (elapsed < delay || string.IsNullOrEmpty(hint)) return;
+        float fadeIn = Mathf.SmoothStep(0f, 1f, (elapsed - delay) / 0.85f);
+        float breathe = 0.78f + 0.22f * Mathf.Sin((elapsed - delay) * 2.4f);
+        var style = Style(ref _whisper, GUI.skin.label, TextAnchor.MiddleCenter);
+        DrawWhisper(hint, fadeIn * breathe * 0.92f, Screen.height * 0.82f, style);
+    }
+
+    private static void DrawWhisper(string hint, float alpha, float y, GUIStyle style) {
+        if (alpha < 0.01f) return;
+        var rect = new Rect(0f, y, Screen.width, 36f * Scale);
         var old = GUI.color;
-        GUI.color = new Color(0f, 0f, 0f, alpha);
+        GUI.color = new Color(0f, 0f, 0f, alpha * 0.85f);
         GUI.Label(rect, hint, style);
-        rect.y -= 1.6f * Scale;
-        GUI.color = new Color(0.9f, 0.97f, 1f, alpha);
+        rect.y -= 1.5f * Scale;
+        GUI.color = new Color(0.95f, 0.98f, 1f, alpha);
         GUI.Label(rect, hint, style);
+        GUI.color = old;
+    }
+
+    // Soft shimmering Soul orb beacon (no grey IMGUI box), optionally paired with a delicate serif caption.
+    internal static void Beacon(Vector2 center, float elapsed, float urgency = 0f, string caption = null, bool captionLeft = false) {
+        float s = Scale;
+        float speed = 3.2f + urgency * 4.5f;
+        float pulse = 0.5f + 0.5f * Mathf.Sin(elapsed * speed);
+        float fadeIn = Mathf.SmoothStep(0f, 1f, elapsed * 3f);
+        float outerR = (16f + 6f * pulse) * s;
+        float innerR = (7.5f + 2.5f * pulse) * s;
+        var glow = GetGlowTex();
+        var old = GUI.color;
+
+        GUI.color = new Color(0.72f, 0.88f, 1f, fadeIn * (0.42f + 0.32f * pulse));
+        GUI.DrawTexture(new Rect(center.x - outerR, center.y - outerR, outerR * 2f, outerR * 2f), glow);
+        GUI.color = new Color(1f, 1f, 1f, fadeIn * (0.78f + 0.22f * pulse));
+        GUI.DrawTexture(new Rect(center.x - innerR, center.y - innerR, innerR * 2f, innerR * 2f), glow);
+
+        if (!string.IsNullOrEmpty(caption)) {
+            var align = captionLeft ? TextAnchor.MiddleRight : TextAnchor.MiddleLeft;
+            var style = Style(ref _caption, GUI.skin.label, align, 0.92f);
+            float w = 260f * s;
+            float h = 28f * s;
+            float x = captionLeft ? center.x - outerR - w - 6f * s : center.x + outerR + 6f * s;
+            float y = center.y - h * 0.5f;
+            float ca = fadeIn * (0.78f + 0.16f * pulse);
+            GUI.color = new Color(0f, 0f, 0f, ca * 0.85f);
+            GUI.Label(new Rect(x, y + 1.4f * s, w, h), caption, style);
+            GUI.color = new Color(0.95f, 0.98f, 1f, ca);
+            GUI.Label(new Rect(x, y, w, h), caption, style);
+        }
+        GUI.color = old;
+    }
+
+    // Minimal luminous Soul filament progress bar (used during bench warp channeling instead of a box).
+    internal static void SoulBar(float progress) {
+        float s = Scale;
+        float w = 150f * s;
+        float h = 3f * s;
+        float x = (Screen.width - w) * 0.5f;
+        float y = Screen.height * 0.83f;
+        float p = Mathf.Clamp01(progress);
+        var glow = GetGlowTex();
+        var old = GUI.color;
+
+        GUI.color = new Color(0.04f, 0.06f, 0.12f, 0.55f);
+        GUI.DrawTexture(new Rect(x, y, w, h), Texture2D.whiteTexture);
+        GUI.color = new Color(0.88f, 0.96f, 1f, 0.92f);
+        GUI.DrawTexture(new Rect(x, y, w * p, h), Texture2D.whiteTexture);
+        float tipR = 11f * s;
+        GUI.color = new Color(1f, 1f, 1f, 0.85f);
+        GUI.DrawTexture(new Rect(x + w * p - tipR, y + h * 0.5f - tipR, tipR * 2f, tipR * 2f), glow);
         GUI.color = old;
     }
 

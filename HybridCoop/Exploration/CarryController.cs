@@ -33,9 +33,9 @@ internal sealed class CarryController : MonoBehaviour {
     private float _carrySeconds;
     private float _nextDamage;
     private bool _warningSent;
-    private static bool _shownOfferHint, _shownReleaseHint;
+    private static bool _learnedCarry, _learnedRelease;
     private float _mountedAt;
-    private float _offerHintUntil;
+    private float _offeredAt;
     private bool _dropRequested;
     private bool _riderDismountNow;
     private bool _recoveringHazard;
@@ -71,9 +71,11 @@ internal sealed class CarryController : MonoBehaviour {
         if (_state == State.Riding) {
             // G / Up+Map queues a safe dismount on landing; Jump / Dash lets the rider hop off immediately, even mid-air.
             if (CoopInput.CarryPressed()) {
+                _learnedRelease = true;
                 _dropRequested = true;
                 Send(Event.RequestDrop);
             } else if (Time.unscaledTime - _mountedAt > 0.2f && CoopInput.RiderHopOffPressed()) {
+                _learnedRelease = true;
                 _dropRequested = true;
                 Send(Event.HopOff);
             }
@@ -87,10 +89,12 @@ internal sealed class CarryController : MonoBehaviour {
                     Send(Event.Offer);
                     break;
                 case State.Offered when CanMount(hero):
+                    _learnedCarry = true;
                     _state = State.Accepting;
                     Send(Event.Accept);
                     break;
                 case State.Carrying:
+                    _learnedRelease = true;
                     _dropRequested = true;
                     break;
             }
@@ -323,11 +327,8 @@ internal sealed class CarryController : MonoBehaviour {
             _id = id;
             _scene = scene;
             _state = State.Offered;
+            _offeredAt = Time.unscaledTime;
             _deadline = Time.unscaledTime + OfferDuration;
-            if (!_shownOfferHint) {
-                _shownOfferHint = true;
-                _offerHintUntil = Time.unscaledTime + 3.2f;
-            }
             return;
         }
 
@@ -448,20 +449,16 @@ internal sealed class CarryController : MonoBehaviour {
 
     private void OnGUI() {
         if (_destination != null || !CanPlay(GameManager.instance, HeroController.SilentInstance)) return;
-        float age = Time.unscaledTime - _mountedAt;
-        string hint = null;
-        if (_state == State.Offered && Time.unscaledTime < _offerHintUntil) {
-            hint = CoopText.Pick("G / ↑+Map · Join", "G / ↑+지도 · 동행");
-        } else if (_state is State.Carrying or State.Riding && !_dropRequested && !_shownReleaseHint && age > 0.7f) {
-            if (age < 3.0f) {
-                hint = _state == State.Riding
-                    ? CoopText.Pick("Jump / G · Dismount", "점프 / G · 내리기")
-                    : CoopText.Pick("G / ↑+Map · Release", "G / ↑+지도 · 내리기");
-            } else {
-                _shownReleaseHint = true;
-            }
+        if (_state == State.Offered && !_learnedCarry) {
+            Hkmp.Ui.CoopHud.DelayedWhisper(
+                CoopText.Pick("G / ↑+Map · Join", "G / ↑+지도 · 동행"),
+                Time.unscaledTime - _offeredAt, 2.5f);
+        } else if (_state is State.Carrying or State.Riding && !_dropRequested && !_learnedRelease) {
+            string hint = _state == State.Riding
+                ? CoopText.Pick("Jump / G · Dismount", "점프 / G · 내리기")
+                : CoopText.Pick("G / ↑+Map · Release", "G / ↑+지도 · 내리기");
+            Hkmp.Ui.CoopHud.DelayedWhisper(hint, Time.unscaledTime - _mountedAt, 4.0f);
         }
-        if (hint != null) Hkmp.Ui.CoopHud.Whisper(hint, _state == State.Offered ? -1f : age - 0.7f);
     }
 
     private void OnPartnerDisconnected(ushort _) => ResetCarry();

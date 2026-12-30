@@ -30,6 +30,8 @@ namespace EasyHKMP.HybridCoop.Exploration
         private WarpPhase _phase;
         private uint _requestId;
         private int _originScene;
+        private static bool _learnedWarp;
+        private float _echoStartedAt = -1f;
         private float _deadline;
         private float _toastDeadline;
         private string _statusToast;
@@ -119,6 +121,7 @@ namespace EasyHKMP.HybridCoop.Exploration
                 return;
             }
 
+            _learnedWarp = true;
             _lockedKey = destKey;
             _lockedScene = destScene;
             _lockedPosition = destPos;
@@ -561,13 +564,35 @@ namespace EasyHKMP.HybridCoop.Exploration
         {
             if (_phase is WarpPhase.Channeling or WarpPhase.AwaitingConfirm)
             {
-                float progress = _phase == WarpPhase.Channeling ? Mathf.Clamp01(1 - (_deadline - Time.unscaledTime) / ChannelDuration) : 1;
-                Hkmp.Ui.CoopHud.Box(new Rect(Screen.width / 2f - 100f, Screen.height - 90f * Hkmp.Ui.CoopHud.Scale, 200f, 32f),
-                    CoopText.Pick($"Joining at bench... {(int)(100 * progress)}%", $"벤치 합류 중… {(int)(100 * progress)}%"));
+                float progress = _phase == WarpPhase.Channeling ? Mathf.Clamp01(1f - (_deadline - Time.unscaledTime) / ChannelDuration) : 1f;
+                Hkmp.Ui.CoopHud.SoulBar(progress);
+                return;
             }
-            else if (Time.unscaledTime < _toastDeadline)
+
+            if (Time.unscaledTime < _toastDeadline)
             {
-                Hkmp.Ui.CoopHud.Box(new Rect(Screen.width / 2f - 150f, Screen.height - 90f * Hkmp.Ui.CoopHud.Scale, 300f, 32f), _statusToast);
+                float age = 2.5f - (_toastDeadline - Time.unscaledTime);
+                Hkmp.Ui.CoopHud.Whisper(_statusToast, age * 0.8f);
+                return;
+            }
+
+            if (_phase == WarpPhase.Idle && EchoVisible && CanWarp(GameManager.UnsafeInstance, HeroController.SilentInstance, false))
+            {
+                if (_echoStartedAt < 0f) _echoStartedAt = Time.unscaledTime;
+                float elapsed = Time.unscaledTime - _echoStartedAt;
+                float s = Hkmp.Ui.CoopHud.Scale;
+                Hkmp.Ui.CoopHud.Beacon(new Vector2(32f * s, Screen.height - 32f * s), elapsed);
+                if (!_learnedWarp)
+                {
+                    Hkmp.Ui.CoopHud.DelayedWhisper(
+                        CoopText.Pick($"Hold [{_config.WarpKey} / ↓+Map] · Join at bench",
+                            $"[{_config.WarpKey} / ↓+지도] 홀드 · 벤치 합류"),
+                        elapsed, 4.5f);
+                }
+            }
+            else
+            {
+                _echoStartedAt = -1f;
             }
         }
 
