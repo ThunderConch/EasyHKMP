@@ -107,6 +107,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
     private bool _inCountdown;
     private bool _awaitingHostMatchEnd;
     private float _awaitingHostMatchEndUntil;
+    private bool _groggyBonusAwarded;
     private int _lastSyncedHealth = -1;
     private int _lastSyncedStocks = -1;
     private float _nextHudSyncAt;
@@ -526,7 +527,8 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
 
     private void DisableVanillaColosseumWaves() {
         // Target ONLY Colosseum wave-spawner FSMs so doors, cameras, and hero FSMs remain intact.
-        _disabledWaveFsms.Clear();
+        // Preserve already-captured FSMs across rematches so RestoreVanillaColosseumWaves() always
+        // has the complete list even after multiple consecutive rematches.
         var fsms = FindObjectsOfType<PlayMakerFSM>();
         foreach (var fsm in fsms) {
             if (!fsm || !fsm.gameObject || !fsm.enabled) continue;
@@ -534,7 +536,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
             if (gn.IndexOf("Colosseum Manager", StringComparison.OrdinalIgnoreCase) >= 0 ||
                 gn.IndexOf("Wave ", StringComparison.OrdinalIgnoreCase) >= 0) {
                 fsm.enabled = false;
-                _disabledWaveFsms.Add(fsm);
+                if (!_disabledWaveFsms.Contains(fsm)) _disabledWaveFsms.Add(fsm);
             }
         }
     }
@@ -576,8 +578,11 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
             _loadout.Restore();
         }
 
-        if (PendingMenuLaunch && _transport != null && _transport.IsConnected &&
-            HeroController.SilentInstance && !IsMatchActive && !IsPrepPhase && !_outgoingOffer) {
+        // Auto-launch into Trial Prep Room once connected & settled (Host initiates to avoid
+        // dual-OfferEntry deadlock; Guest with PendingMenuLaunch auto-accepts OfferEntry on receipt).
+        if (PendingMenuLaunch && _transport != null && _transport.IsConnected && _transport.IsHost &&
+            HeroController.SilentInstance && IsSceneSettled() && !IsMatchActive && !IsPrepPhase &&
+            !_outgoingOffer && !_incomingOffer && !_pendingStartAfterWarp) {
             RequestEntry();
         }
 
@@ -848,7 +853,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
                     SetVelocity(body, Vector2.zero);
                 }
                 if (isJoni && data != null) {
-                    data.healthBlue = i;
+                    // ADD BLUE HEALTH increments data.healthBlue internally; never pre-assign data.healthBlue = i.
                     EventRegister.SendEvent("ADD BLUE HEALTH");
                 } else {
                     hero.AddHealth(1);
@@ -904,9 +909,15 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         RestoreLocalGravity(null);
         ReleaseLocalForcedAnimation();
 
-        if (_transport is EasyHKMPTransportAdapter adapter) {
-            adapter.ClientManager.SetTrialPvpOverride(false);
-        }
+        // End active Boss transform (releasing remote PvP body suppression) BEFORE turning off PvP override.
+        try { EndBossLocalInternal(broken: false); } catch { }
+        try { DespawnActiveJar(); } catch { }
+
+        try {
+            if (_transport is EasyHKMPTransportAdapter adapter) {
+                adapter.ClientManager.SetTrialPvpOverride(false);
+            }
+        } catch { }
 
         IsMatchActive = false;
         _inCountdown = false;
@@ -914,14 +925,13 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         _restoringFromBoss = false;
         _finishingMatch = false;
         _awaitingHostMatchEnd = false;
+        _groggyBonusAwarded = false;
         _groggyUntil = 0f;
         _wasLocalGroggy = false;
         _remoteGroggyUntil = 0f;
         _roarLockUntil = 0f;
         _knockbackUntil = 0f;
 
-        EndBossLocalInternal(broken: false);
-        DespawnActiveJar();
         if (_remoteGroggyHurtbox) {
             Destroy(_remoteGroggyHurtbox);
             _remoteGroggyHurtbox = null;
@@ -1359,7 +1369,13 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
                     _offeredStocks = stocks;
                     _offerExpiresAt = Time.unscaledTime + OfferTimeoutSeconds;
                     NativeFx.PlayBeaconChime(true);
-                    UpdatePrepPrompt();
+                    if (PendingMenuLaunch && CanStartTransition()) {
+                        // Guest also launched via Trial signpost/menu -> auto-accept straight into Arena Prep Room!
+                        PendingMenuLaunch = false;
+                        AcceptIncomingOffer();
+                    } else {
+                        UpdatePrepPrompt();
+                    }
                 }
                 break;
             }
@@ -1522,6 +1538,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
             }
 
             case TrialEvent.BossBreak: {
+                _groggyBonusAwarded = false;
                 EndBossLocalInternal(broken: true);
                 var hero = HeroController.SilentInstance;
                 if (hero) {
@@ -1570,15 +1587,17 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
             }
 
             case TrialEvent.GroggyBonusConfirm: {
-                if (!IsMatchActive || sender != _transport.PartnerPlayerId) break;
+                if (!IsMatchActive || _groggyBonusAwarded || sender != _transport.PartnerPlayerId) break;
                 if (ms.Position + 4 <= ms.Length && r.ReadUInt32() != _matchGen) break;
+                _groggyBonusAwarded = true;
                 HeroController.SilentInstance?.AddMPCharge(11);
                 break;
             }
 
             case TrialEvent.MatchAbort: {
-                if (!IsMatchActive || _finishingMatch || sender != _transport.PartnerPlayerId) break;
+                if ((!IsMatchActive && !IsPrepPhase) || sender != _transport.PartnerPlayerId) break;
                 if (ms.Position + 4 <= ms.Length && r.ReadUInt32() != _matchGen) break;
+                if (IsPrepPhase) break;
                 _awaitingHostMatchEnd = false;
                 if (UnitySceneManager.GetActiveScene().name == ArenaScene) {
                     ReturnToPrepForRematch();
@@ -1740,8 +1759,10 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         }
 
         // End any active Boss transform (and restore remote PvP body damage suppression) BEFORE restoring PvP override.
-        EndBossLocalInternal(broken: false);
-        DespawnActiveJar();
+        try { EndBossLocalInternal(broken: false); } catch { }
+        try { DespawnActiveJar(); } catch { }
+        _disabledWaveFsms.Clear();
+        _groggyBonusAwarded = false;
 
         SetTrialUiSuppression(false);
 

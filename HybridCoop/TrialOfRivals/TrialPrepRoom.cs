@@ -441,12 +441,16 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
             transform.position = Vector3.Lerp(_baseCenter - Vector3.up * SinkDepth, _baseCenter, u);
         }
 
+        // 0) Always draw Exit Tablet BEFORE checking _config so SpawnEmergencyExit() (_config == null) renders!
+        if (_exitTablet != null) {
+            TickTablet(_exitTablet, dt);
+            _exitTablet.Flare.DrawExitTablet(Vector3.zero, now, _exitTablet.LeverAngle, _exitTablet.HitFlash);
+        }
+
         if (_config == null) return;
         bool pureKnight = _config.IsPureKnightMode;
 
-        // 0) Exit Tablet & Prep Bench
-        TickTablet(_exitTablet, dt);
-        _exitTablet?.Flare.DrawExitTablet(Vector3.zero, now, _exitTablet.LeverAngle, _exitTablet.HitFlash);
+        // 0b) Prep Bench
         UpdatePrepBench(now);
 
         // 1) Rule Tablets

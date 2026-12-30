@@ -58,6 +58,8 @@ namespace EasyHKMP.HybridCoop.Infra
         private bool _remoteShareFieldEnemies = true;
         private string _partnerLatchedScene;
         private bool _partnerLatchedShare = true;
+        private string _localLatchedScene;
+        private bool _localLatchedShare = true;
         private bool _visible;
         internal bool ForceShowcaseVisible { get; set; }
         internal bool SuppressMenu { get; set; }
@@ -79,17 +81,25 @@ namespace EasyHKMP.HybridCoop.Infra
                 ? _partnerLatchedShare
                 : ShareFieldEnemies;
 
-            if (_transport != null && _transport.IsConnected && !string.IsNullOrEmpty(sceneName))
+            if (!string.IsNullOrEmpty(sceneName))
             {
-                using var buffer = new MemoryStream();
-                using var writer = new BinaryWriter(buffer);
-                writer.Write((byte)0xFF);
-                writer.Write((byte)0xFE);
-                writer.Write(sceneName);
-                writer.Write(resolved);
-                _router.SendReliable(HybridPacketId.BossSettings, buffer.ToArray());
+                _localLatchedScene = sceneName;
+                _localLatchedShare = resolved;
+                SendRoomShareNotice(sceneName, resolved);
             }
             return resolved;
+        }
+
+        private void SendRoomShareNotice(string sceneName, bool share)
+        {
+            if (_transport == null || !_transport.IsConnected || string.IsNullOrEmpty(sceneName)) return;
+            using var buffer = new MemoryStream();
+            using var writer = new BinaryWriter(buffer);
+            writer.Write((byte)0xFF);
+            writer.Write((byte)0xFE);
+            writer.Write(sceneName);
+            writer.Write(share);
+            _router.SendReliable(HybridPacketId.BossSettings, buffer.ToArray());
         }
 
         internal void Initialize(IHybridTransport transport, HybridPacketRouter router, HostConfigSettings config)
@@ -154,6 +164,9 @@ namespace EasyHKMP.HybridCoop.Infra
         {
             if (_transport.IsHost) PublishSettings();
             else _router.SendReliable(HybridPacketId.BossSettings, Array.Empty<byte>());
+            // Re-announce our current room's latched field-enemy sharing policy so a joining/reconnecting partner adopts it.
+            if (!string.IsNullOrEmpty(_localLatchedScene))
+                SendRoomShareNotice(_localLatchedScene, _localLatchedShare);
         }
 
         private void PublishSettings()

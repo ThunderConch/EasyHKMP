@@ -294,7 +294,19 @@ internal class UiManager : IUiManager {
         EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession = true;
         _soloConnectOverlayOpen = true;
         HeroController.SilentInstance?.RelinquishControl();
-        Cursor.visible = true;
+        if (InternalChatBox != null) InternalChatBox.IsBlocked = true;
+        if (IH != null) {
+            IH.PreventPause();
+            IH.StartUIInput();
+        }
+        Hkmp.Ui.Chat.ChatBox.SetEnabledHeroActions(false);
+        Modding.ModHooks.CursorHook -= ShowSoloCursor;
+        Modding.ModHooks.CursorHook += ShowSoloCursor;
+        if (MonoBehaviourUtil.Instance) {
+            MonoBehaviourUtil.Instance.OnUpdateEvent -= OnSoloOverlayUpdate;
+            MonoBehaviourUtil.Instance.OnUpdateEvent += OnSoloOverlayUpdate;
+        }
+        ShowSoloCursor();
         _connectInterface.ShowHomePage();
         _connectGroup.SetActive(true);
     }
@@ -302,8 +314,40 @@ internal class UiManager : IUiManager {
     private void CloseSoloConnectOverlay() {
         if (!_soloConnectOverlayOpen) return;
         _soloConnectOverlayOpen = false;
+        Modding.ModHooks.CursorHook -= ShowSoloCursor;
+        if (MonoBehaviourUtil.Instance) {
+            MonoBehaviourUtil.Instance.OnUpdateEvent -= OnSoloOverlayUpdate;
+        }
         _connectGroup?.SetActive(false);
+        if (InternalChatBox != null) InternalChatBox.IsBlocked = false;
+        Hkmp.Ui.Chat.ChatBox.SetEnabledHeroActions(true);
+        if (IH != null) {
+            IH.inputActions?.pause?.ClearInputState();
+            IH.AllowPause();
+            IH.StopUIInput();
+        }
         HeroController.SilentInstance?.RegainControl();
+    }
+
+    private static void ShowSoloCursor() {
+        Cursor.lockState = CursorLockMode.None;
+        Cursor.visible = true;
+    }
+
+    private void OnSoloOverlayUpdate() {
+        if (!_soloConnectOverlayOpen) return;
+        if (IH != null && IH.pauseAllowed) IH.PreventPause();
+        if (Input.GetKeyDown(KeyCode.Escape)) {
+            GoBackInMultiplayerMenu();
+        }
+    }
+
+    private static void EndTrialOnlySessionFlag() {
+        if (EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession) {
+            HybridCoopManager.Instance?.SaveManager?.ClearTrialOnlySaveProtection();
+            EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession = false;
+        }
+        EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.PendingMenuLaunch = false;
     }
     
     /// <summary>
@@ -700,10 +744,11 @@ internal class UiManager : IUiManager {
             _hybridLobby.Changed += RefreshHybridLobby;
         }
         _hybridLobby.Open(hosting);
-        if (_soloConnectOverlayOpen) {
+        if (_soloConnectOverlayOpen || EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession) {
             // Player is already in-game via the Colosseum solo signpost (Trial-Only session):
-            // skip co-op profile selection, keep the invite/waiting HUD visible, and auto-launch
-            // straight into the Trial Prep Room as soon as the partner connects & readies.
+            // skip co-op profile selection regardless of ConnectEvent callback order, keep the invite/waiting
+            // HUD visible, and auto-launch straight into the Trial Prep Room once the partner is ready.
+            _connectGroup?.SetActive(true);
             _hybridLobby.AutoStartWhenPartnerReady = hosting;
             _hybridLobby.SetReady(CloseSoloConnectOverlay);
         }
@@ -854,8 +899,7 @@ internal class UiManager : IUiManager {
         _connectInterface.CancelJoin();
         _pendingSteamHost = null;
         _pendingSteamError = null;
-        EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.PendingMenuLaunch = false;
-        EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession = false;
+        EndTrialOnlySessionFlag();
 
         if (_soloConnectOverlayOpen) {
             CloseSoloConnectOverlay();
@@ -1168,15 +1212,19 @@ internal class UiManager : IUiManager {
             ClearHybridLobby();
             if (IsMultiplayerMenuOpen()) _connectInterface.ShowHomePage();
         }
+        if (EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession) {
+            EndTrialOnlySessionFlag();
+            CloseSoloConnectOverlay();
+        }
     }
 
     /// <summary>
     /// Callback method for when the client successfully connects.
     /// </summary>
     public void OnSuccessfulConnect() {
-        // Keep the solo signpost overlay visible while the HybridCoop lobby is active so the host
-        // can share the room code and click Start (which triggers CloseSoloConnectOverlay).
-        if (!IsInHybridLobby) {
+        // Keep the solo signpost overlay open for HybridCoop / Trial-Only sessions even if ConnectEvent
+        // invokes OnSuccessfulConnect() before ClientManager.OnClientConnect() opens the Hybrid lobby!
+        if (!IsInHybridLobby && !EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession) {
             CloseSoloConnectOverlay();
         }
         _connectInterface.OnSuccessfulConnect();
@@ -1198,8 +1246,7 @@ internal class UiManager : IUiManager {
     public void OnClientDisconnect() {
         bool stopHosting = IsInHybridLobby && _hybridLobby.IsHosting;
         ClearHybridLobby();
-        EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.PendingMenuLaunch = false;
-        EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession = false;
+        EndTrialOnlySessionFlag();
         if (_soloConnectOverlayOpen) {
             CloseSoloConnectOverlay();
         }

@@ -10,6 +10,7 @@ namespace EasyHKMP.HybridCoop.TrialOfRivals;
 // CharmUpdate() internally invokes MaxHealth().
 internal sealed class TrialLoadoutSnapshot {
     private bool _captured;
+    private int _capturedProfileId;
     private int _maxHealth;
     private int _maxHealthBase;
     private int _health;
@@ -45,6 +46,7 @@ internal sealed class TrialLoadoutSnapshot {
         if (data == null || !hero || _captured) return;
 
         _captured = true;
+        _capturedProfileId = GameManager.UnsafeInstance ? GameManager.UnsafeInstance.profileID : 0;
         NeedsDeferredRestore = false;
         Core.HybridCoopManager.Instance?.SaveManager?.BumpTrialSaveEpoch();
         _maxHealth = data.maxHealth;
@@ -132,9 +134,17 @@ internal sealed class TrialLoadoutSnapshot {
             NeedsDeferredRestore = true;
             return;
         }
-        _captured = false;
-        NeedsDeferredRestore = false;
+        // Verify we are restoring onto the exact same save slot that was captured; never overwrite a different slot.
+        int currentProfile = GameManager.UnsafeInstance ? GameManager.UnsafeInstance.profileID : 0;
+        if (_capturedProfileId > 0 && currentProfile > 0 && currentProfile != _capturedProfileId) {
+            _captured = false;
+            NeedsDeferredRestore = false;
+            _capturedProfileId = 0;
+            return;
+        }
 
+        // Apply ALL core PlayerData fields BEFORE releasing _captured / NeedsDeferredRestore
+        // so an exception mid-restore never silently unlocks saving with standardized Trial stats!
         data.maxHealthBase = _maxHealthBase;
         data.maxHealth = _maxHealth;
         data.joniHealthBlue = _joniHealthBlue;
@@ -185,16 +195,21 @@ internal sealed class TrialLoadoutSnapshot {
         int targetMp = Mathf.Clamp(_mpCharge, 0, 99);
         int targetRes = Mathf.Clamp(_mpReserve, 0, Mathf.Max(0, _mpReserveMax));
 
+        data.health = targetHp;
+        data.healthBlue = targetBlue;
+        data.MPCharge = targetMp;
+        data.MPReserve = targetRes;
+
+        // Core PlayerData restoration is now guaranteed complete -> safe to release save lock.
+        _captured = false;
+        NeedsDeferredRestore = false;
+        _capturedProfileId = 0;
+
         if (hero) {
             // CharmUpdate() calls MaxHealth() internally, so sync exact health/blue/soul HUD AFTER it.
             hero.CharmUpdate();
             PlayMakerFSM.BroadcastEvent("UPDATE NAIL DAMAGE");
             SyncHudVitals(hero, data, targetHp, targetBlue, targetMp, targetRes);
-        } else {
-            data.health = targetHp;
-            data.healthBlue = targetBlue;
-            data.MPCharge = targetMp;
-            data.MPReserve = targetRes;
         }
     }
 

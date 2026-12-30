@@ -269,22 +269,36 @@ Gameplay.Run(Check);
     };
     Check(aggro4.SelectTarget(5.0f, reviveProtected) == 2, "stage 4: post-revive 2s invulnerability deprioritizes revived player");
 
-    // Stage 3b: Solo survival time before partner revives must NOT carry over as instant fatigue
+    // Stage 3b: Solo survival time before partner revives must NOT carry over as instant fatigue.
+    // Verified 3.0s after partner revives (t=13.5s) where without reset, 3s of post-6s fatigue would reach 36 and flip to p2!
     var aggroSolo = new EasyHKMP.HybridCoop.BossInstance.BossAggroEvaluator();
     var p1Solo = new[] {
-        new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(1, 2.0f, false, false, false),
-        new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(2, 2.0f, true, false, false)
+        new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(1, 3.0f, false, false, false),
+        new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(2, 3.5f, true, false, false)
     };
     Check(aggroSolo.SelectTarget(0.0f, p1Solo) == 1, "stage 3b: solo survivor holds target");
     Check(aggroSolo.SelectTarget(10.0f, p1Solo) == 1, "stage 3b: solo survivor keeps target after 10s alone");
     var p2Revived = new[] {
-        new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(1, 2.0f, false, false, false),
-        new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(2, 5.0f, false, false, false)
+        new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(1, 3.0f, false, false, false),
+        new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(2, 3.5f, false, false, false)
     };
-    Check(aggroSolo.SelectTarget(10.5f, p2Revived) == 1, "stage 3b: fatigue resets on 1->2 revive transition");
+    Check(aggroSolo.SelectTarget(10.5f, p2Revived) == 1, "stage 3b: holds p1 right after 1->2 revive");
+    Check(aggroSolo.SelectTarget(13.5f, p2Revived) == 1 && aggroSolo.GetFatiguePenalty(1) < 0.01f,
+        "stage 3b: fatigue reset on 1->2 transition holds p1 3s later with 0 fatigue");
 
-    // Stage 3c: Late-game Pure Nail threat cap (25) cannot permanently lock out fatigue (36),
-    // and after switching, fatigue recovers gradually (-8/s) instead of snapping to 0 (prevents 2s ping-pong).
+    // Stage 3c: Exact ThreatCap = 25 (catches even 25->26) and exact FatigueDecayPerSecond = 8 (catches 8->7).
+    var aggroCap = new EasyHKMP.HybridCoop.BossInstance.BossAggroEvaluator();
+    var capPair = new[] {
+        // Proximity diff: p1(d=0 -> 40.0), p2(d=2.5 -> 20.0) -> p1 leads by 20.0; SwitchMargin = 4.5 -> needs > 24.5 threat to flip.
+        // At cap=25.0: p2 leads by 5.0 > 4.5 -> flips to p2. At cap=26 vs 25 boundary: test p1 lead 20.8 (p2 needs > 25.3 -> must NOT flip at cap=25!).
+        new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(1, 0.0f, false, false, false),   // prox = 40.0
+        new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(2, 2.71f, false, false, false)   // prox = 19.1939 -> diff = 20.806
+    };
+    Check(aggroCap.SelectTarget(0.0f, capPair) == 1, "stage 3c-cap: initial lock on p1");
+    aggroCap.RecordDamage(2, 200, 2.5f); // Uncapped threat = 90 -> capped at exact ThreatCap (25.0)
+    // With cap=25: p2 score = 19.194 + 25 = 44.194 < 40 + 4.5 (44.5) -> stays on p1! If cap were 26 -> 45.194 > 44.5 -> flips!
+    Check(aggroCap.SelectTarget(2.5f, capPair) == 1, "stage 3c-cap: ThreatCap strictly capped at 25 (25->26 regression fails)");
+
     var aggroLate = new EasyHKMP.HybridCoop.BossInstance.BossAggroEvaluator();
     var latePair = new[] {
         new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(1, 3.0f, false, false, false),
@@ -293,10 +307,11 @@ Gameplay.Run(Check);
     Check(aggroLate.SelectTarget(0.0f, latePair) == 1, "stage 3c: initial lock on p1");
     aggroLate.RecordDamage(1, 120, 8.0f); // Max threat cap (25)
     Check(aggroLate.SelectTarget(9.0f, latePair) == 2, "stage 3c: fatigue (36) rotates aggro even at max threat cap (25)");
-    Check(aggroLate.GetFatiguePenalty(1) > 30f, "stage 3c: old target fatigue remains high immediately after switch");
+    Check(Math.Abs(aggroLate.GetFatiguePenalty(1) - 36.0f) < 0.05f, "stage 3c: old target fatigue is exact 36.0 at switch");
+    // 2.1s later (t=11.1): 36.0 - 2.1 * 8.0 = 19.2 exact! (Catches even 8->7 decay drift!)
     Check(aggroLate.SelectTarget(11.1f, latePair) == 2, "stage 3c: gradual -8/s fatigue decay prevents instant 2s ping-pong back to p1");
-    Check(aggroLate.GetFatiguePenalty(1) < 25f && aggroLate.GetFatiguePenalty(1) > 10f,
-        "stage 3c: old target fatigue decays smoothly at -8/s after switch");
+    Check(Math.Abs(aggroLate.GetFatiguePenalty(1) - 19.2f) < 0.05f,
+        "stage 3c: old target fatigue decays at exact -8/s (36 -> 19.2 over 2.1s)");
 
     // TrialStockHud diamond mask alpha checks (regression test against Unity Mathf.SmoothStep square-patch bug)
     Check(EasyHKMP.HybridCoop.TrialOfRivals.TrialDiamondMask.EvaluateAlpha(0f, 0f, filled: true) > 0.99f,

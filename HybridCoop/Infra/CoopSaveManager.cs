@@ -161,6 +161,8 @@ namespace EasyHKMP.HybridCoop.Infra
 
         private void OnRoomConnect()
         {
+            if (EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession)
+                return;
             if (!_adapter.ClientManager.IsHybridRoom)
                 return;
 
@@ -172,6 +174,8 @@ namespace EasyHKMP.HybridCoop.Infra
 
         private void OnPartnerConnected(ushort partnerId)
         {
+            if (EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession)
+                return;
             if (_adapter.ClientManager.IsHybridRoom)
             {
                 OnRoomConnect();
@@ -181,6 +185,8 @@ namespace EasyHKMP.HybridCoop.Infra
 
         private void OnHeroUpdate()
         {
+            if (EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession)
+                return;
             if (!_sendProgressWhenReady && _resumePosition == null)
                 return;
             var game = GameManager.instance;
@@ -272,6 +278,8 @@ namespace EasyHKMP.HybridCoop.Infra
 
         private void OnLoadGame(int slotId)
         {
+            if (EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession)
+                return;
             if (UsesDedicatedProfiles || _protectVanillaSave || _adapter?.ClientManager.IsHybridRoom == true)
             {
                 _protectVanillaSave = true;
@@ -288,12 +296,30 @@ namespace EasyHKMP.HybridCoop.Infra
                 return;
             }
 
+            if (EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession)
+                return;
+
             var game = GameManager.instance;
             if ((UsesDedicatedProfiles || _protectVanillaSave || _adapter?.ClientManager.IsHybridRoom == true) &&
                 _protectedSlot == 0 && game && game.IsGameplayScene())
             {
                 _protectVanillaSave = true;
                 LoadSnapshot(game.profileID);
+            }
+        }
+
+        /// <summary>
+        /// Ensures ending a solo-signpost Trial-Only session leaves zero residual co-op save interception
+        /// on the player's vanilla solo save slot.
+        /// </summary>
+        internal void ClearTrialOnlySaveProtection()
+        {
+            if (!UsesDedicatedProfiles)
+            {
+                _protectVanillaSave = false;
+                _protectedSlot = 0;
+                _sendProgressWhenReady = false;
+                _resumePosition = null;
             }
         }
 
@@ -465,6 +491,8 @@ namespace EasyHKMP.HybridCoop.Infra
 
         private void LoadSnapshot(int slotId)
         {
+            if (EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession)
+                return;
             var player = PlayerData.instance;
             if (slotId <= 0 || _protectedSlot == slotId || player == null)
                 return;

@@ -236,6 +236,8 @@ namespace EasyHKMP.HybridCoop.Exploration
 
         private void HandleSyncPacket(ushort senderId, byte[] payload)
         {
+            if (EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession)
+                return;
             if (!_transport.IsConnected || senderId != _transport.PartnerPlayerId || payload.Length < 7)
                 return;
 
@@ -319,6 +321,8 @@ namespace EasyHKMP.HybridCoop.Exploration
         public void RestoreProgress(IEnumerable<string> flags, IEnumerable<string> pickups,
             IDictionary<string, int> ints = null, IEnumerable<string> scenes = null)
         {
+            if (EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession)
+                return;
             ApplyRemote(() =>
             {
                 foreach (string flag in flags ?? Array.Empty<string>())
@@ -354,6 +358,8 @@ namespace EasyHKMP.HybridCoop.Exploration
 
         public void ResendProgress()
         {
+            if (EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession)
+                return;
             _snapshotToSend.Clear();
             _nextBatch = 0f;
             foreach (string flag in SharedBoolFlags)

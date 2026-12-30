@@ -908,6 +908,14 @@ internal class ClientManager : IClientManager {
         if (!_autoConnect) {
             if (IsHybridRoom) {
                 _uiManager.OpenHybridLobby(false);
+            } else if (EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession) {
+                // Solo-signpost in-game overlay only supports HybridCoop rooms; disconnect cleanly
+                // instead of attempting to open the Main Menu save slot picker mid-gameplay.
+                UiManager.InternalChatBox.AddMessage(CoopText.Pick(
+                    "Trial of Rivals requires a HybridCoop room.",
+                    "결투의 시련은 HybridCoop 방에서만 참가할 수 있습니다."));
+                Disconnect();
+                return;
             } else if (_shareSaves) {
                 // This was not an auto-connect and saves are shared, so we set save data.
                 // Otherwise, with hosting we already have the save data, or without shared saves, we don't need it.
