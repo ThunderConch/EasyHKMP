@@ -86,6 +86,7 @@ namespace EasyHKMP.HybridCoop.Core
             NpcVoteUI = gameObject.AddComponent<NpcVoteToastUI>();
             NpcVote = gameObject.AddComponent<NpcVoteManager>();
             NpcVote.Initialize(Transport, Router, NpcVoteUI, Config);
+            gameObject.AddComponent<Testing.VisualShowcase>();
 
             if (transport is EasyHKMPTransportAdapter adapter)
             {

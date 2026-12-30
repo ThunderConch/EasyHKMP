@@ -53,6 +53,7 @@ namespace EasyHKMP.HybridCoop.Infra
         private bool _remoteUnvisitedWarp;
         private bool _remoteFieldRevive;
         private bool _visible;
+        internal bool ForceShowcaseVisible { get; set; }
 
         internal float BossHpMultiplier => _transport.IsHost ? _config.BossHpMultiplier : _remoteHp;
         internal bool AllowUnvisitedBenchWarp => _transport.IsHost ? _config.AllowUnvisitedBenchWarp : _remoteUnvisitedWarp;
@@ -87,7 +88,7 @@ namespace EasyHKMP.HybridCoop.Infra
 
         private void OnGUI()
         {
-            if (!_visible) return;
+            if (!_visible && !ForceShowcaseVisible) return;
 
             var scale = Hkmp.Ui.CoopHud.Scale;
             float w = 320f * scale;
