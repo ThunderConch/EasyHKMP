@@ -9,7 +9,8 @@ namespace EasyHKMP.HybridCoop.Revive
         Revived = 2,        // 부활 완료
         PartyWipe = 3,      // 2인 동시 빈사 -> 전멸 리셋
         ResetDownCount = 4, // 누적 다운 카운트 초기화
-        DownedProgress = 5
+        DownedProgress = 5,
+        Wiggle = 6          // 빈사/잠든 상태 꿈틀거림 신호
     }
 
     public struct ReviveStatePacket

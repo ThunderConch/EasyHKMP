@@ -17,7 +17,7 @@ namespace EasyHKMP.HybridCoop.Revive
         private const float DownedSpeed = 0.2f;
         private const float ReviveProtection = 2f;
         private const string AwakeningScene = "Tutorial_01";
-        private const float SelfAwakenDelay = 6f;
+        private const float WiggleCooldown = 0.35f;
 
         internal static int HitsForDown(int downCount) =>
             Math.Min(3 + Math.Max(0, downCount - 1) * 2, MaximumHits);
@@ -54,7 +54,7 @@ namespace EasyHKMP.HybridCoop.Revive
         private bool _allowVanillaDeath;
         private bool _wasAtSpaBench;
         private bool _awakeningDone;
-        private float _awakeningStartedAt;
+        private float _nextWiggleAt;
 
         public void Initialize(IHybridTransport transport, HybridPacketRouter router)
         {
@@ -227,6 +227,11 @@ namespace EasyHKMP.HybridCoop.Revive
                     if (packet.TargetPlayerId == sender && BossArenaDetector.IsPantheonSpaScene(scene))
                         ResetPantheonCount();
                     break;
+
+                case ReviveEventType.Wiggle:
+                    if (packet.TargetPlayerId == sender && IsPartnerDowned && packet.Episode == PartnerDownEpisode)
+                        HybridCoopManager.Instance?.ReviveUI?.Rattle(true, false, isStrike: false);
+                    break;
             }
         }
 
@@ -381,18 +386,16 @@ namespace EasyHKMP.HybridCoop.Revive
 
             if (IsDowned && !HasPartnerInScene()) ForceClearDownedState();
 
-            // Silent Team Cherry-style first encounter in King's Pass: guest begins dormant as a Vessel
-            // with 1 Soul pip until the host wakes them with a single nail tap (or self-awakens after 6s).
-            if (IsAwakening)
+            // Pressing Jump/Attack while downed or dormant rattles the mask on both clients
+            // as a tactile "I'm here!" signal without allowing self-revive.
+            if (IsDowned && Time.unscaledTime >= _nextWiggleAt)
             {
-                if (Time.unscaledTime - _awakeningStartedAt >= SelfAwakenDelay)
+                var actions = GameManager.UnsafeInstance?.inputHandler?.inputActions;
+                if (actions != null && (actions.jump.WasPressed || actions.attack.WasPressed))
                 {
-                    var actions = GameManager.UnsafeInstance?.inputHandler?.inputActions;
-                    if (actions != null && (actions.jump.WasPressed || actions.attack.WasPressed))
-                    {
-                        HybridCoopManager.Instance?.ReviveUI?.Rattle(false, true);
-                        Revive(hero);
-                    }
+                    _nextWiggleAt = Time.unscaledTime + WiggleCooldown;
+                    HybridCoopManager.Instance?.ReviveUI?.Rattle(false, false);
+                    SendLocalState(ReviveEventType.Wiggle);
                 }
             }
             else if (!_awakeningDone && !_transport.IsHost && !IsDowned && !IsPartnerDowned)
@@ -432,7 +435,6 @@ namespace EasyHKMP.HybridCoop.Revive
 
             _awakeningDone = true;
             IsAwakening = true;
-            _awakeningStartedAt = Time.unscaledTime;
             IsDowned = true;
             _episode++;
             _downedScene = AwakeningScene;

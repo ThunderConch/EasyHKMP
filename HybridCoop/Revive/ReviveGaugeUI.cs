@@ -30,9 +30,9 @@ namespace EasyHKMP.HybridCoop.Revive
         internal bool Covers(Transform root) =>
             (_local && _local.Covers(root)) || (_remote && _remote.Covers(root));
 
-        internal void Rattle(bool partner, bool last)
+        internal void Rattle(bool partner, bool last, bool isStrike = true)
         {
-            if (partner) _learnedRescue = true;
+            if (partner && isStrike) _learnedRescue = true;
             _rattle.Strike(last);
             var pose = partner ? _remote : _local;
             if (pose) pose.Knock(last);
@@ -98,8 +98,8 @@ namespace EasyHKMP.HybridCoop.Revive
                 if (downedCtrl.IsAwakening)
                 {
                     Hkmp.Ui.CoopHud.DelayedWhisper(
-                        CoopText.Pick("Awaiting partner's nail · [Jump] Awaken", "동료의 대못을 기다리는 중 · [점프] 일어나기"),
-                        Time.unscaledTime - _localDownedAt, 6.0f);
+                        CoopText.Pick("Awaiting partner's nail", "동료의 대못을 기다리는 중"),
+                        Time.unscaledTime - _localDownedAt, 5.0f);
                 }
                 else if (!_learnedDowned)
                 {
