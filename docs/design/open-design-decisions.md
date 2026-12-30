@@ -65,7 +65,7 @@
 - **결정**: `[x] A안 확정 (반영 완료)` — `codex/shade-qa` → `feat/shade-revive`, `codex/trial-feel` → `feat/trial-of-rivals` Fast-Forward 통합 완료.
 
 ### `D-15` Hybrid 방 `FriendSkins = Off` 시 2인 외형 구분 정책
-- **결정**: `[x] A안 확정` — `FriendSkins = Off` 존중, `BuiltIn`(기본값)에서만 커스텀 파일 대신 `Three Prongs` 대체 가면으로 2인 구분.
+- **결정**: `[x] A안 확정` — `FriendSkins = Off` 존중, `BuiltIn` 설정 시에만(기본값은 `All`) 커스텀 파일 대신 `Three Prongs` 대체 가면으로 2인 구분.
 
 ### `D-16` 보스 변신 중 체력 보호막 테두리 비주얼 (`TrialStockHud`)
 - **결정**: `[x] A안 확정` — 깔끔한 순백 펄스 테두리 유지(조니+생명혈 21칸 폭 대응 완료).
