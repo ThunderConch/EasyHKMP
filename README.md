@@ -14,7 +14,8 @@
 </p>
 
 <p align="center">
-  Hollow Knight on Steam, on Windows, <a href="#steam-deck-and-linux">Steam Deck and Linux</a>, <a href="#mac">Mac</a> (new), or from the <a href="#microsoft-store-and-xbox-app">Microsoft Store</a> on PC (no phone, console or GOG) &nbsp;·&nbsp; newest Hollow Knight, 1.5.12620 &nbsp;·&nbsp; you don't need Lumafly
+  Hollow Knight on Steam, on Windows, <a href="#steam-deck-and-linux">Steam Deck and Linux</a>, <a href="#mac">Mac</a> (new), or from the <a href="#microsoft-store-and-xbox-app">Microsoft Store</a> on PC (no phone, console or GOG) &nbsp;·&nbsp; newest Hollow Knight, 1.5.12620 &nbsp;·&nbsp; you don't need Lumafly<br>
+  📐 <a href="docs/design/README.md">설계 문서 인덱스 (Design Docs)</a>
 </p>
 
 **On your phone?** This is a PC mod, so send yourself this page and open it on your PC later. Or send it to the friend you want to play with, you both need it anyway:

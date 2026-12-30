@@ -40,7 +40,15 @@ $Versions = @(
     }
 )
 
-function Get-Sha256([string] $Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash }
+function Get-Sha256([string] $Path) {
+    # Windows PowerShell launched from a different PowerShell edition may lack Get-FileHash.
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [IO.File]::OpenRead($Path)
+        try { [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
+        finally { $stream.Dispose() }
+    } finally { $sha.Dispose() }
+}
 
 function Write-Step([string] $Text) { Write-Host "`n> $Text" -ForegroundColor Cyan }
 
