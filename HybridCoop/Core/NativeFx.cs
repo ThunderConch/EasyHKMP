@@ -165,6 +165,7 @@ internal static class NativeFx {
             visual.transform.localScale = prefab.transform.localScale;
 
             var sprite = tk2dSprite.AddComponent(visual, srcSprite.Collection, srcSprite.spriteId);
+            foreach (var collider in visual.GetComponents<Collider2D>()) collider.enabled = false;
             if (sprite.TryGetComponent<Renderer>(out var rend) && refBody) {
                 rend.sortingLayerID = refBody.sortingLayerID;
                 // Ink (+4) < Vanilla Shade (+5) < SoulFlare Light/Pips/Eyes/Flash (+6)

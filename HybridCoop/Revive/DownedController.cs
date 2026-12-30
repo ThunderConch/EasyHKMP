@@ -69,6 +69,7 @@ namespace EasyHKMP.HybridCoop.Revive
         private bool _allowVanillaDeath;
         private bool _wasAtSpaBench;
         private bool _awakeningDone;
+        private Vector2 _awakeningAnchor;
         private float _nextWiggleAt;
         private bool _downedAcked;
         private float _nextDownedResendAt;
@@ -690,6 +691,16 @@ namespace EasyHKMP.HybridCoop.Revive
             else if (IsDowned && hero.transform.position.y < -30f) RecoverFromHazard(hero);
         }
 
+        private void LateUpdate()
+        {
+            if (!IsAwakening || !IsDowned || UnitySceneManager.GetActiveScene().name != AwakeningScene) return;
+            var hero = HeroController.SilentInstance;
+            if (!hero || hero.cState.transitioning || hero.cState.dead || hero.cState.hazardRespawning) return;
+            // Keep the dormant shell on its landing spot even during recoil or cutscene movement.
+            if (((Vector2)hero.transform.position - _awakeningAnchor).sqrMagnitude > 0.01f)
+                PlaceHero(hero, _awakeningAnchor);
+        }
+
         private void TryBeginAwakening(HeroController hero)
         {
             var game = GameManager.UnsafeInstance;
@@ -716,6 +727,7 @@ namespace EasyHKMP.HybridCoop.Revive
 
             // Place the guest's dormant shell ~12-16 units right of the host (just past King's Pass first jump/attack).
             Vector2 origin = hero.transform.position;
+            _awakeningAnchor = origin;
             if (_transport is EasyHKMPTransportAdapter adapter)
             {
                 var hostObj = adapter.ClientManager.GetPlayer(_transport.PartnerPlayerId)?.PlayerObject;
@@ -725,6 +737,7 @@ namespace EasyHKMP.HybridCoop.Revive
             {
                 if (TryGroundedPosition(hero, origin + new Vector2(dx, 3.5f), 8f, out var safe))
                 {
+                    _awakeningAnchor = safe;
                     PlaceHero(hero, safe);
                     break;
                 }
@@ -845,7 +858,7 @@ namespace EasyHKMP.HybridCoop.Revive
         {
             position = default;
             var hit = Physics2D.Raycast(origin + Vector2.up * 0.1f, Vector2.down, depth + 0.1f, TerrainMask);
-            if (!hit.collider || hit.normal.y < 0.45f || !hero.TryGetComponent<Collider2D>(out var body)) return false;
+            if (!hit.collider || hit.distance <= 0f || hit.normal.y < 0.45f || !hero.TryGetComponent<Collider2D>(out var body)) return false;
 
             Bounds bounds = body.bounds;
             float footOffset = hero.transform.position.y - bounds.min.y;
@@ -854,6 +867,7 @@ namespace EasyHKMP.HybridCoop.Revive
             foreach (var overlap in Physics2D.OverlapBoxAll(position + centerOffset, (Vector2)bounds.size * 0.95f, 0f))
             {
                 var damage = overlap.GetComponentInParent<DamageHero>();
+                if (!overlap.isTrigger && overlap.gameObject.layer == 8 && overlap != hit.collider) return false;
                 if (damage && damage.isActiveAndEnabled) return false;
             }
             return true;
