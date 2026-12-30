@@ -49,12 +49,12 @@ namespace EasyHKMP.HybridCoop.Infra
             KeyCode acceptKey = cfg != null ? cfg.AcceptKey : KeyCode.Y;
             KeyCode declineKey = cfg != null ? cfg.DeclineKey : KeyCode.N;
 
-            if (Input.GetKeyDown(acceptKey))
+            if (Core.CoopInput.AcceptPressed(acceptKey))
             {
                 _visible = false;
                 _onAccept?.Invoke();
             }
-            else if (Input.GetKeyDown(declineKey))
+            else if (Core.CoopInput.DeclinePressed(declineKey))
             {
                 _visible = false;
                 _onDecline?.Invoke();
@@ -65,11 +65,12 @@ namespace EasyHKMP.HybridCoop.Infra
         {
             if (!_visible) return;
             var cfg = Core.HybridCoopManager.Instance?.Config;
+            KeyCode acc = cfg?.AcceptKey ?? KeyCode.Y;
+            KeyCode dec = cfg?.DeclineKey ?? KeyCode.N;
             Hkmp.Ui.CoopHud.Box(new Rect(Screen.width * 0.5f - 170f, 24f, 340f, 70f),
                 !Hkmp.Ui.CoopText.Korean
-                    ? $"NPC decision\n{_description}\n[{cfg?.AcceptKey ?? KeyCode.Y}] Accept / [{cfg?.DeclineKey ?? KeyCode.N}] Decline ({Mathf.CeilToInt(_remainingSeconds)}s)"
-                    : $"[NPC 분기 동의 요청]\n{_description}\n" +
-                $"[{cfg?.AcceptKey ?? KeyCode.Y}] 동의 / [{cfg?.DeclineKey ?? KeyCode.N}] 거절 (남은 시간: {Mathf.CeilToInt(_remainingSeconds)}초)");
+                    ? $"{_description}  ({Mathf.CeilToInt(_remainingSeconds)}s)\n[{acc} / ↑+Map] Accept  ·  [{dec} / ↓+Map] Decline"
+                    : $"{_description}  ({Mathf.CeilToInt(_remainingSeconds)}초)\n[{acc} / ↑+지도] 동의  ·  [{dec} / ↓+지도] 거절");
         }
     }
 }

@@ -12,6 +12,7 @@ namespace EasyHKMP.HybridCoop.Infra
     {
         public float BossHpMultiplier = 1.8f;        // 1.0x ~ 3.0x
         public float BossSoulGainMultiplier = 1.0f;  // 0.5x ~ 1.5x
+        public bool AllowUnvisitedBenchWarp = false; // 미방문 벤치 워프 허용 (기본 꺼짐: 시퀀스 브레이크 방지)
         public KeyCode WarpKey = KeyCode.V;          // 1.2초 홀드 파트너 워프
         public KeyCode AcceptKey = KeyCode.Y;        // 합류 / NPC 투표 수락
         public KeyCode DeclineKey = KeyCode.N;       // 합류 / NPC 투표 거절
@@ -28,6 +29,7 @@ namespace EasyHKMP.HybridCoop.Infra
         {
             BossHpMultiplier = saved.BossHpMultiplier;
             BossSoulGainMultiplier = saved.BossSoulGainMultiplier;
+            AllowUnvisitedBenchWarp = saved.AllowUnvisitedBenchWarp;
             WarpKey = saved.WarpKey;
             AcceptKey = saved.AcceptKey;
             DeclineKey = saved.DeclineKey;
@@ -42,11 +44,14 @@ namespace EasyHKMP.HybridCoop.Infra
         private HostConfigSettings _config;
         private float _sentHp;
         private float _sentSoul;
+        private bool _sentUnvisitedWarp;
         private float _remoteHp = 1.8f;
         private float _remoteSoul = 1f;
+        private bool _remoteUnvisitedWarp;
         private bool _visible;
 
         internal float BossHpMultiplier => _transport.IsHost ? _config.BossHpMultiplier : _remoteHp;
+        internal bool AllowUnvisitedBenchWarp => _transport.IsHost ? _config.AllowUnvisitedBenchWarp : _remoteUnvisitedWarp;
 
         internal void Initialize(IHybridTransport transport, HybridPacketRouter router, HostConfigSettings config)
         {
@@ -70,7 +75,8 @@ namespace EasyHKMP.HybridCoop.Infra
             }
 
             if (Input.GetKeyDown(KeyCode.F10)) _visible = !_visible;
-            if (_sentHp != _config.BossHpMultiplier || _sentSoul != _config.BossSoulGainMultiplier)
+            if (_sentHp != _config.BossHpMultiplier || _sentSoul != _config.BossSoulGainMultiplier ||
+                _sentUnvisitedWarp != _config.AllowUnvisitedBenchWarp)
                 PublishSettings();
         }
 
@@ -79,12 +85,14 @@ namespace EasyHKMP.HybridCoop.Infra
             if (!_visible) return;
 
             var scale = Hkmp.Ui.CoopHud.Scale;
-            GUILayout.BeginArea(new Rect(20, Mathf.Max(20, Screen.height - 20 - 162 * scale), 304 * scale, 162 * scale), GUI.skin.box);
+            GUILayout.BeginArea(new Rect(20, Mathf.Max(20, Screen.height - 20 - 196 * scale), 312 * scale, 196 * scale), GUI.skin.box);
             Hkmp.Ui.CoopHud.Label(CoopText.Pick("HybridCoop host settings (F10)", "HybridCoop 호스트 설정 (F10)"));
             Hkmp.Ui.CoopHud.Label(CoopText.Pick($"Boss health ×{_config.BossHpMultiplier:F1}", $"보스 체력 {_config.BossHpMultiplier:F1}배"));
             _config.BossHpMultiplier = Mathf.Round(GUILayout.HorizontalSlider(_config.BossHpMultiplier, 1f, 3f) * 10f) / 10f;
             Hkmp.Ui.CoopHud.Label(CoopText.Pick($"SOUL per boss hit ×{_config.BossSoulGainMultiplier:F1}", $"보스전 대못 영혼 획득량 {_config.BossSoulGainMultiplier:F1}배"));
             _config.BossSoulGainMultiplier = Mathf.Round(GUILayout.HorizontalSlider(_config.BossSoulGainMultiplier, 0.5f, 1.5f) * 10f) / 10f;
+            _config.AllowUnvisitedBenchWarp = GUILayout.Toggle(_config.AllowUnvisitedBenchWarp,
+                CoopText.Pick("Allow unvisited bench warp", "미방문 벤치 워프 허용"));
             GUILayout.EndArea();
         }
 
@@ -99,10 +107,12 @@ namespace EasyHKMP.HybridCoop.Infra
             _config.Clamp();
             _sentHp = _config.BossHpMultiplier;
             _sentSoul = _config.BossSoulGainMultiplier;
+            _sentUnvisitedWarp = _config.AllowUnvisitedBenchWarp;
             using var buffer = new MemoryStream();
             using var writer = new BinaryWriter(buffer);
             writer.Write(_sentHp);
             writer.Write(_sentSoul);
+            writer.Write(_sentUnvisitedWarp);
             _router.SendReliable(HybridPacketId.BossSettings, buffer.ToArray());
         }
 
@@ -115,14 +125,16 @@ namespace EasyHKMP.HybridCoop.Infra
                 return;
             }
 
-            if (payload.Length != 2 * sizeof(float)) return;
+            if (payload.Length != 2 * sizeof(float) && payload.Length != 2 * sizeof(float) + 1) return;
             using var buffer = new MemoryStream(payload);
             using var reader = new BinaryReader(buffer);
             float hp = reader.ReadSingle();
             float soul = reader.ReadSingle();
+            bool unvisitedWarp = payload.Length > 2 * sizeof(float) && reader.ReadBoolean();
             if (!(hp >= 1f && hp <= 3f && soul >= 0.5f && soul <= 1.5f)) return;
             _remoteHp = hp;
             _remoteSoul = soul;
+            _remoteUnvisitedWarp = unvisitedWarp;
         }
 
         private int ScaleNailSoul(int amount)
@@ -140,6 +152,7 @@ namespace EasyHKMP.HybridCoop.Infra
             _visible = false;
             _remoteHp = 1.8f;
             _remoteSoul = 1f;
+            _remoteUnvisitedWarp = false;
         }
 
         private void OnDestroy()

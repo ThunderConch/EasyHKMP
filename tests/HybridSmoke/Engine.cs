@@ -19,7 +19,7 @@ namespace UnityEngine {
             return value != null;
         }
     }
-    public class Rigidbody2D : Obj { public bool simulated = true; }
+    public class Rigidbody2D : Obj { public bool simulated = true; public Vector2 velocity; }
     public class Transform : Obj {
         public Vector3 position, localPosition, localScale = new(1,1,1);
         public Vector3 lossyScale => localScale;
@@ -48,6 +48,7 @@ namespace UnityEngine {
     public enum KeyCode { None,G,B }
     public static class Input {
         public static KeyCode key;
+        public static bool GetKey(KeyCode k)=>key==k;
         public static bool GetKeyDown(KeyCode k)=>key==k;
     }
     public static class Application { public static bool CanStreamedLevelBeLoaded(string s)=>true; }
@@ -67,10 +68,16 @@ namespace GlobalEnums {
     public enum HazardType { Spike }
     public enum CollisionSide { other }
 }
+public class HeroActions {
+    public class Button { public bool IsPressed, WasPressed; }
+    public Button up = new(), down = new(), quickMap = new(), jump = new(), dash = new();
+}
 public class GameManager : MonoBehaviour {
     public static GameManager instance;
+    public static GameManager UnsafeInstance => instance;
     public bool isPaused,IsInSceneTransition,acceptingInput=true;
     public GameManager inputHandler=>this;
+    public HeroActions inputActions = new();
     public GlobalEnums.GameState gameState;
     public bool IsGameplayScene()=>true;
     public class SceneLoadInfo {

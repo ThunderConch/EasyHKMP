@@ -12,7 +12,9 @@ internal sealed class FallenMask : MonoBehaviour {
     private bool _wasHidden;
     private float _hit = -1f;
 
-    internal static void Sync(ref FallenMask pose, Transform target, bool down) {
+    private int _remaining, _maxHits;
+
+    internal static void Sync(ref FallenMask pose, Transform target, bool down, int remaining = 0, int maxHits = 0) {
         bool finishing = pose && pose._rising && !down && Time.time - pose._start < 1.25f;
         bool visible = (down || finishing) && target && target.gameObject.activeInHierarchy;
         if (pose && (!visible || pose._target != target || (down && pose._rising))) {
@@ -25,6 +27,8 @@ internal sealed class FallenMask : MonoBehaviour {
             pose = new GameObject("HybridCoop Fallen Mask").AddComponent<FallenMask>();
             pose.Setup(target);
         }
+        pose._remaining = remaining;
+        pose._maxHits = maxHits;
         pose.Draw();
     }
 
@@ -154,9 +158,9 @@ internal sealed class FallenMask : MonoBehaviour {
             _pieces.Move(progress >= 1 ? 0 : arc * (_rising ? 0.92f : 0.68f), arc * (_rising ? 52 : -32));
             _settled = progress >= 1;
         }
-        if (_rising || age <= 0.7f || !_cleared) {
-            _flare.Fracture(_rising, age, _pivot.localPosition);
-            _cleared = age > 0.7f;
+        if (_rising || age <= 0.7f || _maxHits > 0 || !_cleared) {
+            _flare.Fracture(_rising, age, _pivot.localPosition, _remaining, _maxHits, Time.time);
+            _cleared = age > 0.7f && _maxHits <= 0;
         }
     }
 

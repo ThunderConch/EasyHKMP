@@ -4,14 +4,23 @@ using UnityEngine;
 namespace EasyHKMP.HybridCoop.Revive
 {
     /// <summary>
-    /// 빈사 상태 캐릭터 머리 위에 남은 타수 블록(3/6/9/12)을 표시하는 경량 월드 스페이스 UI.
-    /// 외부 AssetBundle 없이 OnGUI로 즉시 동작합니다.
+    /// 빈사 상태 연출(갈라진 가면, 영혼 피프)을 관리하며,
+    /// 텍스트 안내 문구는 세션 최초 1회에만 짧게 표시해 전투 몰입을 유지합니다.
     /// </summary>
     public class ReviveGaugeUI : MonoBehaviour
     {
+        private static bool _shownLocalHint;
+        private static bool _shownPartnerHint;
+
         private Transform _remotePartnerTransform;
         private FallenMask _local, _remote;
         private MaskRattle _rattle;
+        private bool _partnerDowned;
+        private int _partnerRemainingHits;
+        private int _partnerMaxHits;
+        private float _localHintUntil;
+        private float _partnerHintUntil;
+        private bool _wasLocalDowned;
 
         private void Awake() => _rattle = gameObject.AddComponent<MaskRattle>();
         internal void Fracture() => _rattle.Fracture();
@@ -31,8 +40,18 @@ namespace EasyHKMP.HybridCoop.Revive
         {
             var hero = HeroController.SilentInstance;
             var downed = Core.HybridCoopManager.Instance?.Downed;
-            FallenMask.Sync(ref _local, hero ? hero.transform : null, downed != null && downed.IsDowned);
-            FallenMask.Sync(ref _remote, _remotePartnerTransform, _partnerDowned);
+            bool localDown = downed != null && downed.IsDowned;
+            if (localDown && !_wasLocalDowned && !_shownLocalHint)
+            {
+                _shownLocalHint = true;
+                _localHintUntil = Time.unscaledTime + 2.8f;
+            }
+            _wasLocalDowned = localDown;
+
+            FallenMask.Sync(ref _local, hero ? hero.transform : null, localDown,
+                localDown ? downed.RemainingHits : 0, localDown ? downed.MaxHitsForCurrentDown : 0);
+            FallenMask.Sync(ref _remote, _remotePartnerTransform, _partnerDowned,
+                _partnerDowned ? _partnerRemainingHits : 0, _partnerDowned ? _partnerMaxHits : 0);
         }
 
         private void OnDisable()
@@ -40,9 +59,6 @@ namespace EasyHKMP.HybridCoop.Revive
             FallenMask.Sync(ref _local, null, false);
             FallenMask.Sync(ref _remote, null, false);
         }
-        private bool _partnerDowned;
-        private int _partnerRemainingHits;
-        private int _partnerMaxHits;
 
         public void SetRemotePartner(Transform partnerTransform)
         {
@@ -51,8 +67,13 @@ namespace EasyHKMP.HybridCoop.Revive
 
         public void UpdatePartnerGauge(bool downed, int downCount, int remainingHits)
         {
+            if (downed && !_partnerDowned && !_shownPartnerHint)
+            {
+                _shownPartnerHint = true;
+                _partnerHintUntil = Time.unscaledTime + 3.2f;
+            }
             _partnerDowned = downed;
-            _partnerMaxHits = Mathf.Min(downCount * 3, 12);
+            _partnerMaxHits = downCount > 0 ? DownedController.HitsForDown(downCount) : 0;
             _partnerRemainingHits = remainingHits;
         }
 
@@ -62,29 +83,31 @@ namespace EasyHKMP.HybridCoop.Revive
             if (cam == null) return;
 
             var downedCtrl = Core.HybridCoopManager.Instance?.Downed;
-            if (downedCtrl != null && downedCtrl.IsDowned && HeroController.SilentInstance != null)
+            if (downedCtrl != null && downedCtrl.IsDowned && HeroController.SilentInstance != null &&
+                Time.unscaledTime < _localHintUntil)
             {
-                DrawGaugeOver(cam, HeroController.SilentInstance.transform.position + Vector3.up * 2.16f,
-                    downedCtrl.RemainingHits, downedCtrl.MaxHitsForCurrentDown, CoopText.Pick("Downed · Waiting for rescue", "빈사  ·  구출 대기"));
+                DrawHintOver(cam, HeroController.SilentInstance.transform.position + Vector3.up * 2.1f,
+                    CoopText.Pick("Downed · Partner can strike to revive", "빈사 · 동료의 대못으로 부활"));
             }
 
-            if (_partnerDowned && _remotePartnerTransform != null)
+            if (_partnerDowned && _remotePartnerTransform != null && Time.unscaledTime < _partnerHintUntil)
             {
-                DrawGaugeOver(cam, _remotePartnerTransform.position + Vector3.up * 2.16f,
-                    _partnerRemainingHits, _partnerMaxHits, CoopText.Pick("Strike with your nail to revive!", "빈사  ·  대못으로 구출"));
+                DrawHintOver(cam, _remotePartnerTransform.position + Vector3.up * 2.1f,
+                    CoopText.Pick("Strike with nail or spell to revive", "대못·주문으로 타격해 구출"));
             }
         }
 
-        private void DrawGaugeOver(Camera cam, Vector3 worldPos, int remaining, int maxHits, string label)
+        private static void DrawHintOver(Camera cam, Vector3 worldPos, string label)
         {
-            if (maxHits <= 0) return;
             Vector3 screenPos = cam.WorldToScreenPoint(worldPos);
             if (screenPos.z < 0) return;
 
-            float guiX = screenPos.x - 60f;
-            float guiY = Screen.height - screenPos.y - 56f * Hkmp.Ui.CoopHud.Scale;
+            float width = 220f * Hkmp.Ui.CoopHud.Scale;
+            float height = 28f * Hkmp.Ui.CoopHud.Scale;
+            float guiX = screenPos.x - width * 0.5f;
+            float guiY = Screen.height - screenPos.y - 46f * Hkmp.Ui.CoopHud.Scale;
 
-            Hkmp.Ui.CoopHud.Box(new Rect(guiX, guiY, 120f, 36f), $"{label}\n[{remaining} / {maxHits} {CoopText.Pick("hits", "타")}]");
+            Hkmp.Ui.CoopHud.Box(new Rect(guiX, guiY, width, height), label);
         }
     }
 }

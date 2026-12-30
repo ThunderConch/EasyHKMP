@@ -78,18 +78,19 @@ namespace EasyHKMP.HybridCoop.Exploration
         {
             var game = GameManager.UnsafeInstance;
             bool canWarp = CanWarp(game, HeroController.SilentInstance, false);
-            bool held = Input.GetKey(_config.WarpKey);
+            bool held = CoopInput.WarpHeld(_config.WarpKey, out bool viaGamepad);
             if (_phase != WarpPhase.Idle)
             {
-                if (_locked == null || Destination() != _locked || _remoteGeneration != _lockedGeneration)
+                if (string.IsNullOrEmpty(_lockedKey) || !TryGetDestination(out var curKey, out _, out _) ||
+                    curKey != _lockedKey || _remoteGeneration != _lockedGeneration)
                 {
                     Cancel(null);
                     return;
                 }
                 if (!held || !canWarp || UnitySceneManager.GetActiveScene().handle != _originScene
-                    || HasCancelInput(game.inputHandler?.inputActions))
+                    || HasCancelInput(game.inputHandler?.inputActions, viaGamepad))
                 {
-                    Cancel(CoopText.Pick("Warp cancelled.", "워프가 취소되었습니다."));
+                    Cancel(null);
                     return;
                 }
 
@@ -104,20 +105,23 @@ namespace EasyHKMP.HybridCoop.Exploration
                 }
                 else
                 {
-                    Cancel(CoopText.Pick("Partner did not respond.", "파트너의 응답이 없어 워프가 취소되었습니다."));
+                    Cancel(null);
                 }
                 return;
             }
 
-            if (!Input.GetKeyDown(_config.WarpKey) || !canWarp || Destination() == null)
+            if (!CoopInput.WarpPressed(_config.WarpKey) || !canWarp ||
+                !TryGetDestination(out var destKey, out var destScene, out var destPos))
                 return;
             if (PlayerData.instance == null || PlayerData.instance.MPCharge < WarpSoulCost)
             {
-                Notify(CoopText.Pick("Not enough SOUL (33 required).", "영혼이 부족합니다 (필요: 33)."));
+                Notify(CoopText.Pick("Not enough SOUL (33).", "영혼 부족 (33 필요)."));
                 return;
             }
 
-            _locked = Destination();
+            _lockedKey = destKey;
+            _lockedScene = destScene;
+            _lockedPosition = destPos;
             _lockedGeneration = _remoteGeneration;
             unchecked { _requestId++; }
             _originScene = UnitySceneManager.GetActiveScene().handle;
@@ -126,11 +130,16 @@ namespace EasyHKMP.HybridCoop.Exploration
             SendQuery(WarpPacketType.SafetyQuery);
         }
 
-        private static bool HasCancelInput(HeroActions actions) =>
-            actions != null && (actions.moveVector.Value.sqrMagnitude > 0.04f || actions.attack.WasPressed
+        private static bool HasCancelInput(HeroActions actions, bool viaGamepad)
+        {
+            if (actions == null) return false;
+            var mv = actions.moveVector.Value;
+            bool moved = viaGamepad ? (Mathf.Abs(mv.x) > 0.25f || mv.y > 0.25f) : mv.sqrMagnitude > 0.04f;
+            return moved || actions.attack.WasPressed
                 || actions.jump.WasPressed || actions.dash.WasPressed || actions.superDash.WasPressed
                 || actions.dreamNail.WasPressed || actions.cast.WasPressed || actions.quickCast.WasPressed
-                || actions.focus.WasPressed);
+                || actions.focus.WasPressed;
+        }
 
         private void OnHeroTakeDamage(On.HeroController.orig_TakeDamage orig, HeroController self,
             GameObject source, CollisionSide side, int damage, int hazard)
@@ -157,21 +166,41 @@ namespace EasyHKMP.HybridCoop.Exploration
         private readonly BenchSession _seat = new();
         private PlayMakerFSM _bench;
         private int _awakeScene = -1;
-        private string _remoteKey;
+        private string _remoteKey, _remoteScene;
+        private Vector2 _remotePosition;
         private uint _remoteGeneration, _lockedGeneration;
         private float _seenAt;
-        private BenchVisit _locked;
+        private string _lockedKey, _lockedScene;
+        private Vector2 _lockedPosition;
         private float _nextSearch;
 
-        private BenchVisit Destination()
+        private bool TryGetDestination(out string key, out string scene, out Vector2 position)
         {
+            key = null;
+            scene = null;
+            position = default;
             var saves = HybridCoopManager.Instance?.SaveManager;
             if (saves == null || !saves.HasLoadedSlot || string.IsNullOrEmpty(_remoteKey)
-                || Time.unscaledTime - _seenAt > 1.5f) return null;
-            return saves.Benches.TryGetValue(_remoteKey, out var visit) ? visit : null;
+                || Time.unscaledTime - _seenAt > 1.5f) return false;
+            if (saves.Benches.TryGetValue(_remoteKey, out var visit))
+            {
+                key = visit.Key;
+                scene = visit.Scene;
+                position = new Vector2(visit.X, visit.Y + 0.95f);
+                return true;
+            }
+            if (HybridCoopManager.Instance?.HostConfig?.AllowUnvisitedBenchWarp == true &&
+                !string.IsNullOrEmpty(_remoteScene) && ValidWorldPoint(_remotePosition))
+            {
+                key = _remoteKey;
+                scene = _remoteScene;
+                position = new Vector2(_remotePosition.x, _remotePosition.y + 0.95f);
+                return true;
+            }
+            return false;
         }
 
-        internal bool EchoVisible => Destination() != null;
+        internal bool EchoVisible => TryGetDestination(out _, out _, out _);
 
         private void ObserveBench()
         {
@@ -235,7 +264,7 @@ namespace EasyHKMP.HybridCoop.Exploration
         private void SendQuery(WarpPacketType type) => Send(type, writer =>
         {
             writer.Write(_requestId);
-            writer.Write(_locked.Key);
+            writer.Write(_lockedKey);
             writer.Write(_lockedGeneration);
         });
 
@@ -328,22 +357,23 @@ namespace EasyHKMP.HybridCoop.Exploration
             if (request != _requestId || (!start && !finish))
                 return;
             if (!reader.ReadBoolean() || reader.ReadUInt32() != _lockedGeneration ||
-                _locked == null || Destination() != _locked || _remoteGeneration != _lockedGeneration)
+                string.IsNullOrEmpty(_lockedKey) || !TryGetDestination(out var curKey, out _, out _) ||
+                curKey != _lockedKey || _remoteGeneration != _lockedGeneration)
             {
                 Cancel(null);
                 return;
             }
 
-            string scene = _locked.Scene;
-            var position = new Vector2(_locked.X, _locked.Y + 0.95f);
+            string scene = _lockedScene;
+            var position = _lockedPosition;
             var game = GameManager.UnsafeInstance;
             if (buffer.Position != buffer.Length || scene.Length is 0 or > 80 || !ValidWorldPoint(position)
                 || !Application.CanStreamedLevelBeLoaded(scene) || Hkmp.Util.SceneUtil.IsNonGameplayScene(scene)
-                || !Input.GetKey(_config.WarpKey) || !CanWarp(game, HeroController.SilentInstance, false)
+                || !CoopInput.WarpHeld(_config.WarpKey, out bool viaGamepad) || !CanWarp(game, HeroController.SilentInstance, false)
                 || UnitySceneManager.GetActiveScene().handle != _originScene
-                || HasCancelInput(game.inputHandler?.inputActions) || Time.unscaledTime >= _deadline)
+                || HasCancelInput(game.inputHandler?.inputActions, viaGamepad) || Time.unscaledTime >= _deadline)
             {
-                Cancel(CoopText.Pick("Warp cancelled.", "워프가 취소되었습니다."));
+                Cancel(null);
                 return;
             }
 
@@ -380,6 +410,8 @@ namespace EasyHKMP.HybridCoop.Exploration
             if (type == WarpPacketType.PartnerPosition)
             {
                 _remoteKey = bench;
+                _remoteScene = scene;
+                _remotePosition = position;
                 _remoteGeneration = generation;
                 _seenAt = Time.unscaledTime;
                 map?.UpdatePartnerTransform(scene, position, grounded, projected);
@@ -510,7 +542,8 @@ namespace EasyHKMP.HybridCoop.Exploration
         {
             if (_destGame)
                 _destGame.OnFinishedEnteringScene -= OnFinishedEntering;
-            _locked = null;
+            _lockedKey = null;
+            _lockedScene = null;
             _destGame = null;
             _destScene = null;
             _phase = WarpPhase.Idle;

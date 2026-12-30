@@ -11,11 +11,14 @@ namespace EasyHKMP.HybridCoop.Revive
     public class DownedController : MonoBehaviour
     {
         private const int TerrainMask = 1 << 8;
-        private const int MaximumHits = 12;
+        private const int MaximumHits = 9;
         private const int SoulPerAcceptedHit = 4;
         private const int SoulCap = 20;
         private const float DownedSpeed = 0.2f;
         private const float ReviveProtection = 2f;
+
+        internal static int HitsForDown(int downCount) =>
+            Math.Min(3 + Math.Max(0, downCount - 1) * 2, MaximumHits);
 
         public bool IsDowned { get; private set; }
         public bool IsPartnerDowned { get; private set; }
@@ -130,7 +133,7 @@ namespace EasyHKMP.HybridCoop.Revive
             else
                 DownCount = _standardDownCount = Math.Min(_standardDownCount + 1, byte.MaxValue);
 
-            RemainingHits = MaxHitsForCurrentDown = Math.Min(DownCount * 3, MaximumHits);
+            RemainingHits = MaxHitsForCurrentDown = HitsForDown(DownCount);
             self.CancelSuperDash();
             SendLocalState(ReviveEventType.EnteredDowned);
             HybridCoopManager.Instance?.ReviveUI?.Fracture();
@@ -162,7 +165,7 @@ namespace EasyHKMP.HybridCoop.Revive
                 case ReviveEventType.EnteredDowned:
                     if (packet.TargetPlayerId != sender || !BossArenaDetector.IsReviveRuleScene() || _encounterEnded ||
                         packet.Episode <= PartnerDownEpisode || packet.DownCount == 0 ||
-                        packet.RemainingHits != Math.Min(packet.DownCount * 3, MaximumHits)) return;
+                        packet.RemainingHits != HitsForDown(packet.DownCount)) return;
 
                     HybridCoopManager.Instance?.ReviveUI?.Fracture();
                     PartnerDownEpisode = packet.Episode;
@@ -176,8 +179,11 @@ namespace EasyHKMP.HybridCoop.Revive
                     if (packet.TargetPlayerId != _transport.LocalPlayerId || !IsDowned || IsPartnerDowned ||
                         packet.Episode != _episode || !HeroController.instance) return;
 
-                    HybridCoopManager.Instance?.ReviveUI?.Rattle(false, RemainingHits == 1);
-                    if (--RemainingHits == 0) Revive(HeroController.instance);
+                    int weight = packet.RemainingHits >= 2 ? 2 : 1;
+                    int next = Math.Max(0, RemainingHits - weight);
+                    HybridCoopManager.Instance?.ReviveUI?.Rattle(false, next == 0);
+                    RemainingHits = next;
+                    if (RemainingHits == 0) Revive(HeroController.instance);
                     else SendLocalState(ReviveEventType.DownedProgress);
                     break;
 

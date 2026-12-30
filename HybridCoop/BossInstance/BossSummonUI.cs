@@ -72,12 +72,12 @@ namespace EasyHKMP.HybridCoop.BossInstance
             KeyCode acceptKey = cfg != null ? cfg.AcceptKey : KeyCode.Y;
             KeyCode declineKey = cfg != null ? cfg.DeclineKey : KeyCode.N;
 
-            if (Input.GetKeyDown(acceptKey))
+            if (Core.CoopInput.AcceptPressed(acceptKey))
             {
                 _visible = false;
                 _onAccept?.Invoke();
             }
-            else if (Input.GetKeyDown(declineKey))
+            else if (Core.CoopInput.DeclinePressed(declineKey))
             {
                 _visible = false;
                 _onDecline?.Invoke();
@@ -88,12 +88,12 @@ namespace EasyHKMP.HybridCoop.BossInstance
         {
             if (!_visible) return;
             var cfg = Core.HybridCoopManager.Instance?.Config;
+            KeyCode acc = cfg?.AcceptKey ?? KeyCode.Y;
+            KeyCode dec = cfg?.DeclineKey ?? KeyCode.N;
             Hkmp.Ui.CoopHud.Box(new Rect(Screen.width - 330f, 20f, 310f, 70f),
                 !Hkmp.Ui.CoopText.Korean
-                    ? $"Join boss fight · {_bossSceneName}\n[{cfg?.AcceptKey ?? KeyCode.Y}] Accept / [{cfg?.DeclineKey ?? KeyCode.N}] Decline\n{Mathf.CeilToInt(_remainingSeconds)}s remaining"
-                    : $"[보스전 합류 요청] {_bossSceneName}\n" +
-                $"무료 동시 입장 ([{cfg?.AcceptKey ?? KeyCode.Y}] 수락 / [{cfg?.DeclineKey ?? KeyCode.N}] 거절)\n" +
-                $"남은 시간: {Mathf.CeilToInt(_remainingSeconds)}초");
+                    ? $"{_bossSceneName}  ({Mathf.CeilToInt(_remainingSeconds)}s)\n[{acc} / ↑+Map] Join  ·  [{dec} / ↓+Map] Decline"
+                    : $"{_bossSceneName}  ({Mathf.CeilToInt(_remainingSeconds)}초)\n[{acc} / ↑+지도] 합류  ·  [{dec} / ↓+지도] 거절");
         }
     }
 }

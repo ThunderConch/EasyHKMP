@@ -4,7 +4,7 @@ using static UnityEngine.Mathf;
 namespace EasyHKMP.HybridCoop.Core;
 
 internal sealed partial class SoulFlare {
-    internal void Fracture(bool rising, float time, Vector3 center) {
+    internal void Fracture(bool rising, float time, Vector3 center, int remaining = 0, int maxHits = 0, float clock = 0f) {
         BeginFrame();
         if (rising && time < 0.58f) {
             float t = time / 0.58f;
@@ -30,7 +30,7 @@ internal sealed partial class SoulFlare {
             Halo(center, 1.65f * (1f - t * 0.75f), Blue, t * (1f - 0.35f * t) * 0.55f, 1f, t * 1.2f);
             Glow(center, 1.15f * t, Blue, t * t * 0.55f);
             Glow(center, 0.58f * t, Pearl, t * t * 0.9f);
-        } else {
+        } else if (rising || time <= 0.7f) {
             float t = Clamp01((time - (rising ? 0.58f : 0f)) / (rising ? 0.67f : 0.69f));
             float k = 1f - t;
             var origin = rising ? center : new Vector3(0f, 0.25f, 0f);
@@ -64,6 +64,32 @@ internal sealed partial class SoulFlare {
                 float r = k * (0.095f + 0.045f * Cos(i * 2.3f));
                 Glow(pos, r, color, k * (bright ? 0.82f : 0.72f));
                 Streak(pos, angle + PI, k * 0.34f, k * 0.036f, color, k * 0.55f);
+            }
+        }
+
+        // Diegetic Soul pips arched above the downed mask so players read remaining hits without text UI.
+        if (!rising && maxHits > 0 && remaining > 0) {
+            float fadeIn = SmoothStep(0f, 1f, time * 2.5f);
+            int filled = Max(0, maxHits - remaining);
+            float spread = Min(2.15f, 0.28f * (maxHits - 1));
+            var basePos = center + new Vector3(0f, 1.18f, 0f);
+            for (int i = 0; i < maxHits; i++) {
+                float u = maxHits == 1 ? 0f : (i / (float)(maxHits - 1)) * 2f - 1f;
+                float x = u * (spread * 0.5f);
+                float y = (1f - u * u) * 0.22f + 0.03f * Sin(clock * 3.4f + i * 0.7f);
+                var pip = basePos + new Vector3(x, y, 0f);
+                bool completed = i < filled;
+                if (completed) {
+                    // Struck pips glow brightly with Soul light, filling up toward revival.
+                    float pulse = 0.88f + 0.12f * Sin(clock * 5f + i);
+                    Glow(pip, 0.22f, Ink, 0.45f * fadeIn);
+                    Glow(pip, 0.20f * pulse, Blue, 0.55f * fadeIn);
+                    Glow(pip, 0.11f * pulse, Pearl, 0.95f * fadeIn);
+                } else {
+                    // Remaining hits appear as delicate dim hollow rings waiting to be filled.
+                    Glow(pip, 0.18f, Ink, 0.42f * fadeIn);
+                    Halo(pip, 0.115f, Pearl, 0.42f * fadeIn);
+                }
             }
         }
         Submit();

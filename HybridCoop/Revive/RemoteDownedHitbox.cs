@@ -41,9 +41,10 @@ namespace EasyHKMP.HybridCoop.Revive
         public void Hit(HitInstance hit)
         {
             var coop = HybridCoopManager.Instance;
+            int weight = GetReviveHitWeight(hit);
             if (!IsActiveDownedTarget || _router == null || coop == null || coop.Downed.IsDowned ||
                 !coop.Downed.IsPartnerDowned || !coop.Transport.IsConnected ||
-                coop.Transport.PartnerPlayerId != RemotePlayerId || !IsLocalMelee(hit)) return;
+                coop.Transport.PartnerPlayerId != RemotePlayerId || weight <= 0) return;
 
             uint episode = coop.Downed.PartnerDownEpisode;
             if (_episode != episode)
@@ -60,27 +61,37 @@ namespace EasyHKMP.HybridCoop.Revive
             {
                 TargetPlayerId = RemotePlayerId,
                 EventType = ReviveEventType.ReviveHit,
+                RemainingHits = (byte)weight,
                 Episode = episode,
                 Scene = coop.Downed.PartnerDownScene
             };
             _router.SendReliable(HybridPacketId.ReviveState, packet.Serialize());
         }
 
-        private static bool IsLocalMelee(HitInstance hit)
+        // Normal nail slashes count as 1 hit; Nail Arts and Spells count as 2 hits for risk-reward rescues.
+        private static int GetReviveHitWeight(HitInstance hit)
         {
             var hero = HeroController.instance;
-            if (hit.AttackType != AttackTypes.Nail || hit.IsExtraDamage || !hit.Source || !hero) return false;
+            if (hit.IsExtraDamage || !hit.Source || !hero) return 0;
+
+            if (hit.AttackType == AttackTypes.Spell)
+            {
+                return hit.Source.transform.IsChildOf(hero.transform) ||
+                    hit.Source.name.Contains("Fireball") || hit.Source.name.Contains("Quake") ||
+                    hit.Source.name.Contains("Scream") ? 2 : 0;
+            }
+
+            if (hit.AttackType != AttackTypes.Nail) return 0;
 
             Transform attacks = hero.transform.Find("Attacks");
-            if (!attacks || !hit.Source.transform.IsChildOf(attacks)) return false;
+            if (!attacks || !hit.Source.transform.IsChildOf(attacks)) return 0;
 
-            // Nail arts can deal damage from a nested collider. A beam or a minion has no melee ancestor here.
             for (Transform part = hit.Source.transform; part != attacks; part = part.parent)
             {
-                if (part.TryGetComponent<NailSlash>(out _) || part.name is "Great Slash" or "Dash Slash" or "Cyclone Slash")
-                    return true;
+                if (part.name is "Great Slash" or "Dash Slash" or "Cyclone Slash") return 2;
+                if (part.TryGetComponent<NailSlash>(out _)) return 1;
             }
-            return false;
+            return 0;
         }
     }
 }
