@@ -123,10 +123,10 @@ internal sealed class TrialLoadoutSnapshot {
 
     internal void Restore() {
         if (!_captured) return;
-        _captured = false;
         var data = PlayerData.instance;
         var hero = HeroController.SilentInstance;
-        if (data == null) return;
+        if (data == null) return; // Keep _captured = true so restoration can retry once PlayerData is available.
+        _captured = false;
 
         data.maxHealthBase = _maxHealthBase;
         data.maxHealth = _maxHealth;
@@ -193,6 +193,8 @@ internal sealed class TrialLoadoutSnapshot {
 
     internal static void SyncHudVitals(HeroController hero, PlayerData data, int targetHp, int targetBlue, int targetMp, int targetRes) {
         if (!hero || data == null) return;
+        // TakeHealth consumes blue masks first; clear them so the HUD event sees the exact target health.
+        data.healthBlue = 0;
         int excess = data.health - targetHp;
         if (excess > 0) hero.TakeHealth(excess);
         data.health = targetHp;
