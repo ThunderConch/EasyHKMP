@@ -77,10 +77,15 @@ internal static class Updater {
     }
 
     private static int[] Parse(string version) {
-        var match = Regex.Match(version ?? "", @"^v?(\d{1,6})\.(\d{1,6})\.(\d{1,6})-easy(\d{1,6})$");
-        return match.Success
-            ? match.Groups.Cast<Group>().Skip(1).Select(group => int.Parse(group.Value)).ToArray()
-            : null;
+        var match = Regex.Match(version ?? "", @"^v?(\d{1,6})\.(\d{1,6})\.(\d{1,6})-easy(\d{1,6})(?:-hybrid(\d{1,6}))?$");
+        if (!match.Success) return null;
+        return [
+            int.Parse(match.Groups[1].Value),
+            int.Parse(match.Groups[2].Value),
+            int.Parse(match.Groups[3].Value),
+            int.Parse(match.Groups[4].Value),
+            match.Groups[5].Success ? int.Parse(match.Groups[5].Value) : 0
+        ];
     }
 
     /// <summary>

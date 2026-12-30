@@ -66,6 +66,9 @@ namespace EasyHKMP.HybridCoop.Revive
         private bool _wasAtSpaBench;
         private bool _awakeningDone;
         private float _nextWiggleAt;
+        private bool _downedAcked;
+        private float _nextDownedResendAt;
+        private int _downedResendLeft;
 
         public void Initialize(IHybridTransport transport, HybridPacketRouter router)
         {
@@ -167,6 +170,9 @@ namespace EasyHKMP.HybridCoop.Revive
                 : HpForDown(masks, DownCount);
             self.CancelSuperDash();
             if (!self.cState.onGround) RecoverFromHazard(self);
+            _downedAcked = false;
+            _downedResendLeft = 5;
+            _nextDownedResendAt = Time.unscaledTime + 1.0f;
             SendLocalState(ReviveEventType.EnteredDowned);
             HybridCoopManager.Instance?.ReviveUI?.Fracture();
             CheckPartyWipe();
@@ -209,7 +215,24 @@ namespace EasyHKMP.HybridCoop.Revive
                     PartnerDownScene = packet.Scene;
                     _soulGranted = 0;
                     SetPartnerState(sender, true, packet.DownCount, packet.RemainingHits);
+                    // Acknowledge receipt so the downed partner stops retrying EnteredDowned.
+                    Send(new ReviveStatePacket
+                    {
+                        TargetPlayerId = sender,
+                        EventType = ReviveEventType.DownedAck,
+                        Episode = packet.Episode,
+                        Scene = packet.Scene
+                    });
                     if (!awakening) CheckPartyWipe();
+                    break;
+
+                case ReviveEventType.DownedAck:
+                    if (IsDowned && packet.TargetPlayerId == _transport.LocalPlayerId &&
+                        packet.Episode == _episode)
+                    {
+                        _downedAcked = true;
+                        _downedResendLeft = 0;
+                    }
                     break;
 
                 case ReviveEventType.ReviveHit:
@@ -402,6 +425,8 @@ namespace EasyHKMP.HybridCoop.Revive
 
             IsDowned = false;
             IsAwakening = false;
+            _downedAcked = false;
+            _downedResendLeft = 0;
             _protectedUntil = 0;
             RemainingHits = 0;
             MaxHitsForCurrentDown = 0;
@@ -507,6 +532,15 @@ namespace EasyHKMP.HybridCoop.Revive
             if (!_transport.IsConnected || !hero) return;
 
             if (IsDowned && !HasPartnerInScene()) HandleAbandonedDown();
+
+            // Retry EnteredDowned up to 5 times (1s interval) until the partner acknowledges receipt,
+            // preventing stuck downs if a config toggle or scene sync raced the initial packet.
+            if (IsDowned && !_downedAcked && _downedResendLeft > 0 && Time.unscaledTime >= _nextDownedResendAt)
+            {
+                _downedResendLeft--;
+                _nextDownedResendAt = Time.unscaledTime + 1.0f;
+                SendLocalState(ReviveEventType.EnteredDowned);
+            }
 
             // Pressing Jump/Attack while downed or dormant rattles the mask on both clients
             // as a tactile "I'm here!" signal without allowing self-revive.
