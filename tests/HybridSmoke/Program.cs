@@ -172,22 +172,29 @@ Gameplay.Run(Check);
     Check(!timerJar.CheckExpired(25.2f, 20f), "jar does not expire before 15s post-landing");
     Check(timerJar.CheckExpired(25.7f, 20f) && !timerJar.Active, "jar expires cleanly 15s after landing");
 
-    // 6. All HybridPacketId values (including TrialOfRivals = 208) pass enum validation and router dispatch
+    // 6. All HybridPacketId values (including TrialOfRivals = 208) pass the shared production transport filter
     var (pHost, pGuest) = Peer.Pair();
     pHost.Link(pGuest);
     var rHost = new HybridPacketRouter(pHost);
     var rGuest = new HybridPacketRouter(pGuest);
     int receivedIds = 0;
     foreach (HybridPacketId pid in Enum.GetValues(typeof(HybridPacketId))) {
-        Check(Enum.IsDefined(typeof(HybridPacketId), (HybridPacketId)(byte)pid),
-            $"HybridPacketId.{pid} ({(byte)pid}) is accepted by Enum.IsDefined filter");
+        Check(HybridPacketRouter.IsAllowedPacketType((byte)pid),
+            $"HybridPacketRouter.IsAllowedPacketType accepts {pid} ({(byte)pid})");
         rGuest.RegisterHandler(pid, (sender, data) => {
             if (sender == 0 && data.Length == 1 && data[0] == (byte)pid) receivedIds++;
         });
         rHost.SendReliable(pid, new byte[] { (byte)pid });
     }
     Check(receivedIds == Enum.GetValues(typeof(HybridPacketId)).Length,
-        "every HybridPacketId including TrialOfRivals (208) routes end-to-end from host (ID 0) to guest");
+        "every HybridPacketId including TrialOfRivals (208) passes production transport filter end-to-end");
+
+    // Verify unallocated IDs are rejected by the exact same shared production filter
+    bool leakedUnallocated = false;
+    pGuest.OnPacketReceived += (rawType, _, _) => { if (rawType == 209) leakedUnallocated = true; };
+    pHost.SendReliable(209, new byte[] { 1 });
+    Check(!HybridPacketRouter.IsAllowedPacketType(209) && !leakedUnallocated,
+        "unallocated packet ID (209) is dropped by shared transport filter");
 }
 
 static void Check(bool condition, string name) {
@@ -214,6 +221,8 @@ sealed class Peer(bool isHost, ushort id) : IHybridTransport {
     }
     public void SendReliable(byte type, byte[] payload) {
         if (DropOne) { DropOne = false; return; }
+        // Mirror EasyHKMPTransportAdapter.IsHybridPacket by calling the exact shared production filter.
+        if (!HybridPacketRouter.IsAllowedPacketType(type)) return;
         _peer?.OnPacketReceived?.Invoke(type, id, (byte[])payload.Clone());
     }
     public void SendUnreliable(byte type, byte[] payload) => SendReliable(type, payload);

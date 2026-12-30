@@ -66,7 +66,10 @@ namespace EasyHKMP.HybridCoop.Infra
         private bool _sendProgressWhenReady;
         private bool _selectingDedicatedProfile;
         private bool _playingDedicatedProfile;
+        private uint _trialSaveEpoch;
         private Hook _modSettingsPathHook;
+
+        internal void BumpTrialSaveEpoch() => _trialSaveEpoch++;
 
         internal readonly Dictionary<string, BenchVisit> Benches = new(StringComparer.Ordinal);
 
@@ -325,10 +328,13 @@ namespace EasyHKMP.HybridCoop.Infra
 
             if (UsesDedicatedProfiles)
             {
+                uint saveEpoch = _trialSaveEpoch;
                 var bossSummon = HybridCoopManager.Instance?.BossSummon;
                 void SaveNative() => orig(game, slotId, saved =>
                 {
-                    if (saved)
+                    // Guard against delayed async save callbacks arriving after Trial standardized loadout activated.
+                    if (saved && saveEpoch == _trialSaveEpoch &&
+                        HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive != true)
                     {
                         Logger.Log($"[HybridCoop] Saved dedicated co-op slot {slotId}.");
                         SaveSnapshot(slotId, true);
@@ -364,6 +370,7 @@ namespace EasyHKMP.HybridCoop.Infra
 
         private bool SaveSnapshot(int slotId, bool dedicated)
         {
+            if (HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive == true) return false;
             if (slotId <= 0 || PlayerData.instance == null) return false;
             try
             {
@@ -385,6 +392,7 @@ namespace EasyHKMP.HybridCoop.Infra
 
         private void WriteSnapshot(int slotId, bool dedicated)
         {
+            if (HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive == true) return;
             string path = GetCoopSavePath(slotId, dedicated);
             var save = _protectedSlot == slotId && _snapshot != null ? _snapshot :
                 ReadSnapshot(path) ?? new HybridCoopSaveFile { SlotId = slotId };

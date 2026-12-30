@@ -44,6 +44,7 @@ internal sealed class TrialLoadoutSnapshot {
         if (data == null || !hero || _captured) return;
 
         _captured = true;
+        Core.HybridCoopManager.Instance?.SaveManager?.BumpTrialSaveEpoch();
         _maxHealth = data.maxHealth;
         _maxHealthBase = data.maxHealthBase;
         _health = data.health;

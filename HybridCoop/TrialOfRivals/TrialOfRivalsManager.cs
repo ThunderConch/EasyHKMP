@@ -39,7 +39,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         _bossOwner.Value == _transport.LocalPlayerId;
     internal bool IsRoarLocked => IsMatchActive && Time.unscaledTime < _roarLockUntil;
     internal bool IsLocalGroggy => IsMatchActive && Time.unscaledTime < _groggyUntil;
-    internal bool IsLocalRefilling => _refillingStock || _restoringFromBoss || _finishingMatch;
+    internal bool IsLocalRefilling => _refillingStock || _restoringFromBoss || _finishingMatch || _awaitingHostMatchEnd;
 
     private IHybridTransport _transport;
     private HybridPacketRouter _router;
@@ -90,6 +90,8 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
     private bool _refillingStock;
     private bool _restoringFromBoss;
     private bool _finishingMatch;
+    private bool _awaitingHostMatchEnd;
+    private float _awaitingHostMatchEndUntil;
     private int _lastSyncedHealth = -1;
     private int _lastSyncedStocks = -1;
     private float _nextHudSyncAt;
@@ -222,6 +224,13 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         yield return null;
         yield return null;
 
+        // Guard against disconnect occurring during the 2-frame scene initialization gap.
+        if (_transport == null || !_transport.IsConnected) {
+            _beginArenaCoroutine = null;
+            ReturnToOriginScene();
+            yield break;
+        }
+
         DisableVanillaColosseumWaves();
 
         var hero = HeroController.SilentInstance;
@@ -329,6 +338,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         _refillingStock = false;
         _restoringFromBoss = false;
         _finishingMatch = false;
+        _awaitingHostMatchEnd = false;
         _lastSyncedHealth = -1;
         _lastSyncedStocks = -1;
 
@@ -423,6 +433,13 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         if (!IsMatchActive) return;
 
         float dt = Time.deltaTime;
+
+        // Safety fallback if Guest is waiting for Host's MatchEnd decision and packet is lost.
+        if (_awaitingHostMatchEnd && !_finishingMatch && now >= _awaitingHostMatchEndUntil) {
+            _awaitingHostMatchEnd = false;
+            _finishCoroutine = StartCoroutine(MatchFinishRoutine(localWon: false));
+            return;
+        }
 
         // 1) Host-authoritative Boss Soul Glass Jar scheduling (paused during boss, disabled in Pure Knight mode).
         if (_transport.IsHost && !_finishingMatch && !_config.IsPureKnightMode) {
@@ -573,8 +590,14 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
             if (_refillCoroutine != null) StopCoroutine(_refillCoroutine);
             _refillCoroutine = StartCoroutine(StockRefillRoutine(hero));
         } else if (!_finishingMatch) {
-            SendPacket(TrialEvent.MatchEnd, w => w.Write(_transport.PartnerPlayerId));
-            _finishCoroutine = StartCoroutine(MatchFinishRoutine(localWon: false));
+            // Host-authoritative single winner resolution prevents simultaneous-KO disagreement.
+            if (_transport.IsHost) {
+                SendPacket(TrialEvent.MatchEnd, w => w.Write(_transport.PartnerPlayerId));
+                _finishCoroutine = StartCoroutine(MatchFinishRoutine(localWon: false));
+            } else {
+                _awaitingHostMatchEnd = true;
+                _awaitingHostMatchEndUntil = Time.unscaledTime + 3.0f;
+            }
         }
     }
 
@@ -1067,6 +1090,11 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
                     NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.36f, hp <= 2 ? 1.62f : 1.42f);
                 }
                 if (shockwave) ApplyRemoteShockwaveKnockback(sender);
+                // Host authoritatively finalizes match when Guest reports 0 remaining stocks.
+                if (_transport.IsHost && stocks == 0 && IsMatchActive && !_finishingMatch) {
+                    SendPacket(TrialEvent.MatchEnd, w => w.Write(_transport.LocalPlayerId));
+                    _finishCoroutine = StartCoroutine(MatchFinishRoutine(localWon: true));
+                }
                 break;
             }
 
@@ -1190,6 +1218,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
 
             case TrialEvent.MatchEnd: {
                 if (_finishingMatch) break; // Guard against simultaneous KO double-finish softlock.
+                _awaitingHostMatchEnd = false;
                 ushort winnerId = r.ReadUInt16();
                 _finishCoroutine = StartCoroutine(MatchFinishRoutine(localWon: winnerId == _transport.LocalPlayerId));
                 break;
@@ -1255,7 +1284,8 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
     }
 
     private void OnPartnerDisconnected(ushort _) {
-        if (IsMatchActive || IsPrepPhase || _pendingStartAfterWarp || _incomingOffer || _outgoingOffer) {
+        if (IsMatchActive || IsPrepPhase || _pendingStartAfterWarp || _incomingOffer ||
+            _outgoingOffer || _loadout.IsActive || _beginArenaCoroutine != null) {
             ReturnToOriginScene();
         }
     }
@@ -1330,6 +1360,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         _refillingStock = false;
         _restoringFromBoss = false;
         _finishingMatch = false;
+        _awaitingHostMatchEnd = false;
         _localInRoarAnim = false;
         _groggyUntil = 0f;
         _wasLocalGroggy = false;

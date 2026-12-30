@@ -22,6 +22,10 @@ namespace EasyHKMP.HybridCoop.Core
 
     public class HybridPacketRouter
     {
+        // Single source of truth for allowed HybridCoop packet IDs (used by both transport adapter and smoke tests).
+        public static bool IsAllowedPacketType(byte rawId) =>
+            Enum.IsDefined(typeof(HybridPacketId), rawId);
+
         private readonly IHybridTransport _transport;
         private readonly Dictionary<HybridPacketId, Action<ushort, byte[]>> _handlers =
             new Dictionary<HybridPacketId, Action<ushort, byte[]>>();
@@ -51,7 +55,7 @@ namespace EasyHKMP.HybridCoop.Core
 
         private void HandleRawPacket(byte rawId, ushort senderId, byte[] payload)
         {
-            if (!Enum.IsDefined(typeof(HybridPacketId), rawId))
+            if (!IsAllowedPacketType(rawId))
                 return;
 
             var packetId = (HybridPacketId)rawId;

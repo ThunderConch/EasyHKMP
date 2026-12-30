@@ -22,7 +22,7 @@ internal static class Updater {
     /// <summary>
     /// The page where players can download the mod themselves.
     /// </summary>
-    public const string DownloadPage = "https://github.com/Connor-Kasper/EasyHKMP/releases/latest";
+    public const string DownloadPage = "https://github.com/ThunderConch/EasyHKMP/releases/latest";
 
     /// <summary>
     /// The first version that can update itself.
@@ -30,9 +30,9 @@ internal static class Updater {
     public const string FirstVersion = "3.0.0-easy2";
 
     private const string LatestReleaseUrl =
-        "https://api.github.com/repos/Connor-Kasper/EasyHKMP/releases/latest";
+        "https://api.github.com/repos/ThunderConch/EasyHKMP/releases/latest";
 
-    private const string DownloadUrlStart = "https://github.com/Connor-Kasper/EasyHKMP/releases/download/";
+    private const string DownloadUrlStart = "https://github.com/ThunderConch/EasyHKMP/releases/download/";
     private const string AssetName = "EasyHKMP.zip";
 
     /// <summary>

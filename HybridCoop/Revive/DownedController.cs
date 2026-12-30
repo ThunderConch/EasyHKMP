@@ -48,6 +48,7 @@ namespace EasyHKMP.HybridCoop.Revive
         private HybridPacketRouter _router;
         private string _downedScene;
         private uint _episode;
+        private uint _completedPartnerEpisode;
         private int _standardDownCount;
         private int _pantheonDownCount;
         private int _fieldDownCount;
@@ -196,7 +197,8 @@ namespace EasyHKMP.HybridCoop.Revive
             {
                 case ReviveEventType.EnteredDowned:
                     bool awakening = packet.Scene == AwakeningScene && packet.DownCount == 0 && packet.RemainingHits == 1;
-                    bool isResync = !IsPartnerDowned && packet.Episode == PartnerDownEpisode && PartnerDownEpisode > 0;
+                    bool isResync = !IsPartnerDowned && packet.Episode == PartnerDownEpisode &&
+                        packet.Episode > _completedPartnerEpisode;
                     if (packet.TargetPlayerId != sender || (!isResync && packet.Episode <= PartnerDownEpisode)) return;
                     bool allowedScene = BossArenaDetector.IsReviveRuleScene() || AllowFieldRevive;
                     if (!awakening && (!allowedScene || _encounterEnded ||
@@ -240,6 +242,8 @@ namespace EasyHKMP.HybridCoop.Revive
                             HeroController.instance.AddMPCharge(grant);
                         }
                     }
+                    if (packet.EventType == ReviveEventType.Revived || packet.RemainingHits == 0)
+                        _completedPartnerEpisode = Math.Max(_completedPartnerEpisode, PartnerDownEpisode);
                     SetPartnerState(sender, packet.RemainingHits > 0, packet.DownCount, packet.RemainingHits);
                     break;
 
@@ -377,6 +381,7 @@ namespace EasyHKMP.HybridCoop.Revive
         {
             IsDowned = false;
             _protectedUntil = 0;
+            if (IsPartnerDowned) _completedPartnerEpisode = Math.Max(_completedPartnerEpisode, PartnerDownEpisode);
             SetPartnerState(_transport.PartnerPlayerId, false, 0, 0);
             ResetStandardCount();
             _encounterEnded = true;
@@ -401,7 +406,11 @@ namespace EasyHKMP.HybridCoop.Revive
             _protectedUntil = 0;
             RemainingHits = 0;
             MaxHitsForCurrentDown = 0;
-            if (IsPartnerDowned) SetPartnerState(_transport.PartnerPlayerId, false, 0, 0);
+            if (IsPartnerDowned)
+            {
+                _completedPartnerEpisode = Math.Max(_completedPartnerEpisode, PartnerDownEpisode);
+                SetPartnerState(_transport.PartnerPlayerId, false, 0, 0);
+            }
         }
 
         private void ResetStandardCount()
@@ -480,6 +489,7 @@ namespace EasyHKMP.HybridCoop.Revive
             HandleAbandonedDown();
             _standardDownCount = _pantheonDownCount = _fieldDownCount = DownCount = 0;
             PartnerDownEpisode = 0;
+            _completedPartnerEpisode = 0;
             PartnerDownScene = null;
         }
 
