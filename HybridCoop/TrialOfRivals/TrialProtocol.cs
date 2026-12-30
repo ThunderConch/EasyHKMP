@@ -51,31 +51,31 @@ public enum BossAttackSlot : byte {
 public sealed class TrialMatchConfig {
     public byte MaxStocks { get; private set; } = 3;
     public byte JarFrequencyTier { get; private set; } = 1; // 0: Rare (35-40s), 1: Default (20-25s), 2: Mayhem (10-12s)
-    public uint EnabledBossMask { get; private set; }
+    public ulong EnabledBossMask { get; private set; }
 
-    public bool IsPureKnightMode => EnabledBossMask == 0u;
+    public bool IsPureKnightMode => EnabledBossMask == 0UL;
 
-    public static uint BitFor(BrawlBossKind kind) =>
-        kind == BrawlBossKind.None ? 0u : (1u << (int)kind);
+    public static ulong BitFor(BrawlBossKind kind) =>
+        kind == BrawlBossKind.None || (int)kind >= 64 ? 0UL : (1UL << (int)kind);
 
-    public void Reset(uint registeredBossMask) {
+    public void Reset(ulong registeredBossMask) {
         MaxStocks = 3;
         JarFrequencyTier = 1;
         EnabledBossMask = registeredBossMask;
     }
 
-    public void ApplySync(byte maxStocks, byte jarFrequencyTier, uint enabledBossMask) {
+    public void ApplySync(byte maxStocks, byte jarFrequencyTier, ulong enabledBossMask) {
         MaxStocks = maxStocks >= 5 ? (byte)5 : (byte)3;
         JarFrequencyTier = (byte)(jarFrequencyTier % 3);
         EnabledBossMask = enabledBossMask;
     }
 
     public bool IsBossEnabled(BrawlBossKind kind) {
-        uint bit = BitFor(kind);
-        return bit != 0u && (EnabledBossMask & bit) != 0u;
+        ulong bit = BitFor(kind);
+        return bit != 0UL && (EnabledBossMask & bit) != 0UL;
     }
 
-    public void ApplyToggle(TrialConfigTarget target, byte arg, uint registeredBossMask) {
+    public void ApplyToggle(TrialConfigTarget target, byte arg, ulong registeredBossMask) {
         switch (target) {
             case TrialConfigTarget.Stocks:
                 MaxStocks = MaxStocks == 3 ? (byte)5 : (byte)3;
@@ -87,8 +87,8 @@ public sealed class TrialMatchConfig {
 
             case TrialConfigTarget.BossBit: {
                 var kind = (BrawlBossKind)arg;
-                uint bit = BitFor(kind);
-                if (bit != 0u && (registeredBossMask & bit) != 0u) {
+                ulong bit = BitFor(kind);
+                if (bit != 0UL && (registeredBossMask & bit) != 0UL) {
                     EnabledBossMask ^= bit;
                 }
                 break;
@@ -103,11 +103,11 @@ public sealed class TrialMatchConfig {
     };
 
     public BrawlBossKind PickRandomEnabledBoss(int randomIndex) {
-        if (EnabledBossMask == 0u) return BrawlBossKind.None;
+        if (EnabledBossMask == 0UL) return BrawlBossKind.None;
 
-        var enabled = new List<BrawlBossKind>(8);
-        for (int i = 1; i < 32; i++) {
-            if ((EnabledBossMask & (1u << i)) != 0u) {
+        var enabled = new List<BrawlBossKind>(16);
+        for (int i = 1; i < 64; i++) {
+            if ((EnabledBossMask & (1UL << i)) != 0UL) {
                 enabled.Add((BrawlBossKind)i);
             }
         }

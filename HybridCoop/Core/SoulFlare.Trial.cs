@@ -305,6 +305,43 @@ internal sealed partial class SoulFlare {
         Submit();
     }
 
+    // Hall-of-Gods style temporary Prep Bench for swapping charms (including Overcharming).
+    internal void DrawPrepBench(Vector3 pos, float clock, bool seated, bool nearby) {
+        BeginFrame();
+        float pulse = 0.84f + 0.16f * Sin(clock * (seated ? 4.2f : 2.6f));
+        Glow(pos + Vector3.up * 0.08f, 1.55f, Ink, 0.50f, 0.28f);
+
+        // Wrought-iron bench seat & backrest.
+        Streak(pos + new Vector3(-0.78f, 0.56f, 0f), 0f, 1.56f, 0.10f, Ink, 0.90f);
+        Streak(pos + new Vector3(-0.74f, 0.58f, 0f), 0f, 1.48f, 0.042f, Pearl, seated ? 0.92f : (nearby ? 0.72f : 0.44f));
+        Streak(pos + new Vector3(-0.68f, 1.02f, 0f), 0f, 1.36f, 0.08f, Ink, 0.85f);
+        Streak(pos + new Vector3(-0.65f, 0.06f, 0f), PI * 0.5f, 0.98f, 0.06f, Ink, 0.88f);
+        Streak(pos + new Vector3(0.65f, 0.06f, 0f), PI * 0.5f, 0.98f, 0.06f, Ink, 0.88f);
+
+        if (seated || nearby) {
+            var glowPos = pos + Vector3.up * 0.95f;
+            Glow(glowPos, (seated ? 0.95f : 0.65f) * pulse, Blue, seated ? 0.46f : 0.28f);
+            Halo(glowPos, (seated ? 0.72f : 0.50f) * pulse, Pearl, seated ? 0.65f : 0.36f, 0.55f);
+        }
+        Submit();
+    }
+
+    // Far-left Exit Tablet + Iron Nail Lever to leave the rematch loop and return to the origin scene.
+    internal void DrawExitTablet(Vector3 pos, float clock, float leverAngleDeg, float hitFlash) {
+        BeginFrame();
+        float pulse = 0.85f + 0.15f * Sin(clock * 2.4f);
+        var arch = pos + new Vector3(0f, 1.48f, 0f);
+        Glow(pos + Vector3.up * 0.08f, 1.15f, Ink, 0.48f, 0.28f);
+        Glow(arch, 0.92f, Ink, 0.78f, 1.30f);
+        Halo(arch, 0.76f, Blue, 0.44f * pulse, 1.35f);
+        // Outward exit chevron pointing left.
+        var tip = arch + new Vector3(-0.26f, 0f, 0f);
+        Streak(tip, 0.65f, 0.40f, 0.048f, Pearl, 0.88f);
+        Streak(tip, -0.65f, 0.40f, 0.048f, Pearl, 0.88f);
+        DrawIronLever(pos + new Vector3(0f, 0.32f, 0f), leverAngleDeg, hitFlash, true);
+        Submit();
+    }
+
     private void DrawIronLever(Vector3 pivot, float angleDeg, float hitFlash, bool lit) {
         // Base iron mount
         Glow(pivot, 0.28f, Ink, 0.85f, 0.65f);

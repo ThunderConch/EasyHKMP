@@ -279,9 +279,30 @@ internal class UiManager : IUiManager {
 
     #endregion
 
+    internal static UiManager Instance { get; private set; }
+    private bool _soloConnectOverlayOpen;
+
     public UiManager(ModSettings modSettings, NetClient netClient) {
+        Instance = this;
         _modSettings = modSettings;
         _netClient = netClient;
+    }
+
+    internal void OpenSoloConnectOverlay() {
+        if (_netClient.IsConnected || _connectGroup == null || _connectInterface == null) return;
+        EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.PendingMenuLaunch = true;
+        _soloConnectOverlayOpen = true;
+        HeroController.SilentInstance?.RelinquishControl();
+        Cursor.visible = true;
+        _connectInterface.ShowHomePage();
+        _connectGroup.SetActive(true);
+    }
+
+    private void CloseSoloConnectOverlay() {
+        if (!_soloConnectOverlayOpen) return;
+        _soloConnectOverlayOpen = false;
+        _connectGroup?.SetActive(false);
+        HeroController.SilentInstance?.RegainControl();
     }
     
     /// <summary>
@@ -825,6 +846,12 @@ internal class UiManager : IUiManager {
         _connectInterface.CancelJoin();
         _pendingSteamHost = null;
         _pendingSteamError = null;
+        EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.PendingMenuLaunch = false;
+
+        if (_soloConnectOverlayOpen) {
+            CloseSoloConnectOverlay();
+            return;
+        }
 
         UM.StartCoroutine(UM.HideCurrentMenu());
         UM.UIGoToMainMenu();
@@ -1138,6 +1165,7 @@ internal class UiManager : IUiManager {
     /// Callback method for when the client successfully connects.
     /// </summary>
     public void OnSuccessfulConnect() {
+        CloseSoloConnectOverlay();
         _connectInterface.OnSuccessfulConnect();
         _pingInterface.SetEnabled(true);
     }

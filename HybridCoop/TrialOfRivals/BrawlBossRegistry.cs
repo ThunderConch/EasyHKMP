@@ -29,9 +29,9 @@ internal static class BrawlBossRegistry {
             () => new HornetBrawlBoss())
     };
 
-    internal static uint RegisteredMask {
+    internal static ulong RegisteredMask {
         get {
-            uint mask = 0u;
+            ulong mask = 0UL;
             for (int i = 0; i < All.Count; i++) {
                 mask |= TrialMatchConfig.BitFor(All[i].Kind);
             }

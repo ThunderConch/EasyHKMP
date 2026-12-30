@@ -40,7 +40,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         _bossOwner.Value == _transport.LocalPlayerId;
     internal bool IsRoarLocked => IsMatchActive && Time.unscaledTime < _roarLockUntil;
     internal bool IsLocalGroggy => IsMatchActive && Time.unscaledTime < _groggyUntil;
-    internal bool IsLocalRefilling => _refillingStock || _restoringFromBoss || _finishingMatch || _awaitingHostMatchEnd;
+    internal bool IsLocalRefilling => _refillingStock || _restoringFromBoss || _finishingMatch || _awaitingHostMatchEnd || _inCountdown;
 
     private IHybridTransport _transport;
     private HybridPacketRouter _router;
@@ -92,12 +92,14 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
     private bool _localInRoarAnim;
     private float _remoteArmorRatio = 1f;
     private int _remoteMasks = 9;
+    private int _remoteMaxMasks = 9;
     private float _groggyUntil;
     private bool _wasLocalGroggy;
     private float _remoteGroggyUntil;
     private bool _refillingStock;
     private bool _restoringFromBoss;
     private bool _finishingMatch;
+    private bool _inCountdown;
     private bool _awaitingHostMatchEnd;
     private float _awaitingHostMatchEndUntil;
     private int _lastSyncedHealth = -1;
@@ -108,6 +110,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
     private float _savedGravityScale = 0.79f;
     private bool _gravityOverridden;
     private Coroutine _beginArenaCoroutine;
+    private Coroutine _countdownCoroutine;
     private Coroutine _refillCoroutine;
     private Coroutine _expiryCoroutine;
     private Coroutine _finishCoroutine;
@@ -293,8 +296,9 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         IsPrepPhase = true;
         _localReady = false;
         _remoteReady = false;
-        _prepEndsAt = float.PositiveInfinity; // Driven diegetically by both players striking the Ready Statue.
+        _prepEndsAt = float.PositiveInfinity;
         _hud.PrepPrompt = null; // Zero text UI in the arena prep room.
+        SetTrialUiSuppression(true);
 
         if (hero) {
             var refBody = hero.GetComponent<Renderer>();
@@ -304,13 +308,36 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
                 refBody,
                 _config,
                 OnLocalConfigToggle,
-                ToggleLocalReady);
+                ToggleLocalReady,
+                LeaveTrialAndReturn,
+                ResetLocalReady);
         }
         if (_transport.IsHost) {
             BroadcastConfigSync();
         }
         NativeFx.PlayBeaconChime(false);
         _beginArenaCoroutine = null;
+    }
+
+    private void LeaveTrialAndReturn() {
+        if (_transport != null && _transport.IsConnected) {
+            SendPacket(TrialEvent.LeaveTrial, null);
+        }
+        ReturnToOriginScene();
+    }
+
+    private void ResetLocalReady() {
+        if (!IsPrepPhase || !_localReady) return;
+        _localReady = false;
+        _prepRoom?.SyncReady(_localReady, _remoteReady);
+        SendPacket(TrialEvent.ReadyState, w => w.Write(false));
+    }
+
+    private static void SetTrialUiSuppression(bool suppressed) {
+        Hkmp.Game.Client.FriendHealth.SuppressDisplay = suppressed;
+        HybridCoopGameBridge.SuppressPartnerDamageAura = suppressed;
+        var hostMenu = HybridCoopManager.Instance?.HostConfig;
+        if (hostMenu) hostMenu.SuppressMenu = suppressed;
     }
 
     private void OnLocalConfigToggle(TrialConfigTarget target, byte arg) {
@@ -351,15 +378,23 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
     }
 
     private void BeginActiveCombat() {
-        if (IsMatchActive) return;
+        if (IsMatchActive || _inCountdown) return;
         IsPrepPhase = false;
-        IsMatchActive = true;
         _hud.PrepPrompt = null;
 
         if (_prepRoom) {
             _prepRoom.SinkAndDestroy();
             _prepRoom = null;
         }
+
+        if (_countdownCoroutine != null) StopCoroutine(_countdownCoroutine);
+        _countdownCoroutine = StartCoroutine(StartCountdownAndFightRoutine());
+    }
+
+    private IEnumerator StartCountdownAndFightRoutine() {
+        _inCountdown = true;
+        IsMatchActive = true;
+        SetTrialUiSuppression(true);
         _stocks.Reset(_config.MaxStocks);
 
         _bossOwner = null;
@@ -375,17 +410,16 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         _lastSyncedHealth = -1;
         _lastSyncedStocks = -1;
 
-        // Enable temporary HKMP PvP for Knight-vs-Knight combat; restored on CleanupMatchState.
-        if (_transport is EasyHKMPTransportAdapter adapter) {
-            adapter.ClientManager.SetTrialPvpOverride(true);
-        }
-
         var data = PlayerData.instance;
         var hero = HeroController.SilentInstance;
         if (hero && data != null) {
+            data.atBench = false;
+            // Both rivals begin every round at 0 Soul (fair neutral start), while Overcharming from the bench is allowed!
+            hero.ClearMPSendEvents();
             if (data.equippedCharm_27) {
                 data.health = 1;
                 data.healthBlue = Max(1, data.joniHealthBlue);
+                EventRegister.SendEvent("UPDATE BLUE HEALTH");
             } else {
                 hero.MaxHealth();
             }
@@ -395,18 +429,53 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         _hud.MaxStocks = _stocks.MaxStocks;
         _hud.LocalStocks = _stocks.LocalStocks;
         _hud.RemoteStocks = _stocks.RemoteStocks;
-        _hud.RemoteMasks = data != null ? GetTargetRefillMasks(data) : 9;
+        int initMax = data != null ? GetTargetRefillMasks(data) : 9;
+        _hud.RemoteMasks = initMax;
         _hud.LocalBossLocked = false;
         _hud.ResetTracker(_stocks.RemoteStocks);
-        _remoteMasks = _hud.RemoteMasks;
+        _remoteMasks = initMax;
+        _remoteMaxMasks = initMax;
+
+        // 3-beat diegetic countdown + Colosseum crowd cheer fanfare before unlocking combat.
+        float[] pitches = { 0.94f, 1.08f, 1.24f };
+        for (int i = 0; i < 3; i++) {
+            NativeFx.PlaySfx(NativeFx.TryGetNailArtChimeClip() ?? NativeFx.TryGetFocusHealClip(), 0.56f, pitches[i]);
+            yield return new WaitForSeconds(0.60f);
+        }
+
+        PlayColosseumCheerSfx();
+        if (hero) NativeFx.SpawnFocusBurst(hero.transform.position, 1.15f, 0.9f);
+
+        // Enable temporary HKMP PvP for Knight-vs-Knight combat; restored when returning to prep or exiting.
+        if (_transport is EasyHKMPTransportAdapter adapter) {
+            adapter.ClientManager.SetTrialPvpOverride(true);
+        }
 
         if (_transport.IsHost && !_config.IsPureKnightMode) {
             var (minI, maxI) = _config.GetJarInterval();
             _jarState.ScheduleNext(Time.unscaledTime, UnityEngine.Random.Range(minI, maxI));
         }
 
-        NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.72f, 1.0f);
+        _inCountdown = false;
+        _countdownCoroutine = null;
         SyncLocalStockHud(force: true, shockwave: false);
+    }
+
+    private static void PlayColosseumCheerSfx() {
+        try {
+            foreach (var src in FindObjectsOfType<AudioSource>()) {
+                if (src && src.clip &&
+                    (src.clip.name.IndexOf("crowd", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                     src.clip.name.IndexOf("cheer", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                     src.clip.name.IndexOf("colosseum", StringComparison.OrdinalIgnoreCase) >= 0)) {
+                    NativeFx.PlaySfx(src.clip, 0.72f, 1.0f);
+                    return;
+                }
+            }
+        } catch {
+        }
+        NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.78f, 1.05f);
+        NativeFx.PlaySfx(NativeFx.TryGetNailArtChimeClip(), 0.58f, 1.18f);
     }
 
     private static void DisableVanillaColosseumWaves() {
@@ -474,12 +543,18 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
 
         float dt = Time.deltaTime;
 
-        // Safety fallback if Guest is waiting for Host's MatchEnd decision and packet is lost.
+        // Safety fallback if Guest does not receive Host's MatchEnd within 3s: void/cancel match cleanly (no fake defeat).
         if (_awaitingHostMatchEnd && !_finishingMatch && now >= _awaitingHostMatchEndUntil) {
             _awaitingHostMatchEnd = false;
-            _finishCoroutine = StartCoroutine(MatchFinishRoutine(localWon: false));
+            if (_transport != null && _transport.IsConnected && UnitySceneManager.GetActiveScene().name == ArenaScene) {
+                ReturnToPrepForRematch();
+            } else {
+                ReturnToOriginScene();
+            }
             return;
         }
+
+        if (_inCountdown) return;
 
         // 1) Host-authoritative Boss Soul Glass Jar scheduling (paused during boss, disabled in Pure Knight mode).
         if (_transport.IsHost && !_finishingMatch && !_config.IsPureKnightMode) {
@@ -732,10 +807,58 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
 
             yield return new WaitForSecondsRealtime(2.0f);
             _finishCoroutine = null;
-            ReturnToOriginScene();
+            // Default rematch loop: return straight to the Arena Prep Room; players exit via the Exit Lever.
+            if (_transport != null && _transport.IsConnected && UnitySceneManager.GetActiveScene().name == ArenaScene) {
+                ReturnToPrepForRematch();
+            } else {
+                ReturnToOriginScene();
+            }
         } finally {
             Time.timeScale = 1f;
         }
+    }
+
+    private void ReturnToPrepForRematch() {
+        StopManagedCoroutine(ref _countdownCoroutine);
+        StopManagedCoroutine(ref _refillCoroutine);
+        StopManagedCoroutine(ref _expiryCoroutine);
+        StopManagedCoroutine(ref _finishCoroutine);
+
+        Time.timeScale = 1f;
+        RestoreLocalGravity(null);
+        ReleaseLocalForcedAnimation();
+
+        if (_transport is EasyHKMPTransportAdapter adapter) {
+            adapter.ClientManager.SetTrialPvpOverride(false);
+        }
+
+        IsMatchActive = false;
+        _inCountdown = false;
+        _refillingStock = false;
+        _restoringFromBoss = false;
+        _finishingMatch = false;
+        _awaitingHostMatchEnd = false;
+        _groggyUntil = 0f;
+        _wasLocalGroggy = false;
+        _remoteGroggyUntil = 0f;
+        _roarLockUntil = 0f;
+        _knockbackUntil = 0f;
+
+        EndBossLocalInternal(broken: false);
+        DespawnActiveJar();
+        if (_remoteGroggyHurtbox) {
+            Destroy(_remoteGroggyHurtbox);
+            _remoteGroggyHurtbox = null;
+        }
+        if (_remoteDamageAuraGo) _remoteDamageAuraGo.SetActive(false);
+        if (_localGroggyAuraGo) _localGroggyAuraGo.SetActive(false);
+        if (_hud) {
+            _hud.Active = false;
+            _hud.LocalBossLocked = false;
+            _hud.PrepPrompt = null;
+        }
+
+        _beginArenaCoroutine = StartCoroutine(BeginPrepInArenaRoutine());
     }
 
     private void ReturnToOriginScene() {
@@ -1166,10 +1289,10 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
             }
 
             case TrialEvent.ConfigSync: {
-                if (ms.Position + 6 > ms.Length) break;
+                if (ms.Position + 10 > ms.Length) break;
                 byte stocks = r.ReadByte();
                 byte jarTier = r.ReadByte();
-                uint mask = r.ReadUInt32();
+                ulong mask = r.ReadUInt64();
                 _config.ApplySync(stocks, jarTier, mask);
                 ResetBothReady();
                 _prepRoom?.SyncConfig(_config, playClack: true);
@@ -1188,15 +1311,21 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
             case TrialEvent.StockSync: {
                 int stocks = r.ReadByte();
                 int hp = r.ReadByte();
-                _ = r.ReadByte();
+                int maxHp = Max(1, (int)r.ReadByte());
                 bool shockwave = r.ReadBoolean();
                 int prevHp = _remoteMasks;
                 _remoteMasks = hp;
+                _remoteMaxMasks = maxHp;
                 _stocks.SetRemoteStocks(stocks);
                 _hud.RemoteStocks = stocks;
                 _hud.RemoteMasks = hp;
-                if (hp < prevHp && ((prevHp > 4 && hp <= 4) || (prevHp > 2 && hp <= 2 && hp > 0))) {
-                    NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.36f, hp <= 2 ? 1.62f : 1.42f);
+                if (hp < prevHp && hp > 0 && maxHp > 0) {
+                    float prevRatio = prevHp / (float)maxHp;
+                    float curRatio = hp / (float)maxHp;
+                    if ((prevRatio > 0.50f && curRatio <= 0.50f) ||
+                        ((prevRatio > 0.25f && prevHp > 1) && (curRatio <= 0.25f || hp <= 1))) {
+                        NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.36f, curRatio <= 0.25f || hp <= 1 ? 1.62f : 1.42f);
+                    }
                 }
                 if (shockwave) ApplyRemoteShockwaveKnockback(sender);
                 // Host authoritatively finalizes match when Guest reports 0 remaining stocks.
@@ -1416,7 +1545,8 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
     private void UpdateRemoteKnightDamageAura() {
         bool remoteIsBoss = _bossOwner.HasValue && _transport != null && _bossOwner.Value != _transport.LocalPlayerId;
         Transform remote = _transport != null ? FindRemotePlayerTransform(_transport.PartnerPlayerId) : null;
-        if (!remote || remoteIsBoss || _remoteMasks >= 5 || _remoteMasks <= 0) {
+        float ratio = _remoteMaxMasks > 0 ? _remoteMasks / (float)_remoteMaxMasks : 1f;
+        if (!remote || remoteIsBoss || _remoteMasks <= 0 || (ratio > 0.50f && _remoteMasks > 1)) {
             if (_remoteDamageAuraGo) _remoteDamageAuraGo.SetActive(false);
             return;
         }
@@ -1434,7 +1564,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         }
 
         if (!_remoteDamageAuraGo.activeSelf) _remoteDamageAuraGo.SetActive(true);
-        _remoteDamageAuraFlare?.DrawKnightDamageAura(Vector3.zero, Time.time, _remoteMasks);
+        _remoteDamageAuraFlare?.DrawPartnerDamageAura(Vector3.zero, Time.time, _remoteMasks, _remoteMaxMasks);
     }
 
     private void OverrideLocalGravity(Rigidbody2D body) {
@@ -1463,6 +1593,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
 
     private void CleanupMatchState() {
         StopManagedCoroutine(ref _beginArenaCoroutine);
+        StopManagedCoroutine(ref _countdownCoroutine);
         StopManagedCoroutine(ref _refillCoroutine);
         StopManagedCoroutine(ref _expiryCoroutine);
         StopManagedCoroutine(ref _finishCoroutine);
@@ -1470,6 +1601,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         Time.timeScale = 1f;
         RestoreLocalGravity(null);
         ReleaseLocalForcedAnimation();
+        SetTrialUiSuppression(false);
 
         if (_transport is EasyHKMPTransportAdapter adapter) {
             adapter.ClientManager.SetTrialPvpOverride(false);
@@ -1477,6 +1609,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
 
         IsMatchActive = false;
         IsPrepPhase = false;
+        _inCountdown = false;
         _incomingOffer = false;
         _outgoingOffer = false;
         _pendingStartAfterWarp = false;

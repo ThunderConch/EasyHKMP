@@ -125,14 +125,21 @@ Gameplay.Run(Check);
     Check(stocks.ConsumeLocalStock() && stocks.LocalStocks == 1, "second stock loss triggers refill");
     Check(!stocks.ConsumeLocalStock() && stocks.LocalStocks == 0, "final stock loss triggers match finish");
 
-    // 4. TrialMatchConfig diegetic rules: stocks 3<->5, 3-tier jar intervals, boss bitmask & Pure Knight mode
+    // 4. TrialMatchConfig diegetic rules: stocks 3<->5, 3-tier jar intervals, 64-bit boss bitmask & Pure Knight mode
     var cfg = new EasyHKMP.HybridCoop.TrialOfRivals.TrialMatchConfig();
-    uint allThree = EasyHKMP.HybridCoop.TrialOfRivals.TrialMatchConfig.BitFor(EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind.Hornet)
-                  | EasyHKMP.HybridCoop.TrialOfRivals.TrialMatchConfig.BitFor(EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind.FalseKnight)
-                  | EasyHKMP.HybridCoop.TrialOfRivals.TrialMatchConfig.BitFor(EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind.Grimm);
+    ulong allThree = EasyHKMP.HybridCoop.TrialOfRivals.TrialMatchConfig.BitFor(EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind.Hornet)
+                   | EasyHKMP.HybridCoop.TrialOfRivals.TrialMatchConfig.BitFor(EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind.FalseKnight)
+                   | EasyHKMP.HybridCoop.TrialOfRivals.TrialMatchConfig.BitFor(EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind.Grimm);
     cfg.Reset(allThree);
     Check(cfg.MaxStocks == 3 && cfg.JarFrequencyTier == 1 && !cfg.IsPureKnightMode,
         "TrialMatchConfig defaults to 3 stocks, default jar frequency, all bosses enabled");
+
+    // Verify 64-bit boss bitmask supports > 32 bosses (e.g. boss ID 42)
+    ulong highBossMask = 1UL << 42;
+    cfg.ApplySync(3, 1, highBossMask);
+    Check(!cfg.IsPureKnightMode && cfg.PickRandomEnabledBoss(0) == (EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind)42,
+        "TrialMatchConfig 64-bit mask supports boss IDs above 31 (40+ boss roster)");
+    cfg.Reset(allThree);
 
     cfg.ApplyToggle(EasyHKMP.HybridCoop.TrialOfRivals.TrialConfigTarget.Stocks, 0, allThree);
     Check(cfg.MaxStocks == 5, "stocks lever toggles 3 -> 5");

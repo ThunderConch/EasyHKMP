@@ -2,7 +2,6 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using EasyHKMP.HybridCoop.Core;
-using EasyHKMP.HybridCoop.Revive;
 using Hkmp;
 using UnityEngine;
 using static UnityEngine.Mathf;
@@ -10,20 +9,23 @@ using static UnityEngine.Mathf;
 namespace EasyHKMP.HybridCoop.TrialOfRivals;
 
 // Hall-of-Gods / Colosseum diegetic prep room (zero text UI):
-//   [Rule Zone]              [Boss Pool Zone (6-slot rotating stone dial if > 6)]
-//   [◆◆◆]   [🏺🏺]       ◀   [Hornet]  [False Knight]  [Grimm]  ...   ▶     [Ready Statue]
-// Every tablet/statue has an iron nail lever (Layer 11 IHitResponder) toggleable by either peer.
+//   [Exit]  [◆◆◆]  [🏺🏺]  [Bench]     ◀  [Hornet] [False Knight] ...  ▶     [Ready Statue]
+// Every tablet/statue lever responds to Nail attacks ONLY (AttackTypes.Nail / NailBeam)
+// so area-of-effect spells never accidentally flip adjacent levers.
 internal sealed class TrialPrepRoom : MonoBehaviour {
     private const int EnemiesLayer = 11;
     private const int SlotsPerPage = 6;
     private const float RiseDuration = 0.45f;
     private const float SinkDuration = 0.45f;
     private const float SinkDepth = 2.6f;
+    private const float BenchInteractRadius = 1.65f;
 
     private Renderer _refBody;
     private Vector3 _baseCenter;
     private Action<TrialConfigTarget, byte> _onToggleRequest;
     private Action _onReadyToggle;
+    private Action _onExitStrike;
+    private Action _onBenchCharmsChanged;
 
     private TrialMatchConfig _config;
     private bool _localReady;
@@ -34,6 +36,14 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
     private bool _sinking;
     private float _riseElapsed;
 
+    // Temporary prep bench state (allows native charm UI & Overcharming in the arena)
+    private GameObject _benchGo;
+    private SoulFlare _benchFlare;
+    private bool _seatedOnBench;
+    private int _benchCharmHash;
+    private float _nextBenchToggleAt;
+
+    private TabletNode _exitTablet;
     private TabletNode _stocksTablet;
     private TabletNode _jarTablet;
     private TabletNode _readyStatue;
@@ -43,12 +53,16 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
     private SoulFlare _dotsFlare;
     private readonly List<BossSlotNode> _bossSlots = new();
 
+    internal bool IsSeatedOnBench => _seatedOnBench;
+
     internal static TrialPrepRoom Spawn(
         Vector3 arenaCenterFloor,
         Renderer refBody,
         TrialMatchConfig initialConfig,
         Action<TrialConfigTarget, byte> onToggleRequest,
-        Action onReadyToggle) {
+        Action onReadyToggle,
+        Action onExitStrike,
+        Action onBenchCharmsChanged) {
         if (!refBody) return null;
         var go = new GameObject("TrialOfRivals PrepRoom");
         go.transform.position = arenaCenterFloor - Vector3.up * SinkDepth;
@@ -59,6 +73,8 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
         room._config = initialConfig;
         room._onToggleRequest = onToggleRequest;
         room._onReadyToggle = onReadyToggle;
+        room._onExitStrike = onExitStrike;
+        room._onBenchCharmsChanged = onBenchCharmsChanged;
         room.BuildNodes();
         NativeFx.SpawnVoidBurst(arenaCenterFloor, 1.15f, 0.8f);
         NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.42f, 0.82f);
@@ -86,7 +102,24 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
         }
     }
 
+    internal void StandUpFromBench() {
+        if (!_seatedOnBench) return;
+        _seatedOnBench = false;
+        if (PlayerData.instance != null) {
+            PlayerData.instance.atBench = false;
+        }
+        var hero = HeroController.SilentInstance;
+        if (hero) {
+            hero.CharmUpdate();
+            int afterHash = ComputeCharmHash();
+            if (afterHash != _benchCharmHash) {
+                _onBenchCharmsChanged?.Invoke();
+            }
+        }
+    }
+
     internal void SinkAndDestroy() {
+        StandUpFromBench();
         if (_sinking) return;
         _sinking = true;
         NativeFx.SpawnFocusBurst(_baseCenter + Vector3.up * 1.2f, 1.45f, 1.0f);
@@ -114,19 +147,29 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
         _pageCount = Max(1, (entries.Count + SlotsPerPage - 1) / SlotsPerPage);
         bool useDial = entries.Count > SlotsPerPage;
 
-        // Left: Rule Zone (Stocks 3<->5, Jar Frequency 1/2/3)
-        _stocksTablet = CreateTabletNode("Rule_Stocks", new Vector3(-6.4f, 0f, 0f), () => {
+        // Generous horizontal spacing so even 7+ bosses (6 slots + ◀ / ▶ page levers) never overlap Rule tablets.
+        _exitTablet = CreateTabletNode("Prep_Exit", new Vector3(-12.2f, 0f, 0f), () => {
+            _exitTablet.HitFlash = 1f;
+            _onExitStrike?.Invoke();
+        });
+        _stocksTablet = CreateTabletNode("Rule_Stocks", new Vector3(-9.8f, 0f, 0f), () => {
             _stocksTablet.HitFlash = 1f;
             _onToggleRequest?.Invoke(TrialConfigTarget.Stocks, 0);
         });
-        _jarTablet = CreateTabletNode("Rule_JarFreq", new Vector3(-3.8f, 0f, 0f), () => {
+        _jarTablet = CreateTabletNode("Rule_JarFreq", new Vector3(-7.4f, 0f, 0f), () => {
             _jarTablet.HitFlash = 1f;
             _onToggleRequest?.Invoke(TrialConfigTarget.JarFrequency, 0);
         });
 
-        // Center: Boss Pool Zone (slot-based, auto-scales to 6-slot rotating stone dial when > 6)
-        float slotSpacing = 2.15f;
-        float poolCenterX = 0.6f;
+        // Temporary Prep Bench (non-hittable; sit/stand via Up key to open native Charm UI).
+        _benchGo = new GameObject("Prep_Bench");
+        _benchGo.transform.SetParent(transform, false);
+        _benchGo.transform.localPosition = new Vector3(-5.0f, 0f, 0f);
+        _benchFlare = new SoulFlare(_benchGo, _refBody);
+
+        // Center-Right: Boss Pool Zone (slot-based, auto-scales to 6-slot rotating stone dial when > 6)
+        float slotSpacing = 1.85f;
+        float poolCenterX = useDial ? 2.4f : 0.8f;
         float startX = poolCenterX - (visibleSlots - 1) * slotSpacing * 0.5f;
 
         for (int i = 0; i < visibleSlots; i++) {
@@ -153,8 +196,8 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
             _dotsFlare = new SoulFlare(_dotsGo, _refBody);
         }
 
-        // Right: Ready Statue
-        float readyX = useDial ? poolCenterX + (visibleSlots - 1) * slotSpacing * 0.5f + 4.1f : 6.4f;
+        // Far-Right: Ready Statue
+        float readyX = useDial ? poolCenterX + (visibleSlots - 1) * slotSpacing * 0.5f + 4.0f : 6.8f;
         _readyStatue = CreateTabletNode("Ready_Statue", new Vector3(readyX, 0f, 0f), () => {
             _readyStatue.HitFlash = 1f;
             _onReadyToggle?.Invoke();
@@ -172,7 +215,7 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
 
         var col = go.AddComponent<BoxCollider2D>();
         col.isTrigger = true;
-        col.size = new Vector2(1.45f, 2.25f);
+        col.size = new Vector2(1.30f, 2.20f);
         col.offset = new Vector2(0f, 1.1f);
 
         var resp = go.AddComponent<LeverHitResponder>();
@@ -202,7 +245,6 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
             _onToggleRequest?.Invoke(TrialConfigTarget.BossBit, (byte)slot.Entry.Kind);
         });
 
-        // Separate child for the vanilla boss tk2dSprite statue so it never shares a GameObject with SoulFlare.
         slot.StatueGo = new GameObject($"BossSlot_{slotIndex}_Statue");
         slot.StatueGo.transform.SetParent(slot.Tablet.Root.transform, false);
         slot.StatueGo.transform.localPosition = new Vector3(0f, 1.55f, -0.05f);
@@ -230,7 +272,6 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
         }
         if (entry == null) return;
 
-        // Clone Idle frame of the preloaded vanilla boss as a Hall-of-Gods stone/soul statue.
         GameObject prefab = null;
         if (HkmpMod.PreloadedObjects != null &&
             HkmpMod.PreloadedObjects.TryGetValue(entry.PreloadScene, out var sceneDict)) {
@@ -254,8 +295,6 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
         StartCoroutine(DominoFlipRoutine(deltaPage));
     }
 
-    // 0.035s left-to-right staggered domino flip (localScale.y: 1 -> 0 [swap] -> 1.06 -> 1)
-    // + stone dust + subtle camera shake.
     private IEnumerator DominoFlipRoutine(int deltaPage) {
         _flipping = true;
         int nextPage = ((_currentPage + deltaPage) % _pageCount + _pageCount) % _pageCount;
@@ -265,7 +304,6 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
         try {
             GameCameras.instance?.cameraShakeFSM?.SendEvent("SmallShake");
         } catch {
-            // Optional camera shake.
         }
 
         for (int i = 0; i < _bossSlots.Count; i++) {
@@ -285,33 +323,27 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
         var tr = slot.Tablet.Root.transform;
         NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.28f, 1.32f);
 
-        // 1 -> 0 (fold flat)
         float t = 0f;
         while (t < 0.08f) {
             t += Time.deltaTime;
-            float y = Lerp(1f, 0.02f, Clamp01(t / 0.08f));
-            tr.localScale = new Vector3(1f, y, 1f);
+            tr.localScale = new Vector3(1f, Lerp(1f, 0.02f, Clamp01(t / 0.08f)), 1f);
             yield return null;
         }
 
         AssignEntryToSlot(slot, nextEntry);
         NativeFx.SpawnVoidBurst(tr.position + Vector3.up * 0.4f, 0.48f, 0.5f);
 
-        // 0 -> 1.06 (overshoot pop)
         t = 0f;
         while (t < 0.09f) {
             t += Time.deltaTime;
-            float y = Lerp(0.02f, 1.06f, Clamp01(t / 0.09f));
-            tr.localScale = new Vector3(1f, y, 1f);
+            tr.localScale = new Vector3(1f, Lerp(0.02f, 1.06f, Clamp01(t / 0.09f)), 1f);
             yield return null;
         }
 
-        // 1.06 -> 1.00 (settle with stone clack)
         t = 0f;
         while (t < 0.06f) {
             t += Time.deltaTime;
-            float y = Lerp(1.06f, 1f, Clamp01(t / 0.06f));
-            tr.localScale = new Vector3(1f, y, 1f);
+            tr.localScale = new Vector3(1f, Lerp(1.06f, 1f, Clamp01(t / 0.06f)), 1f);
             yield return null;
         }
         tr.localScale = Vector3.one;
@@ -335,6 +367,49 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
         }
     }
 
+    private void UpdatePrepBench(float now) {
+        if (!_benchGo || _sinking) return;
+        var hero = HeroController.SilentInstance;
+        if (!hero) return;
+
+        float dist = Vector2.Distance(hero.transform.position, _benchGo.transform.position);
+        bool nearby = dist <= BenchInteractRadius;
+        _benchFlare?.DrawPrepBench(Vector3.zero, now, _seatedOnBench, nearby);
+
+        var actions = GameManager.UnsafeInstance?.inputHandler?.inputActions;
+        if (actions == null) return;
+
+        if (!_seatedOnBench) {
+            if (nearby && Time.unscaledTime >= _nextBenchToggleAt && actions.up.WasPressed && !hero.controlReqlinquished) {
+                _seatedOnBench = true;
+                _nextBenchToggleAt = Time.unscaledTime + 0.35f;
+                _benchCharmHash = ComputeCharmHash();
+                if (PlayerData.instance != null) PlayerData.instance.atBench = true;
+                hero.MaxHealth();
+                NativeFx.SpawnFocusBurst(_benchGo.transform.position + Vector3.up * 0.7f, 0.75f, 0.8f);
+                NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.45f, 1.08f);
+            }
+        } else {
+            // Stand up automatically if player walks away or presses Jump/Down outside inventory UI.
+            bool pausedOrInv = GameManager.UnsafeInstance && GameManager.UnsafeInstance.gameState != GlobalEnums.GameState.PLAYING;
+            if (!pausedOrInv && (dist > BenchInteractRadius + 0.9f ||
+                (Time.unscaledTime >= _nextBenchToggleAt && (actions.jump.WasPressed || actions.down.WasPressed)))) {
+                _nextBenchToggleAt = Time.unscaledTime + 0.35f;
+                StandUpFromBench();
+            }
+        }
+    }
+
+    private static int ComputeCharmHash() {
+        var data = PlayerData.instance;
+        if (data?.equippedCharms == null) return 0;
+        int h = data.overcharmed ? 397 : 17;
+        for (int i = 0; i < data.equippedCharms.Count; i++) {
+            h = h * 31 + data.equippedCharms[i];
+        }
+        return h;
+    }
+
     private void Update() {
         float dt = Time.deltaTime;
         float now = Time.time;
@@ -347,6 +422,11 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
 
         if (_config == null) return;
         bool pureKnight = _config.IsPureKnightMode;
+
+        // 0) Exit Tablet & Prep Bench
+        TickTablet(_exitTablet, dt);
+        _exitTablet?.Flare.DrawExitTablet(Vector3.zero, now, _exitTablet.LeverAngle, _exitTablet.HitFlash);
+        UpdatePrepBench(now);
 
         // 1) Rule Tablets
         TickTablet(_stocksTablet, dt);
@@ -367,7 +447,6 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
                 slot.Tablet.HitFlash, drawFallbackCrest: slot.Sprite == null);
 
             if (slot.Sprite != null) {
-                // ON: silvery-white Soul glow; OFF: dark desaturated stone statue.
                 slot.Sprite.color = on
                     ? new Color(0.92f, 0.97f, 1f, 0.96f)
                     : new Color(0.28f, 0.30f, 0.34f, 0.34f);
@@ -412,6 +491,9 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
     }
 
     private void OnDestroy() {
+        StandUpFromBench();
+        _exitTablet?.Flare?.Dispose();
+        _benchFlare?.Dispose();
         _stocksTablet?.Flare?.Dispose();
         _jarTablet?.Flare?.Dispose();
         _readyStatue?.Flare?.Dispose();
@@ -438,13 +520,15 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
         internal BrawlBossEntry Entry;
     }
 
+    // Nail-only hit responder so area-of-effect spells never accidentally toggle adjacent tablets.
     private sealed class LeverHitResponder : MonoBehaviour, IHitResponder {
         internal Action OnStrike;
         private float _nextHitAt;
 
         public void Hit(HitInstance hit) {
             if (Time.unscaledTime < _nextHitAt) return;
-            if (RemoteDownedHitbox.GetReviveHitDamage(hit, awakening: true) <= 0) return;
+            if (hit.AttackType is not (AttackTypes.Nail or AttackTypes.NailBeam)) return;
+            if (hit.DamageDealt <= 0) return;
             _nextHitAt = Time.unscaledTime + 0.18f;
             OnStrike?.Invoke();
         }

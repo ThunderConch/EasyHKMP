@@ -54,8 +54,9 @@ internal sealed class TrialSignpost : MonoBehaviour {
             if (mgr != null && HybridCoopManager.Instance.Transport?.IsConnected == true) {
                 mgr.RequestEntry();
             } else {
-                // Solo play feedback: chime + visual burst signaling the mode is unlocked in Multiplayer menu.
+                // Solo play: open the multiplayer host/join panel immediately with Trial launch queued.
                 NativeFx.PlayBeaconChime(true);
+                Hkmp.Ui.UiManager.Instance?.OpenSoloConnectOverlay();
             }
         });
     }
