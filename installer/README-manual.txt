@@ -1,7 +1,7 @@
 EASY HKMP, MANUAL INSTALL
 
 This is for when the installer doesn't work for you, or if you'd rather copy the files yourself.
-Everybody else: EasyHKMP.zip is easier, it does all of this for you.
+Everybody else: the 1-Click installer (EasyHKMP-Installer.exe / .command / .sh) or EasyHKMP.zip is easier, it does all of this for you.
 https://github.com/ThunderConch/EasyHKMP
 
 BEFORE YOU START
@@ -20,9 +20,9 @@ In Steam, right-click Hollow Knight and choose Manage > Browse local files. From
 Leave that folder open, everything goes in there.
 
 2. CHECK YOUR VERSION OF THE GAME
-The main menu shows it in a corner. If Steam keeps your game up to date, it's 1.5.12620. The mod works with that one
-and with 1.5.78.11833. If you have another one, update the game or choose one of these two in Steam: right-click
-Hollow Knight > Properties > Game Versions & Betas.
+The main menu shows it in a corner. If Steam keeps your game up to date ('None' beta), it's 1.5.12620. This package supports
+1.5.12620 (and 1.5.78.11833 only if its folder is included in this archive). If you have another version, switch to 'None'
+(1.5.12620) in Steam: right-click Hollow Knight > Properties > Game Versions & Betas.
 
 3. GET THE MODDING API
 The mod needs it. I didn't put it in here, so please get it from its own page:

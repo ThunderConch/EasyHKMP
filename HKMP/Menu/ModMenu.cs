@@ -463,6 +463,13 @@ internal class ModMenu {
                             Values = [CoopText.Pick("Off", "끄기"), CoopText.Pick("On", "켜기")],
                             Saver = index => _modSettings.ShowEmotes = index == 1,
                             Loader = () => _modSettings.ShowEmotes ? 1 : 0
+                        },
+                        new IMenuMod.MenuEntry {
+                            Name = CoopText.Pick("Check for Updates", "업데이트 확인"),
+                            Description = CoopText.Pick("Check GitHub for new EasyHKMP releases on startup", "게임 시작 시 GitHub에서 EasyHKMP 새 버전을 확인합니다"),
+                            Values = [CoopText.Pick("Off", "끄기"), CoopText.Pick("On", "켜기")],
+                            Saver = index => _modSettings.CheckForUpdates = index == 1,
+                            Loader = () => _modSettings.CheckForUpdates ? 1 : 0
                         }
                     ],
                     c,

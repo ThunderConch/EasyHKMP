@@ -533,7 +533,7 @@ finish() {
 }
 
 main() {
-    local here='' entry game folder release name mac_hash waited=0 oldest tmp manifest from
+    local here='' entry game folder release name mac_hash waited=0 recommended need_msg tmp manifest from
     local -a manifests
     manifests=()
     MANIFEST='' TEMP='' MANAGED='' APP='' GAME=${1:-}
@@ -586,7 +586,7 @@ main() {
 
     entry=$(find_version)
     if [ -z "$entry" ]; then
-        if [ -f "$here/files/HKMP/HKMP.dll" ]; then
+        if [ -n "$here" ] && [ -f "$here/files/HKMP/HKMP.dll" ]; then
             recommended=${VERSIONS[${#VERSIONS[@]} - 1]%%|*}
             need_msg="${VERSIONS[0]%%|*} or $recommended"
         else
