@@ -367,16 +367,26 @@ namespace EasyHKMP.HybridCoop.Revive
 
         private void OnPartnerLeftScene(IClientPlayer player)
         {
-            if (_transport.IsConnected && player?.Id == _transport.PartnerPlayerId) ForceClearDownedState();
+            if (!_transport.IsConnected || player?.Id != _transport.PartnerPlayerId) return;
+            HandleAbandonedDown();
         }
 
         private void OnPartnerDisconnected(ushort partner)
         {
             if (IsPartnerDowned) SetPartnerState(partner, false, 0, 0);
-            ForceClearDownedState();
+            HandleAbandonedDown();
             _standardDownCount = _pantheonDownCount = DownCount = 0;
             PartnerDownEpisode = 0;
             PartnerDownScene = null;
+        }
+
+        // Awakening in Tutorial_01 is non-lethal so leaving wakes cleanly; a real combat down
+        // with no partner left in the room ends in normal death instead of a free revive exploit.
+        private void HandleAbandonedDown()
+        {
+            if (!IsDowned) return;
+            if (IsAwakening) ForceClearDownedState();
+            else ExecutePartyWipe();
         }
 
         private void Update()
@@ -384,7 +394,7 @@ namespace EasyHKMP.HybridCoop.Revive
             var hero = HeroController.SilentInstance;
             if (!_transport.IsConnected || !hero) return;
 
-            if (IsDowned && !HasPartnerInScene()) ForceClearDownedState();
+            if (IsDowned && !HasPartnerInScene()) HandleAbandonedDown();
 
             // Pressing Jump/Attack while downed or dormant rattles the mask on both clients
             // as a tactile "I'm here!" signal without allowing self-revive.
