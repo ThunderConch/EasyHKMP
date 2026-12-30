@@ -54,6 +54,7 @@ namespace EasyHKMP.HybridCoop.Infra
         private bool _remoteFieldRevive;
         private bool _visible;
         internal bool ForceShowcaseVisible { get; set; }
+        internal bool SuppressMenu { get; set; }
 
         internal float BossHpMultiplier => _transport.IsHost ? _config.BossHpMultiplier : _remoteHp;
         internal bool AllowUnvisitedBenchWarp => _transport.IsHost ? _config.AllowUnvisitedBenchWarp : _remoteUnvisitedWarp;
@@ -73,7 +74,7 @@ namespace EasyHKMP.HybridCoop.Infra
 
         private void Update()
         {
-            if (!_transport.IsConnected || !_transport.IsHost || !GameManager.UnsafeInstance ||
+            if (SuppressMenu || !_transport.IsConnected || !_transport.IsHost || !GameManager.UnsafeInstance ||
                 !GameManager.UnsafeInstance.IsGameplayScene())
             {
                 _visible = false;

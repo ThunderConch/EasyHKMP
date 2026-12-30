@@ -65,6 +65,26 @@ internal class FriendHealth {
     /// </summary>
     private float _nextShowTime;
 
+    /// <summary>
+    /// When true (e.g. during Trial of Rivals), hides all FriendHealth UI overlays regardless of user setting
+    /// while keeping health packet sync active.
+    /// </summary>
+    internal static bool SuppressDisplay { get; set; }
+
+    /// <summary>
+    /// Returns the latest received total health (masks + lifeblood) and total max for a connected peer.
+    /// </summary>
+    internal bool TryGetHealth(ushort id, out int current, out int max) {
+        if (_others.TryGetValue(id, out var h)) {
+            current = h.Health + h.Lifeblood;
+            max = System.Math.Max(1, h.MaxHealth + h.Lifeblood);
+            return true;
+        }
+        current = 0;
+        max = 0;
+        return false;
+    }
+
     public FriendHealth(
         NetClient netClient,
         ServerSettings serverSettings,
@@ -162,7 +182,7 @@ internal class FriendHealth {
             return;
         }
 
-        var display = coop != null ? HealthDisplay.Off : _modSettings.HealthDisplay;
+        var display = (coop != null || SuppressDisplay) ? HealthDisplay.Off : _modSettings.HealthDisplay;
         UpdateRows(display is HealthDisplay.AboveHeads or HealthDisplay.Both);
 
         UiManager.HealthList.SetRows(display is not (HealthDisplay.List or HealthDisplay.Both)

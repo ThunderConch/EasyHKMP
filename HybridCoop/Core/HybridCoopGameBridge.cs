@@ -21,6 +21,11 @@ internal sealed class HybridCoopGameBridge : MonoBehaviour {
     private int _downCount;
     private int _remainingHits;
     private float _nextStyleCheck;
+    private GameObject _damageAuraGo;
+    private SoulFlare _damageAuraFlare;
+    private int _lastPartnerHp = -1;
+
+    internal static bool SuppressPartnerDamageAura { get; set; }
 
     internal void Initialize(HybridCoopManager coop, EasyHKMPTransportAdapter adapter) {
         _coop = coop;
@@ -78,9 +83,48 @@ internal sealed class HybridCoopGameBridge : MonoBehaviour {
     }
 
     private void Update() {
-        if (!_partnerObject || Time.unscaledTime < _nextStyleCheck) return;
+        if (!_partnerObject) return;
+
+        UpdatePartnerDamageAura();
+
+        if (Time.unscaledTime < _nextStyleCheck) return;
         _nextStyleCheck = Time.unscaledTime + 0.25f;
         RefreshStyle();
+    }
+
+    private void UpdatePartnerDamageAura() {
+        if (SuppressPartnerDamageAura || _partnerDowned || !_adapter.IsConnected ||
+            !_adapter.ClientManager.TryGetFriendHealth(_adapter.PartnerPlayerId, out int cur, out int max)) {
+            if (_damageAuraGo) _damageAuraGo.SetActive(false);
+            return;
+        }
+
+        if (_lastPartnerHp > 0 && cur < _lastPartnerHp && cur > 0 && max > 0) {
+            float prevRatio = _lastPartnerHp / (float)max;
+            float curRatio = cur / (float)max;
+            if ((prevRatio > 0.50f && curRatio <= 0.50f) ||
+                ((prevRatio > 0.25f && _lastPartnerHp > 1) && (curRatio <= 0.25f || cur <= 1))) {
+                NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.30f, curRatio <= 0.25f || cur <= 1 ? 1.60f : 1.40f);
+            }
+        }
+        _lastPartnerHp = cur;
+
+        float ratio = max > 0 ? cur / (float)max : 1f;
+        if (cur <= 0 || (ratio > 0.50f && cur > 1)) {
+            if (_damageAuraGo) _damageAuraGo.SetActive(false);
+            return;
+        }
+
+        if (!_damageAuraGo) {
+            var refBody = HeroController.SilentInstance?.GetComponent<Renderer>();
+            if (!refBody) return;
+            _damageAuraGo = new GameObject("HybridCoop PartnerDamageAura");
+            _damageAuraGo.transform.SetParent(_partnerObject.transform, false);
+            _damageAuraGo.transform.localPosition = Vector3.zero;
+            _damageAuraFlare = new SoulFlare(_damageAuraGo, refBody);
+        }
+        if (!_damageAuraGo.activeSelf) _damageAuraGo.SetActive(true);
+        _damageAuraFlare?.DrawPartnerDamageAura(Vector3.zero, Time.time, cur, max);
     }
 
     private void RefreshStyle() {
@@ -106,6 +150,14 @@ internal sealed class HybridCoopGameBridge : MonoBehaviour {
     }
 
     private void DetachPartner() {
+        _damageAuraFlare?.Dispose();
+        _damageAuraFlare = null;
+        if (_damageAuraGo) {
+            Destroy(_damageAuraGo);
+            _damageAuraGo = null;
+        }
+        _lastPartnerHp = -1;
+
         if (_hitbox) {
             _hitbox.SetDownedState(false);
             _hitbox.gameObject.SetActive(false);

@@ -238,6 +238,13 @@ internal class ClientManager : IClientManager {
     /// </summary>
     public SkinPicker SkinPicker { get; }
 
+    internal bool TryGetFriendHealth(ushort id, out int current, out int max) {
+        if (_friendHealth != null) return _friendHealth.TryGetHealth(id, out current, out max);
+        current = 0;
+        max = 0;
+        return false;
+    }
+
     /// <summary>
     /// The skin manager instance.
     /// </summary>
