@@ -103,6 +103,7 @@ namespace EasyHKMP.HybridCoop.Revive
         private bool CanFocus(On.HeroController.orig_CanFocus orig, HeroController self) => !IsDowned && orig(self);
 
         private bool IsProtected => IsDowned || Time.unscaledTime < _protectedUntil;
+        private static bool AllowFieldRevive => HybridCoopManager.Instance?.HostConfig?.AllowFieldRevive == true;
 
         private void OnMove(On.HeroController.orig_Move orig, HeroController self, float direction)
         {
@@ -132,7 +133,7 @@ namespace EasyHKMP.HybridCoop.Revive
             if (_encounterEnded || !HasPartnerInScene()) return orig(self);
 
             EncounterType encounter = BossArenaDetector.DetectCurrentEncounter();
-            if (encounter == EncounterType.Field) return orig(self);
+            if (encounter == EncounterType.Field && !AllowFieldRevive) return orig(self);
 
             IsDowned = true;
             _episode++;
@@ -174,7 +175,8 @@ namespace EasyHKMP.HybridCoop.Revive
                 case ReviveEventType.EnteredDowned:
                     bool awakening = packet.Scene == AwakeningScene && packet.DownCount == 0 && packet.RemainingHits == 1;
                     if (packet.TargetPlayerId != sender || packet.Episode <= PartnerDownEpisode) return;
-                    if (!awakening && (!BossArenaDetector.IsReviveRuleScene() || _encounterEnded ||
+                    bool allowedScene = BossArenaDetector.IsReviveRuleScene() || AllowFieldRevive;
+                    if (!awakening && (!allowedScene || _encounterEnded ||
                         packet.DownCount == 0 || packet.RemainingHits != HitsForDown(packet.DownCount))) return;
 
                     if (awakening) NativeFx.PlaySfx(NativeFx.TryGetFocusChargeClip(), 0.22f, 1.15f);

@@ -13,6 +13,7 @@ namespace EasyHKMP.HybridCoop.Infra
         public float BossHpMultiplier = 1.8f;        // 1.0x ~ 3.0x
         public float BossSoulGainMultiplier = 1.0f;  // 0.5x ~ 1.5x
         public bool AllowUnvisitedBenchWarp = false; // 미방문 벤치 워프 허용 (기본 꺼짐: 시퀀스 브레이크 방지)
+        public bool AllowFieldRevive = false;        // 일반 필드 빈사 구출 허용 (같은 방에 동료가 있을 때만)
         public KeyCode WarpKey = KeyCode.V;          // 1.2초 홀드 파트너 워프
         public KeyCode AcceptKey = KeyCode.Y;        // 합류 / NPC 투표 수락
         public KeyCode DeclineKey = KeyCode.N;       // 합류 / NPC 투표 거절
@@ -30,6 +31,7 @@ namespace EasyHKMP.HybridCoop.Infra
             BossHpMultiplier = saved.BossHpMultiplier;
             BossSoulGainMultiplier = saved.BossSoulGainMultiplier;
             AllowUnvisitedBenchWarp = saved.AllowUnvisitedBenchWarp;
+            AllowFieldRevive = saved.AllowFieldRevive;
             WarpKey = saved.WarpKey;
             AcceptKey = saved.AcceptKey;
             DeclineKey = saved.DeclineKey;
@@ -45,13 +47,16 @@ namespace EasyHKMP.HybridCoop.Infra
         private float _sentHp;
         private float _sentSoul;
         private bool _sentUnvisitedWarp;
+        private bool _sentFieldRevive;
         private float _remoteHp = 1.8f;
         private float _remoteSoul = 1f;
         private bool _remoteUnvisitedWarp;
+        private bool _remoteFieldRevive;
         private bool _visible;
 
         internal float BossHpMultiplier => _transport.IsHost ? _config.BossHpMultiplier : _remoteHp;
         internal bool AllowUnvisitedBenchWarp => _transport.IsHost ? _config.AllowUnvisitedBenchWarp : _remoteUnvisitedWarp;
+        internal bool AllowFieldRevive => _transport.IsHost ? _config.AllowFieldRevive : _remoteFieldRevive;
 
         internal void Initialize(IHybridTransport transport, HybridPacketRouter router, HostConfigSettings config)
         {
@@ -76,7 +81,7 @@ namespace EasyHKMP.HybridCoop.Infra
 
             if (Input.GetKeyDown(KeyCode.F10)) _visible = !_visible;
             if (_sentHp != _config.BossHpMultiplier || _sentSoul != _config.BossSoulGainMultiplier ||
-                _sentUnvisitedWarp != _config.AllowUnvisitedBenchWarp)
+                _sentUnvisitedWarp != _config.AllowUnvisitedBenchWarp || _sentFieldRevive != _config.AllowFieldRevive)
                 PublishSettings();
         }
 
@@ -86,7 +91,7 @@ namespace EasyHKMP.HybridCoop.Infra
 
             var scale = Hkmp.Ui.CoopHud.Scale;
             float w = 320f * scale;
-            float h = 216f * scale;
+            float h = 246f * scale;
             var rect = new Rect(20f * scale, Mathf.Max(20f * scale, Screen.height - 20f * scale - h), w, h);
             Hkmp.Ui.CoopHud.DrawPanel(rect);
 
@@ -101,6 +106,9 @@ namespace EasyHKMP.HybridCoop.Infra
             GUILayout.Space(6f * scale);
             _config.AllowUnvisitedBenchWarp = Hkmp.Ui.CoopHud.Toggle(_config.AllowUnvisitedBenchWarp,
                 CoopText.Pick("Allow unvisited bench warp", "미방문 벤치 워프 허용"));
+            GUILayout.Space(2f * scale);
+            _config.AllowFieldRevive = Hkmp.Ui.CoopHud.Toggle(_config.AllowFieldRevive,
+                CoopText.Pick("Allow field revive (same room)", "필드 빈사 구출 허용 (같은 방)"));
             GUILayout.EndArea();
         }
 
@@ -116,11 +124,13 @@ namespace EasyHKMP.HybridCoop.Infra
             _sentHp = _config.BossHpMultiplier;
             _sentSoul = _config.BossSoulGainMultiplier;
             _sentUnvisitedWarp = _config.AllowUnvisitedBenchWarp;
+            _sentFieldRevive = _config.AllowFieldRevive;
             using var buffer = new MemoryStream();
             using var writer = new BinaryWriter(buffer);
             writer.Write(_sentHp);
             writer.Write(_sentSoul);
             writer.Write(_sentUnvisitedWarp);
+            writer.Write(_sentFieldRevive);
             _router.SendReliable(HybridPacketId.BossSettings, buffer.ToArray());
         }
 
@@ -133,16 +143,18 @@ namespace EasyHKMP.HybridCoop.Infra
                 return;
             }
 
-            if (payload.Length != 2 * sizeof(float) && payload.Length != 2 * sizeof(float) + 1) return;
+            if (payload.Length < 2 * sizeof(float) || payload.Length > 2 * sizeof(float) + 2) return;
             using var buffer = new MemoryStream(payload);
             using var reader = new BinaryReader(buffer);
             float hp = reader.ReadSingle();
             float soul = reader.ReadSingle();
             bool unvisitedWarp = payload.Length > 2 * sizeof(float) && reader.ReadBoolean();
+            bool fieldRevive = payload.Length > 2 * sizeof(float) + 1 && reader.ReadBoolean();
             if (!(hp >= 1f && hp <= 3f && soul >= 0.5f && soul <= 1.5f)) return;
             _remoteHp = hp;
             _remoteSoul = soul;
             _remoteUnvisitedWarp = unvisitedWarp;
+            _remoteFieldRevive = fieldRevive;
         }
 
         private int ScaleNailSoul(int amount)
@@ -161,6 +173,7 @@ namespace EasyHKMP.HybridCoop.Infra
             _remoteHp = 1.8f;
             _remoteSoul = 1f;
             _remoteUnvisitedWarp = false;
+            _remoteFieldRevive = false;
         }
 
         private void OnDestroy()
