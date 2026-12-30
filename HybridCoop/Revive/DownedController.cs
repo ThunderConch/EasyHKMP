@@ -242,7 +242,7 @@ namespace EasyHKMP.HybridCoop.Revive
                         return;
                     }
 
-                    if (awakening) NativeFx.PlaySfx(NativeFx.TryGetFocusChargeClip(), 0.22f, 1.15f);
+                    if (awakening) NativeFx.PlayChargeCue(NativeFx.TryGetFocusChargeClip(), 0.22f, 1.15f);
                     else HybridCoopManager.Instance?.ReviveUI?.Fracture();
                     PartnerDownEpisode = packet.Episode;
                     PartnerDownScene = packet.Scene;

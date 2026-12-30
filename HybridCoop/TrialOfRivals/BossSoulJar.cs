@@ -27,6 +27,11 @@ internal sealed class BossSoulJar : MonoBehaviour, IHitResponder {
     private float _hitFlash;
     private float _wobble;
     private float _nextLocalHitAt;
+    private float _brokenAt = -1f;
+    private Transform _recipient;
+    private SpriteRenderer _glass;
+    private ParticleSystem _trail;
+    private Transform _soul;
 
     internal int JarId => _jarId;
 
@@ -39,14 +44,34 @@ internal sealed class BossSoulJar : MonoBehaviour, IHitResponder {
         var jar = go.AddComponent<BossSoulJar>();
         jar._jarId = jarId;
         jar._groundPos = groundPos;
-        jar._spawnTime = Time.time;
+        jar._spawnTime = Time.unscaledTime;
         jar._onLocalHit = onLocalHit;
 
         var col = go.AddComponent<BoxCollider2D>();
         col.isTrigger = true;
-        col.size = new Vector2(1.25f, 1.55f);
+        col.offset = new Vector2(0, 1.22f);
+        col.size = new Vector2(2.08f, 2.44f);
         jar._flare = new SoulFlare(go, refBody);
-        NativeFx.PlaySfx(NativeFx.TryGetShadowDashClip(), 0.25f, 1.35f);
+        jar._glass = CollectorGlass.Make(go.GetComponent<MeshRenderer>(), 0.67f);
+        if (jar._glass) {
+            jar._glass.transform.localPosition = Vector3.up * 1.04f;
+            jar._trail = CollectorGlass.Emit(CollectorGlass.Source.dustTrail, jar._glass.transform.position);
+            if (jar._trail) jar._trail.transform.SetParent(go.transform, true);
+            var assets = Hkmp.HkmpMod.PreloadedObjects;
+            if (assets != null && assets.TryGetValue("GG_Hornet_1", out var scene) &&
+                scene.TryGetValue("Boss Holder/Hornet Boss 1", out var boss) && boss &&
+                boss.TryGetComponent<tk2dSprite>(out var src) && src.Collection) {
+                var soul = new GameObject("Bound soul");
+                jar._soul = soul.transform;
+                soul.transform.SetParent(go.transform, false);
+                soul.transform.localScale = Vector3.one * 0.32f;
+                var sprite = tk2dSprite.AddComponent(soul,src.Collection,src.spriteId);
+                sprite.color = new Color(1,1,1,0.82f);
+                var r = soul.GetComponent<Renderer>();
+                r.sortingLayerID = refBody.sortingLayerID;
+                r.sortingOrder = refBody.sortingOrder + 3;
+            }
+        }
         return jar;
     }
 
@@ -55,16 +80,23 @@ internal sealed class BossSoulJar : MonoBehaviour, IHitResponder {
             _hitFlash = 1f;
             _wobble = 1f;
             int cracks = TrialJarState.MaxHits - remaining;
-            NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.36f + cracks * 0.08f, 1.55f + cracks * 0.12f);
+            CollectorGlass.Sound(0.12f + cracks * 0.045f, 0.84f + cracks * 0.11f);
         }
         _hitsRemaining = Max(0, remaining);
     }
 
-    internal void Shatter(bool wonByLocal) {
-        NativeFx.SpawnFocusBurst(_groundPos + Vector3.up * 0.5f, 1.35f, 1.5f);
-        NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.85f, wonByLocal ? 1.04f : 0.94f);
-        NativeFx.PlaySfx(NativeFx.TryGetTakeHitClip(), 0.48f, 1.32f);
-        Destroy(gameObject);
+    internal void Shatter(Transform winner) {
+        _recipient = winner;
+        _brokenAt = Time.unscaledTime;
+        GetComponent<BoxCollider2D>().enabled = false;
+        NativeFx.SpawnFocusBurst(_groundPos + Vector3.up * 0.7f, 0.78f, 0.6f);
+        if (_glass) {
+            _glass.enabled = false;
+            if (_soul) _soul.gameObject.SetActive(false);
+            CollectorGlass.Emit(CollectorGlass.Source.ptBreakS, _glass.transform.position);
+            CollectorGlass.Emit(CollectorGlass.Source.ptBreakL, _glass.transform.position);
+            CollectorGlass.Sound(0.85f, 1f);
+        }
     }
 
     internal void DespawnFade() {
@@ -74,7 +106,15 @@ internal sealed class BossSoulJar : MonoBehaviour, IHitResponder {
 
     private void Update() {
         float dt = Time.deltaTime;
-        float age = Time.time - _spawnTime;
+        if (_brokenAt >= 0f) {
+            float t = (Time.unscaledTime - _brokenAt) / 0.48f;
+            if (t >= 1f) { Destroy(gameObject); return; }
+            var target = _recipient ? _recipient.position - transform.position : Vector3.up * 3f;
+            target.z = 0;
+            _flare.DrawGlassBurst(t, target);
+            return;
+        }
+        float age = Time.unscaledTime - _spawnTime;
         _hitFlash = Max(0f, _hitFlash - dt * 4.2f);
         _wobble = Max(0f, _wobble - dt * 4.8f);
 
@@ -85,7 +125,8 @@ internal sealed class BossSoulJar : MonoBehaviour, IHitResponder {
         } else {
             if (!_landed) {
                 _landed = true;
-                NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.34f, 1.68f);
+                if (_trail) _trail.Stop();
+                CollectorGlass.Sound(0.12f, 0.88f);
             }
             float bAge = age - DropDuration;
             if (bAge < BounceDuration) {
@@ -94,7 +135,7 @@ internal sealed class BossSoulJar : MonoBehaviour, IHitResponder {
             } else {
                 if (!_bounced) {
                     _bounced = true;
-                    NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.18f, 1.85f);
+                    CollectorGlass.Sound(0.06f, 1.16f);
                 }
                 transform.position = _groundPos;
             }
@@ -102,11 +143,13 @@ internal sealed class BossSoulJar : MonoBehaviour, IHitResponder {
 
         int cracks = Clamp(TrialJarState.MaxHits - _hitsRemaining, 0, 3);
         float wobbleWave = _wobble * Sin(Time.time * 48f);
+        if (_glass) _glass.transform.localRotation = Quaternion.Euler(0,0,-5f*wobbleWave);
+        if (_soul) _soul.localPosition = Vector3.up * (1.04f + 0.08f*Sin(Time.time*4f));
         _flare.DrawBossJar(Vector3.zero, Time.time, cracks, _hitFlash, wobbleWave);
     }
 
     public void Hit(HitInstance hit) {
-        if (!_landed || Time.unscaledTime < _nextLocalHitAt) return;
+        if (!_bounced || _brokenAt >= 0f || Time.unscaledTime < _nextLocalHitAt) return;
         if (RemoteDownedHitbox.GetReviveHitDamage(hit, awakening: true) <= 0) return;
         _nextLocalHitAt = Time.unscaledTime + TrialJarState.HitCooldown;
         _onLocalHit?.Invoke(_jarId);

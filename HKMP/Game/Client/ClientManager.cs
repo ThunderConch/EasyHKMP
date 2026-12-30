@@ -366,7 +366,7 @@ internal class ClientManager : IClientManager {
 
         _playerData = new Dictionary<ushort, ClientPlayerData>();
 
-        _playerManager = new PlayerManager(serverSettings, modSettings, _playerData);
+        _playerManager = new PlayerManager(serverSettings, modSettings, _playerData, () => IsHybridRoom);
         _animationManager = new AnimationManager(netClient, _playerManager);
         _mapManager = new MapManager(netClient, serverSettings);
 
@@ -412,7 +412,9 @@ internal class ClientManager : IClientManager {
             SkinManager,
             modSettings,
             () => _serverSettings.AllowSkins,
-            () => _playerData.Values.Select(player => player.SkinHash)
+            () => _playerData.Values.Select(player => player.SkinHash),
+            skin => IsHybridRoom && _playerData.Values.Any(p =>
+                SkinSharing.DuoAppearance.Matches(skin?.Id ?? 0, skin?.Hash, p.SkinId, p.SkinHash))
         );
         SkinPicker = new SkinPicker(
             UiManager.InGameGroup,

@@ -477,10 +477,10 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
                     HkmpMod.PreloadedObjects.TryGetValue(PreloadScene, out var sceneDict) &&
                     sceneDict != null && sceneDict.TryGetValue(PreloadPath, out var prefab) && prefab) {
                     foreach (var src in prefab.GetComponentsInChildren<AudioSource>(true)) {
-                        if (src && src.clip &&
+                        if (src && src.clip && !src.loop &&
                             (src.clip.name.IndexOf("roar", StringComparison.OrdinalIgnoreCase) >= 0 ||
                              src.clip.name.IndexOf("yell", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                             src.clip.name.IndexOf("hornet", StringComparison.OrdinalIgnoreCase) >= 0)) {
+                             src.clip.name.IndexOf("shout", StringComparison.OrdinalIgnoreCase) >= 0)) {
                             _cachedRoarClip = src.clip;
                             break;
                         }
@@ -522,8 +522,8 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
         if (_cachedRoarClip) {
             NativeFx.PlaySfx(_cachedRoarClip, 0.85f, 1.0f);
         } else {
-            NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.78f, 0.78f);
-            NativeFx.PlaySfx(NativeFx.TryGetShadowDashClip(), 0.62f, 0.84f);
+            NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.38f, 0.78f);
+            NativeFx.PlaySfx(NativeFx.TryGetShadowDashClip(), 0.42f, 0.84f);
         }
     }
 

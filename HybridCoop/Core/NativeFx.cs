@@ -11,6 +11,8 @@ internal static class NativeFx {
     private static GameObject _audioHost;
     private static AudioSource[] _sources;
     private static AudioSource _channelSource;
+    private static AudioSource _cueSource;
+    private static int _cueGeneration;
     private static int _nextSource;
 
     internal static void SpawnFocusBurst(Vector3 position, float scale = 1f, float lifetime = 1.6f) {
@@ -100,6 +102,38 @@ internal static class NativeFx {
             src.PlayOneShot(clip, Mathf.Clamp01(volume));
         } catch {
             // Never disrupt gameplay if audio routing is temporarily unavailable.
+        }
+    }
+
+    // The native Focus sustain lasts over 19 seconds. A brief cue gets its own
+    // voice and envelope so it cannot stack or interrupt the held bench warp.
+    internal static void PlayChargeCue(AudioClip clip, float volume, float pitch, float duration = 0.55f) {
+        var hero = HeroController.SilentInstance;
+        var runner = MonoBehaviourUtil.Instance;
+        if (!runner || !clip || !hero || !hero.TryGetComponent<AudioSource>(out var original) ||
+            !original.outputAudioMixerGroup) return;
+        if (!_cueSource) {
+            _cueSource = runner.gameObject.AddComponent<AudioSource>();
+            _cueSource.playOnAwake = false;
+            _cueSource.spatialBlend = 0f;
+        }
+        _cueSource.Stop();
+        _cueSource.outputAudioMixerGroup = original.outputAudioMixerGroup;
+        _cueSource.pitch = pitch;
+        _cueSource.volume = volume;
+        _cueSource.clip = clip;
+        _cueSource.Play();
+        _cueSource.SetScheduledEndTime(AudioSettings.dspTime + duration);
+        runner.StartCoroutine(FadeCue(++_cueGeneration, volume, duration));
+    }
+
+    private static System.Collections.IEnumerator FadeCue(int generation, float volume, float duration) {
+        float end = Time.unscaledTime + duration;
+        while (generation == _cueGeneration && _cueSource && _cueSource.isPlaying) {
+            float remaining = end - Time.unscaledTime;
+            if (remaining <= 0f) { _cueSource.Stop(); yield break; }
+            _cueSource.volume = volume * Mathf.SmoothStep(0f, 1f, remaining / 0.12f);
+            yield return null;
         }
     }
 

@@ -89,7 +89,8 @@ internal class HkmpMod : Mod, IGlobalSettings<ModSettings>, ILocalSettings<ModSa
             ("GG_Sly", "Battle Scene/Sly Boss/Cyclone Tink"),
             ("Fungus1_04", "Cloak Corpse"),
             ("GG_Sly", "Battle Scene/Sly Boss/S1"),
-            ("GG_Hornet_1", "Boss Holder/Hornet Boss 1")
+            ("GG_Hornet_1", "Boss Holder/Hornet Boss 1"),
+            ("Ruins2_11_boss", "Battle Scene/Jar Collector")
         ];
     }
 

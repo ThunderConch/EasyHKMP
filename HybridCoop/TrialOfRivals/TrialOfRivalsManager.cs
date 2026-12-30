@@ -537,10 +537,8 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
     private static void PlayColosseumCheerSfx() {
         try {
             foreach (var src in FindObjectsOfType<AudioSource>()) {
-                if (src && src.clip &&
-                    (src.clip.name.IndexOf("crowd", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                     src.clip.name.IndexOf("cheer", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                     src.clip.name.IndexOf("colosseum", StringComparison.OrdinalIgnoreCase) >= 0)) {
+                if (src && src.clip && !src.loop && src.clip.length < 5f &&
+                    src.clip.name.IndexOf("cheer", StringComparison.OrdinalIgnoreCase) >= 0) {
                     NativeFx.PlaySfx(src.clip, 0.72f, 1.0f);
                     return;
                 }
@@ -902,7 +900,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
                     hero.AddHealth(1);
                 }
                 float pitch = Lerp(0.92f, 1.44f, (i - 1f) / Max(1, refillSteps - 1));
-                NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.44f, pitch);
+                NativeFx.PlaySfx(NativeFx.TryGetNailArtChimeClip(), 0.10f, pitch);
             }
             SyncLocalStockHud(force: true, shockwave: false);
             yield return new WaitForSeconds(stepWait);
@@ -1164,7 +1162,8 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         }
 
         if (_activeJar) {
-            _activeJar.Shatter(hitterId == _transport.LocalPlayerId);
+            _activeJar.Shatter(hitterId == _transport.LocalPlayerId
+                ? HeroController.SilentInstance?.transform : FindRemotePlayerTransform(hitterId));
             _activeJar = null;
         }
         BrawlBossKind chosen = _config.PickRandomEnabledBoss(UnityEngine.Random.Range(0, 1024));
@@ -1534,7 +1533,8 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
                 ushort ownerId = r.ReadUInt16();
                 var kind = (BrawlBossKind)r.ReadByte();
                 if (_activeJar) {
-                    _activeJar.Shatter(ownerId == _transport.LocalPlayerId);
+                    _activeJar.Shatter(ownerId == _transport.LocalPlayerId
+                        ? HeroController.SilentInstance?.transform : FindRemotePlayerTransform(ownerId));
                     _activeJar = null;
                 }
                 StartBossTransform(ownerId, kind);

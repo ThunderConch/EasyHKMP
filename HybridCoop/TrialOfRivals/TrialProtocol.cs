@@ -214,6 +214,8 @@ public sealed class TrialJarState {
     public bool TryRegisterHit(int jarId, ushort playerId, float now, out bool accepted) {
         accepted = false;
         if (!Active || jarId != JarId || HitsRemaining <= 0) return false;
+        float age = now - SpawnedAt;
+        if (age < LandingDelaySeconds || age >= LandingDelaySeconds + DespawnSeconds) return false;
         if (_lastHitByPlayer.TryGetValue(playerId, out float lastAt) && now - lastAt < HitCooldown) {
             return false;
         }

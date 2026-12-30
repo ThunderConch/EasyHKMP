@@ -119,7 +119,7 @@ internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
             _emergeStarted = true;
             if (_visual) _visual.gameObject.SetActive(true);
             NativeFx.SpawnVoidBurst(_shell.position + Vector3.up * 0.25f, 0.78f, 0.85f);
-            NativeFx.PlaySfx(NativeFx.TryGetFocusChargeClip(), 0.36f, 0.92f);
+            NativeFx.PlayChargeCue(NativeFx.TryGetFocusChargeClip(), 0.36f, 0.92f);
         }
 
         if (_emergeElapsed < EmergeDuration) {
@@ -177,7 +177,7 @@ internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
             if (_attackCooldown <= 0f && dist < 3.1f && !hero.cState.dead && !hero.cState.invulnerable) {
                 _windup = _isAwakening ? 0.65f : (_isBoss ? (enraged ? 0.44f : 0.56f) : 0.42f);
                 _attackCooldown = meleeCd;
-                NativeFx.PlaySfx(NativeFx.TryGetFocusChargeClip(), 0.28f, enraged ? 0.78f : 0.88f);
+                NativeFx.PlayChargeCue(NativeFx.TryGetFocusChargeClip(), 0.28f, enraged ? 0.78f : 0.88f);
             }
 
             if (allowOrbs) {

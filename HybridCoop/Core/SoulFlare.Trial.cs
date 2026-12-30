@@ -4,50 +4,61 @@ using static UnityEngine.Mathf;
 namespace EasyHKMP.HybridCoop.Core;
 
 internal sealed partial class SoulFlare {
-    // Renders the Collector-style Boss Soul Glass Jar with swirling boss soul inside
-    // and 3 escalating crack stages (hit 1, 2, and glowing critical stage 3).
-    internal void DrawBossJar(Vector3 pos, float clock, int cracks, float hitFlash, float wobble) {
-        BeginFrame();
-        float sway = Sin(clock * 3.8f) * 0.04f + wobble * 0.16f;
-        var center = pos + new Vector3(sway, 0.52f, 0f);
+    private static readonly Rect Solid = new(0.25f, 0.25f, 0, 0);
+    private SpriteRenderer[] _jarIcons;
 
-        // Soft Void ink floor shadow + glass body outline.
-        Glow(pos + Vector3.up * 0.05f, 0.95f, Ink, 0.48f, 0.32f);
-        Glow(center, 0.72f, Ink, 0.56f, 1.25f);
-        Halo(center, 0.56f, Blue, 0.55f + cracks * 0.12f, 1.28f, sway * 0.5f);
-
-        // Swirling Boss Soul emblem inside the jar (intensifies as cracks grow).
-        float soulPulse = 0.85f + 0.15f * Sin(clock * (4.5f + cracks * 2.2f));
-        Glow(center, (0.44f + cracks * 0.08f) * soulPulse, Blue, 0.58f + cracks * 0.12f);
-        Glow(center, (0.24f + cracks * 0.05f) * soulPulse, Pearl, 0.92f);
-        for (int i = 0; i < 3; i++) {
-            float a = clock * (2.6f + cracks) + i * (2f * PI / 3f);
-            var mote = center + new Vector3(Cos(a) * 0.22f, Sin(a) * 0.30f, 0f);
-            Glow(mote, 0.08f, Pearl, 0.85f);
+    private void DrawCracks(Vector3 foot, float tilt, int cracks, float clock) {
+        Vector3 P(float x, float y) => foot + new Vector3(x + y * tilt, y, 0) * 1.36f;
+        void Line(float x, float y, float u, float v, float w, Color c) {
+            var a = P(x,y);
+            var b = P(u,v);
+            var side = new Vector3(a.y - b.y, b.x - a.x, 0).normalized * w;
+            AddQuad(_ink, a-side, b-side, b+side, a+side, Solid, c, 1f);
         }
-
-        // 3-stage fracture cracks across the glass jar.
+        var heart = P(0,0.76f + 0.065f*Sin(clock*4f));
+        Glow(heart,0.63f,Blue,0.29f);
+        void Split(float x,float y,float u,float v) {
+            Line(x,y,u,v,0.058f,Ink);
+            Line(x,y,u,v,0.025f,Pearl);
+        }
         if (cracks >= 1) {
-            Streak(center + new Vector3(-0.08f, 0.18f, 0f), -0.9f, 0.42f, 0.028f, Pearl, 0.85f);
-            Streak(center + new Vector3(0.06f, 0.05f, 0f), -2.1f, 0.34f, 0.024f, Pearl, 0.78f);
+            Split(0.6f,1.07f,0.23f,0.88f);
+            Split(0.23f,0.88f,0.34f,0.68f);
+            Split(0.34f,0.68f,0.03f,0.57f);
         }
         if (cracks >= 2) {
-            Streak(center + new Vector3(0.14f, 0.22f, 0f), -2.35f, 0.48f, 0.032f, Pearl, 0.92f);
-            Streak(center + new Vector3(-0.18f, -0.08f, 0f), 0.55f, 0.44f, 0.028f, Blue, 0.85f);
+            Split(-0.64f,0.35f,-0.27f,0.57f);
+            Split(-0.27f,0.57f,-0.28f,0.36f);
+            Split(-0.28f,0.36f,0.03f,0.57f);
+            Split(0.03f,0.57f,0.18f,0.11f);
         }
         if (cracks >= 3) {
-            // Stage 3: critically glowing fracture rays signaling 1 hit left!
-            float crit = 0.75f + 0.25f * Sin(clock * 14f);
-            Halo(center, 0.68f + 0.08f * crit, Pearl, 0.85f * crit, 1.25f);
-            for (int i = 0; i < 6; i++) {
-                float a = i * (PI / 3f) + 0.25f;
-                Streak(center, a, 0.62f * crit, 0.042f, Pearl, 0.95f * crit);
+            Split(0.23f,0.88f,-0.19f,1f);
+            Split(-0.19f,1f,-0.28f,1.36f);
+            float beat=0.5f+0.5f*Cos(clock*14f);
+            Glow(heart,1.36f,Ember,0.2f+0.40f*beat);
+            for(int i=0;i<6;i++) {
+                float a=i*PI/3f+0.22f;
+                Streak(heart+Dir(a)*0.73f,a,0.32f+beat*0.26f,0.055f,Pearl,0.6f+0.4f*beat);
             }
         }
+    }
 
-        if (hitFlash > 0.02f) {
-            Glow(center, 1.1f, Pearl, hitFlash * 0.75f);
-            Halo(center, 0.45f + (1f - hitFlash) * 0.9f, Pearl, hitFlash * 0.85f);
+    internal void DrawBossJar(Vector3 pos, float clock, int cracks, float hitFlash, float wobble) {
+        BeginFrame();
+        Glow(pos,1.05f,Ink,0.78f,0.22f);
+        DrawCracks(pos,wobble*0.10f,cracks,clock);
+        if(hitFlash>0.01f) Halo(pos+Vector3.up*0.75f,1.45f-hitFlash*0.65f,Pearl,hitFlash);
+        Submit();
+    }
+
+    internal void DrawGlassBurst(float t, Vector3 target) {
+        BeginFrame();
+        Vector3 center = Vector3.up*0.78f;
+        for(int i=0;i<12;i++) {
+            float u=Clamp01(t*1.45f-i*0.031f);
+            var p=Vector3.Lerp(center,target,u*u)+Vector3.up*(Sin(u*PI)*1.8f);
+            Glow(p,0.42f-i*0.023f,i==0?Pearl:Blue,(1f-u)*0.82f);
         }
         Submit();
     }
@@ -203,12 +214,19 @@ internal sealed partial class SoulFlare {
             }
         } else {
             int jars = Clamp(value, 1, 3);
+            _jarIcons ??= new SpriteRenderer[3];
+            for (int i=0; i<_jarIcons.Length; i++) {
+                if (!_jarIcons[i]) _jarIcons[i] = TrialOfRivals.CollectorGlass.Make(_light.Renderer, 0.14f);
+                if (_jarIcons[i]) _jarIcons[i].enabled = i < jars;
+            }
             float span = jars == 1 ? 0f : (jars == 2 ? 0.48f : 0.84f);
             for (int i = 0; i < jars; i++) {
                 float u = jars > 1 ? (i / (float)(jars - 1) - 0.5f) : 0f;
                 var jPos = tabletCenter + new Vector3(u * span, 0.04f, 0f);
-                Halo(jPos, 0.22f, dimmed ? Ink : Blue, alpha * 0.72f, 1.28f);
-                Glow(jPos, 0.14f, dimmed ? Blue : Pearl, alpha * 0.88f * pulse);
+                var icon = _jarIcons[i];
+                if (!icon) continue;
+                icon.transform.localPosition = jPos;
+                icon.color = new Color(1,1,1,alpha);
             }
         }
 

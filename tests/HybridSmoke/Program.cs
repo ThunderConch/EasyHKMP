@@ -3,6 +3,13 @@ using System;
 using EasyHKMP.HybridCoop.Core;
 
 using EasyHKMP.HybridCoop.Exploration;
+using Hkmp.Game.SkinSharing;
+
+Check(DuoAppearance.Matches(0, null, 0, null), "the default knight is exclusive");
+Check(!DuoAppearance.Matches(0, null, 237, "mask"), "default and Three Prongs can play together");
+Check(DuoAppearance.Matches(1, "same", 8, "same"), "same package at two local IDs is reserved");
+Check(!DuoAppearance.Matches(1, "one", 1, "two"), "different files can share a local ID");
+Check(DuoAppearance.Matches(237, null, 237, "mask"), "pending same-ID selection is reserved");
 
 var firstSeat = new BenchVisit { Scene = "White_Palace_01", Marker = "RestBench", X = 17, Y = 9 };
 var otherSeat = new BenchVisit { Scene = firstSeat.Scene, Marker = firstSeat.Marker, X = 38, Y = 9 };
@@ -107,6 +114,8 @@ Gameplay.Run(Check);
     Check(!jar.TrySpawn(22f, bossActive: true, 100f), "boss jar pauses while a boss is active");
     Check(jar.TrySpawn(22f, bossActive: false, 100f) && jar.HitsRemaining == 4,
         "boss jar spawns with 4 hits once timer elapses and no boss is active");
+    jar.TryRegisterHit(jar.JarId, 1, 22.60f, out bool duringBounce);
+    Check(!duringBounce && jar.HitsRemaining == 4, "jar rejects hits before settling");
     bool broke1 = jar.TryRegisterHit(jar.JarId, 1, 23.00f, out bool acc1);
     bool brokeSpam = jar.TryRegisterHit(jar.JarId, 1, 23.10f, out bool accSpam); // Same player < 0.25s
     Check(acc1 && !broke1 && !accSpam && !brokeSpam && jar.HitsRemaining == 3,
@@ -117,6 +126,12 @@ Gameplay.Run(Check);
     bool brokeSteal = jar.TryRegisterHit(jar.JarId, 2, 23.65f, out bool accSteal);
     Check(accSteal && brokeSteal && !jar.Active,
         "boss jar allows Player B to steal the 4th hit immediately after Player A's 3rd hit");
+    jar.TryRegisterHit(jar.JarId, 1, 23.90f, out bool afterBreak);
+    Check(!afterBreak, "one jar cannot award two transformations");
+    jar.ScheduleNext(24f, 1f);
+    jar.TrySpawn(25f, false, 100f);
+    jar.TryRegisterHit(jar.JarId, 2, 41f, out bool lateHit);
+    Check(!lateHit && jar.HitsRemaining == 4, "expired jar rejects a hit before the next update");
 
     // 3. 3-stock consumption and final finish detection
     var stocks = new EasyHKMP.HybridCoop.TrialOfRivals.TrialStockState();

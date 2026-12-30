@@ -47,7 +47,7 @@ internal sealed class MaskRattle : MonoBehaviour {
         if (last) {
             var charge = NativeFx.TryGetFocusChargeClip();
             if (charge) {
-                NativeFx.PlaySfx(charge, 0.72f, 1.06f);
+                NativeFx.PlayChargeCue(charge, 0.52f, 1.06f, 0.45f);
             } else {
                 _fallbackRise ??= Soul(false);
                 NativeFx.PlaySfx(_fallbackRise, 0.76f, 1f);

@@ -133,6 +133,7 @@ internal abstract class ServerManager : IServerManager {
     protected bool ShareSaves = true;
 
     internal bool IsHybridRoom { get; private protected set; }
+    private readonly object _skinLock = new();
 
     /// <summary>
     /// What players were already told about since the server started, so they are told once. See <see cref="OnUnlock"/>.
@@ -272,7 +273,7 @@ internal abstract class ServerManager : IServerManager {
         _skinRelay = new SkinRelay(
             id => _netServer.GetUpdateManagerForClient(id),
             hash => _playerData.Values.Where(player => player.SkinHash == hash).Select(player => player.Id),
-            () => ServerSettings.AllowSkins
+            () => IsHybridRoom || ServerSettings.AllowSkins
         );
 
         // Load the lists
@@ -650,7 +651,7 @@ internal abstract class ServerManager : IServerManager {
         var effectiveSettings = GetEffectiveServerSettings();
         _netServer.SetDataForAllClients(updateManager => { updateManager.UpdateServerSettings(effectiveSettings); });
 
-        if (!InternalServerSettings.AllowSkins) {
+        if (!effectiveSettings.AllowSkins) {
             // Players send their skin again when skins are allowed again
             foreach (var playerData in _playerData.Values) {
                 playerData.SkinId = 0;
@@ -673,6 +674,7 @@ internal abstract class ServerManager : IServerManager {
         if (!IsHybridRoom) return InternalServerSettings;
 
         var settings = InternalServerSettings.GetCopy();
+        settings.AllowSkins = true;
         settings.IsGeoShared = false;
         settings.IsPvpEnabled = false;
         settings.HasBossHealth = false;
@@ -768,6 +770,7 @@ internal abstract class ServerManager : IServerManager {
         }
 
         playerData.KnowsSkins = true;
+        if (IsHybridRoom) EchoSkin(playerData);
 
         foreach (var other in _playerData.Values.Where(other => other.Id != playerData.Id && other.SkinId != 0)) {
             _netServer.GetUpdateManagerForClient(playerData.Id)?.AddOtherPlayerSettingUpdateData(
@@ -1709,6 +1712,15 @@ internal abstract class ServerManager : IServerManager {
     /// <param name="reason">The reason if the skin could not be updated, otherwise null.</param>
     /// <returns>True if the player's skin was updated, false otherwise.</returns>
     private bool TryUpdatePlayerSkin(ushort id, byte skinId, string skinHash, out string reason) {
+        lock (_skinLock) return ApplySkin(id, skinId, skinHash, out reason);
+    }
+
+    private void EchoSkin(ServerPlayerData player) {
+        _netServer.GetUpdateManagerForClient(player.Id)?.AddPlayerSettingUpdateData(
+            skinId: player.SkinId, skinHash: player.SkinHash);
+    }
+
+    private bool ApplySkin(ushort id, byte skinId, string skinHash, out string reason) {
         if (!_playerData.TryGetValue(id, out var playerData)) {
             Logger.Warn($"Received PlayerSkinUpdate data, but player with ID {id} is not in mapping");
             
@@ -1718,13 +1730,29 @@ internal abstract class ServerManager : IServerManager {
         
         Logger.Info($"Received PlayerSkinUpdate data from ({id}, {playerData.Username}) for skin ID: {skinId}");
         
-        if (!ServerSettings.AllowSkins) {
+        if (!IsHybridRoom && !ServerSettings.AllowSkins) {
             Logger.Info("  Skins are not allowed, won't update skin");
             
             reason = "Unable to change skin";
             return false;
         }
 
+        if (IsHybridRoom) {
+            // Built-in IDs are shared. User file IDs are local, so compare their content hashes.
+            var builtIn = Client.Skin.BuiltInSkins.Skins.FirstOrDefault(s => s.Id == skinId);
+            skinHash = skinId == 0 ? null : builtIn?.Hash ?? skinHash;
+            if (skinId != 0 && skinHash == null) {
+                EchoSkin(playerData);
+                reason = "외형 파일을 확인 중입니다.";
+                return false;
+            }
+            if (_playerData.Values.Any(other => other.Id != id &&
+                SkinSharing.DuoAppearance.Matches(skinId, skinHash, other.SkinId, other.SkinHash))) {
+                EchoSkin(playerData);
+                reason = "동료가 이미 사용 중인 외형입니다.";
+                return false;
+            }
+        }
         if (playerData.SkinId == skinId && playerData.SkinHash == skinHash) {
             Logger.Info("  Skins is the same as current, won't update skin");
             
@@ -2061,7 +2089,15 @@ internal abstract class ServerManager : IServerManager {
         ) {
             GameVersion = clientInfo.GameVersion
         };
-        _playerData[netServerClient.Id] = playerData;
+        lock (_skinLock) {
+            // Reserve a different appearance before either client can enter a scene.
+            if (IsHybridRoom && _playerData.Values.Any(p => p.Id != playerData.Id && p.SkinId == 0)) {
+                var spare = Client.Skin.BuiltInSkins.Skins.First(s => s.Name == "Three Prongs");
+                playerData.SkinId = spare.Id;
+                playerData.SkinHash = spare.Hash;
+            }
+            _playerData[netServerClient.Id] = playerData;
+        }
         _sessionKeys[playerData.AuthKey] = true;
         
         try {

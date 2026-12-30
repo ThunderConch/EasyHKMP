@@ -245,7 +245,7 @@ internal class SkinPicker {
         var uiManager = UIManager.instance;
         var isShown = uiManager && uiManager.uiState == UIState.PAUSED &&
                       uiManager.menuState == MainMenuState.PAUSE_MENU && HeroController.instance;
-        var skin = isShown && CanUseSkins ? _skinClient.ChosenSkin : null;
+        var skin = isShown && CanUseSkins ? _skinClient.WornSkin : null;
 
         if (isShown != _isButtonShown) {
             _isButtonShown = isShown;
@@ -479,7 +479,7 @@ internal class SkinPicker {
     /// </summary>
     private void FindSkins() {
         _skins = new InstalledSkin[] { null }.Concat(_skinManager.Skins).ToList();
-        _position = Mathf.Max(0, _skins.IndexOf(_skinClient.ChosenSkin));
+        _position = Mathf.Max(0, _skins.IndexOf(_skinClient.WornSkin));
     }
 
     /// <summary>
@@ -626,6 +626,7 @@ internal class SkinPicker {
     private void OnSubmit() {
         switch (_row) {
             case Row.Wheel:
+                if (_skinClient.Reserved(SelectedSkin)) return;
                 _skinClient.Choose(SelectedSkin);
                 Close();
                 break;
@@ -739,6 +740,10 @@ internal class SkinPicker {
         if (preset == null) {
             SavePreset();
         } else if (TryFind(preset, out var index)) {
+            if (_skinClient.Reserved(_skins[index])) {
+                _view.SetMessage(CoopText.Pick("Your partner is wearing this.", "동료가 사용 중인 외형입니다."), true);
+                return;
+            }
             _skinClient.Choose(_skins[index]);
             Close();
         } else {
@@ -867,7 +872,9 @@ internal class SkinPicker {
         var details = $"{GetIndex(_position) + 1} / {count}";
         if (isSelectedFailed) {
             details += "  -  its Knight.png can't be read";
-        } else if (selectedSkin == _skinClient.ChosenSkin) {
+        } else if (_skinClient.Reserved(selectedSkin)) {
+            details += CoopText.Pick("  -  taken by partner", "  ·  동료가 사용 중");
+        } else if (selectedSkin == _skinClient.WornSkin) {
             details += CoopText.Pick("  -  you wear this one", "  ·  사용 중");
         }
 
