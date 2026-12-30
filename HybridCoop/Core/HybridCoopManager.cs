@@ -3,6 +3,7 @@ using EasyHKMP.HybridCoop.Revive;
 using EasyHKMP.HybridCoop.Exploration;
 using EasyHKMP.HybridCoop.BossInstance;
 using EasyHKMP.HybridCoop.Infra;
+using EasyHKMP.HybridCoop.TrialOfRivals;
 
 namespace EasyHKMP.HybridCoop.Core
 {
@@ -40,6 +41,9 @@ namespace EasyHKMP.HybridCoop.Core
         public CoopSaveManager SaveManager { get; private set; }
         public NpcVoteManager NpcVote { get; private set; }
         public NpcVoteToastUI NpcVoteUI { get; private set; }
+
+        // Part 5: Trial of Rivals (PvP Boss Brawl)
+        public TrialOfRivalsManager TrialOfRivals { get; private set; }
 
         public static HybridCoopManager Bootstrap(IHybridTransport transport, HostConfigSettings config = null)
         {
@@ -86,6 +90,8 @@ namespace EasyHKMP.HybridCoop.Core
             NpcVoteUI = gameObject.AddComponent<NpcVoteToastUI>();
             NpcVote = gameObject.AddComponent<NpcVoteManager>();
             NpcVote.Initialize(Transport, Router, NpcVoteUI, Config);
+            TrialOfRivals = gameObject.AddComponent<TrialOfRivalsManager>();
+            TrialOfRivals.Initialize(Transport, Router);
 #if DEBUG
             gameObject.AddComponent<Testing.VisualShowcase>();
 #endif

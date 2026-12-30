@@ -66,6 +66,8 @@ namespace EasyHKMP.HybridCoop.Exploration
 
         private bool OnCanBuy(On.ShopMenuStock.orig_CanBuy orig, ShopMenuStock self, int itemNum)
         {
+            if (EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession)
+                return orig(self, itemNum);
             if (_transport.IsConnected && self.stockInv != null && itemNum >= 0 && itemNum < self.stockInv.Length
                 && self.stockInv[itemNum])
             {
@@ -277,7 +279,8 @@ namespace EasyHKMP.HybridCoop.Exploration
             public override void OnEnter()
             {
                 string key = Fsm.Variables.FindFsmString("PD Bool Name")?.Value;
-                _passthrough = !Owner._transport.IsConnected || !ItemFlagSyncManager.IsShopStockKey(key);
+                _passthrough = EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession
+                    || !Owner._transport.IsConnected || !ItemFlagSyncManager.IsShopStockKey(key);
                 _purchase = _passthrough ? null : Owner.RequestShopPurchase(key);
             }
 

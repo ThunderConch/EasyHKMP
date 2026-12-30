@@ -19,7 +19,7 @@ namespace EasyHKMP.HybridCoop;
 
 internal sealed class EasyHKMPTransportAdapter : IHybridTransport {
     private const string AddonName = "HybridCoop";
-    private const string ProtocolVersion = "shade-6";
+    private const string ProtocolVersion = "trial-8";
     private const int MaxPayloadLength = 2048;
 
     private readonly HybridClientAddon _addon;
@@ -102,7 +102,7 @@ internal sealed class EasyHKMPTransportAdapter : IHybridTransport {
     }
 
     internal static bool IsHybridPacket(byte type) =>
-        Enum.IsDefined(typeof(HybridPacketId), (HybridPacketId)type);
+        HybridPacketRouter.IsAllowedPacketType(type);
 
     private enum AddonPacketId : byte { RequestSession, Session, Reliable, Unreliable }
 

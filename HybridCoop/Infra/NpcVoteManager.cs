@@ -103,6 +103,11 @@ namespace EasyHKMP.HybridCoop.Infra
         private void OnFsmEvent(On.HutongGames.PlayMaker.Fsm.orig_ProcessEvent orig, Fsm fsm,
             FsmEvent fsmEvent, FsmEventData eventData)
         {
+            if (EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession)
+            {
+                orig(fsm, fsmEvent, eventData);
+                return;
+            }
             string branch = _transport.IsConnected && fsmEvent != null ? IdentifyBranch(fsm, fsmEvent.Name) : null;
             if (branch == null || _decisions.Contains(branch) || _localPermits.ContainsKey(branch))
             {
@@ -207,6 +212,8 @@ namespace EasyHKMP.HybridCoop.Infra
 
         private void HandleVotePacket(ushort senderId, byte[] payload)
         {
+            if (EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession)
+                return;
             if (!_transport.IsConnected || senderId != _transport.PartnerPlayerId)
                 return;
             using (var stream = new MemoryStream(payload))

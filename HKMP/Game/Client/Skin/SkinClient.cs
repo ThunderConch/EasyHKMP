@@ -67,6 +67,9 @@ internal class SkinClient {
     /// Function to get the hashes of the skins of the other players.
     /// </summary>
     private readonly Func<IEnumerable<string>> _getUsedHashes;
+    private readonly Func<InstalledSkin, bool> _reserved;
+    internal bool Reserved(InstalledSkin skin) => IsActive && _reserved(skin);
+    internal InstalledSkin WornSkin => IsActive ? _skinManager.LocalSkin : ChosenSkin;
 
     /// <summary>
     /// The skins that are being received. Only the first one is asked for.
@@ -124,6 +127,7 @@ internal class SkinClient {
     /// The ID of the own skin that the server knows.
     /// </summary>
     private byte _knownId;
+    private bool _pendingHash;
 
     /// <summary>
     /// The hash of the own skin that the server knows.
@@ -165,13 +169,15 @@ internal class SkinClient {
         SkinManager skinManager,
         ModSettings modSettings,
         Func<bool> areSkinsAllowed,
-        Func<IEnumerable<string>> getUsedHashes
+        Func<IEnumerable<string>> getUsedHashes,
+        Func<InstalledSkin, bool> reserved
     ) {
         _netClient = netClient;
         _skinManager = skinManager;
         _modSettings = modSettings;
         _areSkinsAllowed = areSkinsAllowed;
         _getUsedHashes = getUsedHashes;
+        _reserved = reserved;
     }
 
     /// <summary>
@@ -181,7 +187,14 @@ internal class SkinClient {
         try {
             _skinManager.MissingEvent += hash => OnMissing(hash, null);
             _skinManager.SpellsMissingEvent += OnMissing;
-            _skinManager.HashedEvent += SendHash;
+            _skinManager.HashedEvent += () => {
+                if (_pendingHash) {
+                    _pendingHash = false;
+                    if (ChosenSkin?.Hash != null) UseChosenSkin();
+                } else {
+                    SendHash();
+                }
+            };
             _skinManager.ReloadedEvent += UseChosenSkin;
             MonoBehaviourUtil.Instance.OnUpdateEvent += OnUpdate;
 
@@ -197,6 +210,7 @@ internal class SkinClient {
     /// <param name="skin">The skin, or null for the default skin.</param>
     /// <param name="delay">The time in milliseconds after which the others see it, unless another one is chosen.</param>
     public void Choose(InstalledSkin skin, int delay = 0) {
+        if (Reserved(skin)) return;
         _modSettings.Skin = skin?.Name;
         if (skin != null && delay == 0 && IsActive) {
             _skinManager.Preload(skin.Files);
@@ -214,9 +228,18 @@ internal class SkinClient {
         var id = skin?.Id ?? 0;
 
         if (!IsActive) {
+            _pendingHash = false;
             _skinManager.UpdateLocalPlayerSkin(_netClient.IsConnected ? (byte) 0 : id);
             return;
         }
+
+        if (skin != null && skin.Hash == null) {
+            // Wait for background hashing to finish before transmitting so Hybrid rooms never
+            // reject an unhashed skin or spam chat.
+            _pendingHash = true;
+            return;
+        }
+        _pendingHash = false;
 
         // If the hash is not known yet, it is sent later
         if (id != _knownId || skin?.Hash != null && skin.Hash != _knownHash) {
@@ -228,6 +251,7 @@ internal class SkinClient {
     /// Forget everything about the current game. Called when the player left it or skins are no longer allowed.
     /// </summary>
     public void Clear() {
+        _pendingHash = false;
         _downloads.Clear();
         _storing.Clear();
         _attempts.Clear();
@@ -251,7 +275,7 @@ internal class SkinClient {
     /// </summary>
     private void SendHash() {
         var hash = _skinManager.LocalSkin?.Hash;
-        if (IsActive && _knownId != 0 && hash != _knownHash) {
+        if (IsActive && _knownId != 0 && hash != null && hash != _knownHash) {
             _netClient.UpdateManager.AddPlayerSettingUpdate(skinId: _knownId, skinHash: hash);
         }
     }

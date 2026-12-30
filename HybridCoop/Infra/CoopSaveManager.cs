@@ -66,7 +66,10 @@ namespace EasyHKMP.HybridCoop.Infra
         private bool _sendProgressWhenReady;
         private bool _selectingDedicatedProfile;
         private bool _playingDedicatedProfile;
+        private uint _trialSaveEpoch;
         private Hook _modSettingsPathHook;
+
+        internal void BumpTrialSaveEpoch() => _trialSaveEpoch++;
 
         internal readonly Dictionary<string, BenchVisit> Benches = new(StringComparer.Ordinal);
 
@@ -158,6 +161,8 @@ namespace EasyHKMP.HybridCoop.Infra
 
         private void OnRoomConnect()
         {
+            if (EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession)
+                return;
             if (!_adapter.ClientManager.IsHybridRoom)
                 return;
 
@@ -169,6 +174,8 @@ namespace EasyHKMP.HybridCoop.Infra
 
         private void OnPartnerConnected(ushort partnerId)
         {
+            if (EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession)
+                return;
             if (_adapter.ClientManager.IsHybridRoom)
             {
                 OnRoomConnect();
@@ -178,6 +185,8 @@ namespace EasyHKMP.HybridCoop.Infra
 
         private void OnHeroUpdate()
         {
+            if (EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession)
+                return;
             if (!_sendProgressWhenReady && _resumePosition == null)
                 return;
             var game = GameManager.instance;
@@ -269,6 +278,8 @@ namespace EasyHKMP.HybridCoop.Infra
 
         private void OnLoadGame(int slotId)
         {
+            if (EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession)
+                return;
             if (UsesDedicatedProfiles || _protectVanillaSave || _adapter?.ClientManager.IsHybridRoom == true)
             {
                 _protectVanillaSave = true;
@@ -285,12 +296,30 @@ namespace EasyHKMP.HybridCoop.Infra
                 return;
             }
 
+            if (EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession)
+                return;
+
             var game = GameManager.instance;
             if ((UsesDedicatedProfiles || _protectVanillaSave || _adapter?.ClientManager.IsHybridRoom == true) &&
                 _protectedSlot == 0 && game && game.IsGameplayScene())
             {
                 _protectVanillaSave = true;
                 LoadSnapshot(game.profileID);
+            }
+        }
+
+        /// <summary>
+        /// Ensures ending a solo-signpost Trial-Only session leaves zero residual co-op save interception
+        /// on the player's vanilla solo save slot.
+        /// </summary>
+        internal void ClearTrialOnlySaveProtection()
+        {
+            if (!UsesDedicatedProfiles)
+            {
+                _protectVanillaSave = false;
+                _protectedSlot = 0;
+                _sendProgressWhenReady = false;
+                _resumePosition = null;
             }
         }
 
@@ -315,12 +344,30 @@ namespace EasyHKMP.HybridCoop.Infra
         private void OnSaveGame(On.GameManager.orig_SaveGame_int_Action1 orig, GameManager game,
             int slotId, Action<bool> callback)
         {
+            // Never persist temporary standardized Trial of Rivals loadout onto any save file.
+            if (HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive == true)
+            {
+                if (callback != null)
+                    MonoBehaviourUtil.Instance.StartCoroutine(CompleteSave(callback, false));
+                return;
+            }
+
+            // Solo-signpost Trial-Only session: leave the solo save strictly untouched by co-op snapshots.
+            if (EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession)
+            {
+                orig(game, slotId, callback);
+                return;
+            }
+
             if (UsesDedicatedProfiles)
             {
+                uint saveEpoch = _trialSaveEpoch;
                 var bossSummon = HybridCoopManager.Instance?.BossSummon;
                 void SaveNative() => orig(game, slotId, saved =>
                 {
-                    if (saved)
+                    // Guard against delayed async save callbacks arriving after Trial standardized loadout activated.
+                    if (saved && saveEpoch == _trialSaveEpoch &&
+                        HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive != true)
                     {
                         Logger.Log($"[HybridCoop] Saved dedicated co-op slot {slotId}.");
                         SaveSnapshot(slotId, true);
@@ -347,6 +394,8 @@ namespace EasyHKMP.HybridCoop.Infra
 
         internal void RecordBench(BenchVisit visit)
         {
+            if (HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive == true ||
+                EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession) return;
             if (!HasLoadedSlot || Benches.ContainsKey(visit.Key)) return;
             Benches.Add(visit.Key, visit);
             // The native bench save can complete before PlayerData.atBench becomes true.
@@ -355,6 +404,8 @@ namespace EasyHKMP.HybridCoop.Infra
 
         private bool SaveSnapshot(int slotId, bool dedicated)
         {
+            if (HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive == true ||
+                EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession) return false;
             if (slotId <= 0 || PlayerData.instance == null) return false;
             try
             {
@@ -376,6 +427,7 @@ namespace EasyHKMP.HybridCoop.Infra
 
         private void WriteSnapshot(int slotId, bool dedicated)
         {
+            if (HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive == true) return;
             string path = GetCoopSavePath(slotId, dedicated);
             var save = _protectedSlot == slotId && _snapshot != null ? _snapshot :
                 ReadSnapshot(path) ?? new HybridCoopSaveFile { SlotId = slotId };
@@ -439,6 +491,8 @@ namespace EasyHKMP.HybridCoop.Infra
 
         private void LoadSnapshot(int slotId)
         {
+            if (EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession)
+                return;
             var player = PlayerData.instance;
             if (slotId <= 0 || _protectedSlot == slotId || player == null)
                 return;

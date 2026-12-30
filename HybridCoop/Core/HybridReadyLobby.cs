@@ -17,6 +17,7 @@ internal sealed class HybridReadyLobby : IDisposable {
 
     internal bool IsOpen { get; private set; }
     internal bool IsHosting { get; private set; }
+    internal bool AutoStartWhenPartnerReady { get; set; }
     internal bool LocalReady => _enterGame != null;
     internal bool PartnerPresent => _transport.IsConnected;
     internal bool PartnerReady { get; private set; }
@@ -55,6 +56,7 @@ internal sealed class HybridReadyLobby : IDisposable {
     internal void Reset() {
         IsOpen = false;
         IsHosting = false;
+        AutoStartWhenPartnerReady = false;
         PartnerReady = false;
         _hostInGame = false;
         _enterGame = null;
@@ -85,6 +87,9 @@ internal sealed class HybridReadyLobby : IDisposable {
             } else if (IsOpen && !PartnerReady) {
                 PartnerReady = true;
                 Changed?.Invoke();
+                if (AutoStartWhenPartnerReady && CanStart) {
+                    TryStartGame();
+                }
             }
         } else if (payload[0] == StartGame && IsOpen && !IsHosting && !_transport.IsHost && LocalReady) {
             EnterGame();

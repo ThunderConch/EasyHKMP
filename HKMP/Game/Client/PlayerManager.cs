@@ -93,11 +93,15 @@ internal class PlayerManager {
     /// </summary>
     private readonly Dictionary<ushort, GameObject> _activePlayers;
 
+    private readonly Func<bool> _isHybridRoom;
+
     public PlayerManager(
         ServerSettings serverSettings,
         ModSettings modSettings,
-        Dictionary<ushort, ClientPlayerData> playerData
+        Dictionary<ushort, ClientPlayerData> playerData,
+        Func<bool> isHybridRoom
     ) {
+        _isHybridRoom = isHybridRoom;
         _serverSettings = serverSettings;
         _modSettings = modSettings;
 
@@ -669,6 +673,7 @@ internal class PlayerManager {
             Logger.Debug($"Received PlayerSkinUpdate for local player: {skinId}");
             
             _skinManager.UpdateLocalPlayerSkin(skinId);
+            if (_isHybridRoom()) UpdateShownSkins();
             return;
         }
         
@@ -699,6 +704,15 @@ internal class PlayerManager {
     private string GetShownSkin(string skinHash) {
         if (skinHash == null || !_serverSettings.AllowSkins || _modSettings.FriendSkins == FriendSkins.Off) {
             return null;
+        }
+
+        // When FriendSkins == BuiltIn hides custom remote files in a Hybrid room, show a built-in
+        // mask (Three Prongs) if the local player wears default so the two knights stay distinct.
+        if (_isHybridRoom() && _skinManager.LocalSkin == null && _modSettings.FriendSkins != FriendSkins.All) {
+            var builtIn = BuiltInSkins.Skins.FirstOrDefault(s => s.Hash == skinHash);
+            if (builtIn != null) return builtIn.Hash;
+            var fallback = BuiltInSkins.Skins.FirstOrDefault(s => s.Name == "Three Prongs") ?? BuiltInSkins.Skins.FirstOrDefault();
+            return fallback?.Hash;
         }
 
         return _modSettings.FriendSkins == FriendSkins.All || BuiltInSkins.Skins.Any(skin => skin.Hash == skinHash)

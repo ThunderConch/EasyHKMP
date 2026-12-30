@@ -3,6 +3,13 @@ using System;
 using EasyHKMP.HybridCoop.Core;
 
 using EasyHKMP.HybridCoop.Exploration;
+using Hkmp.Game.SkinSharing;
+
+Check(DuoAppearance.Matches(0, null, 0, null), "the default knight is exclusive");
+Check(!DuoAppearance.Matches(0, null, 237, "mask"), "default and Three Prongs can play together");
+Check(DuoAppearance.Matches(1, "same", 8, "same"), "same package at two local IDs is reserved");
+Check(!DuoAppearance.Matches(1, "one", 1, "two"), "different files can share a local ID");
+Check(DuoAppearance.Matches(237, null, 237, "mask"), "pending same-ID selection is reserved");
 
 var firstSeat = new BenchVisit { Scene = "White_Palace_01", Marker = "RestBench", X = 17, Y = 9 };
 var otherSeat = new BenchVisit { Scene = firstSeat.Scene, Marker = firstSeat.Marker, X = 38, Y = 9 };
@@ -75,6 +82,142 @@ guestLobby.SetReady(() => guestEntries++);
 guestLobby.Tick(6f);
 Check(hostEntries == 1 && guestEntries == 2, "a reconnecting guest can enter the active host game");
 Gameplay.Run(Check);
+
+// Trial of Rivals Phase 1 pure-C# deterministic state machine tests
+{
+    // 1. 2-float leaky bucket (0.14s hold) 40% single-cast burst cap + Quick Slash unclipped drain
+    var bucket = new EasyHKMP.HybridCoop.TrialOfRivals.TrialArmorBucket();
+    bucket.Reset(136); // Pure Nail 21 * 6.5 (Hornet) -> 40% cap = 54.4 -> 54 max per burst
+    int t1 = bucket.ApplyDamage(30, 1.00f);
+    int t2 = bucket.ApplyDamage(30, 1.04f);
+    int t3 = bucket.ApplyDamage(30, 1.08f);
+    int t4 = bucket.ApplyDamage(30, 1.12f); // Abyss Shriek 4-hit burst within 0.14s
+    Check(t1 + t2 + t3 + t4 == 54 && bucket.CurrentHp == 82,
+        "boss armor leaky bucket caps a 120-dmg Abyss Shriek burst at 40% (54 dmg)");
+    int later = bucket.ApplyDamage(32, 1.50f); // After 0.14s hold + drain
+    Check(later == 32 && bucket.CurrentHp == 50,
+        "boss armor leaky bucket drains cleanly after 0.14s hold for follow-up hits");
+
+    // Quick Slash + Unbreakable Strength (32 dmg every 0.25s) must never be clipped
+    var qsBucket = new EasyHKMP.HybridCoop.TrialOfRivals.TrialArmorBucket();
+    qsBucket.Reset(136);
+    int q1 = qsBucket.ApplyDamage(32, 1.00f);
+    int q2 = qsBucket.ApplyDamage(32, 1.25f);
+    int q3 = qsBucket.ApplyDamage(32, 1.50f);
+    int q4 = qsBucket.ApplyDamage(32, 1.75f);
+    Check(q1 == 32 && q2 == 32 && q3 == 32 && q4 == 32 && qsBucket.CurrentHp == 8,
+        "Quick Slash + Strength (32 dmg / 0.25s) is never clipped by leaky bucket");
+
+    // 2. Host-authoritative 4-hit Boss Soul Glass Jar with per-player cooldown & steal support
+    var jar = new EasyHKMP.HybridCoop.TrialOfRivals.TrialJarState();
+    jar.ScheduleNext(0f, 20f);
+    Check(!jar.TrySpawn(22f, bossActive: true, 100f), "boss jar pauses while a boss is active");
+    Check(jar.TrySpawn(22f, bossActive: false, 100f) && jar.HitsRemaining == 4,
+        "boss jar spawns with 4 hits once timer elapses and no boss is active");
+    jar.TryRegisterHit(jar.JarId, 1, 22.60f, out bool duringBounce);
+    Check(!duringBounce && jar.HitsRemaining == 4, "jar rejects hits before settling");
+    bool broke1 = jar.TryRegisterHit(jar.JarId, 1, 23.00f, out bool acc1);
+    bool brokeSpam = jar.TryRegisterHit(jar.JarId, 1, 23.10f, out bool accSpam); // Same player < 0.25s
+    Check(acc1 && !broke1 && !accSpam && !brokeSpam && jar.HitsRemaining == 3,
+        "boss jar enforces 0.25s hit cooldown per player against multi-hit spam");
+    jar.TryRegisterHit(jar.JarId, 1, 23.30f, out _);
+    jar.TryRegisterHit(jar.JarId, 1, 23.60f, out _);
+    // Player 2 steals 4th hit just 0.05s after Player 1's 3rd hit -> must succeed!
+    bool brokeSteal = jar.TryRegisterHit(jar.JarId, 2, 23.65f, out bool accSteal);
+    Check(accSteal && brokeSteal && !jar.Active,
+        "boss jar allows Player B to steal the 4th hit immediately after Player A's 3rd hit");
+    jar.TryRegisterHit(jar.JarId, 1, 23.90f, out bool afterBreak);
+    Check(!afterBreak, "one jar cannot award two transformations");
+    jar.ScheduleNext(24f, 1f);
+    jar.TrySpawn(25f, false, 100f);
+    jar.TryRegisterHit(jar.JarId, 2, 41f, out bool lateHit);
+    Check(!lateHit && jar.HitsRemaining == 4, "expired jar rejects a hit before the next update");
+
+    // 3. 3-stock consumption and final finish detection
+    var stocks = new EasyHKMP.HybridCoop.TrialOfRivals.TrialStockState();
+    stocks.Reset(3);
+    Check(stocks.ConsumeLocalStock() && stocks.LocalStocks == 2, "first stock loss triggers refill");
+    Check(stocks.ConsumeLocalStock() && stocks.LocalStocks == 1, "second stock loss triggers refill");
+    Check(!stocks.ConsumeLocalStock() && stocks.LocalStocks == 0, "final stock loss triggers match finish");
+
+    // 4. TrialMatchConfig diegetic rules: stocks 3<->5, 3-tier jar intervals, 64-bit boss bitmask & Pure Knight mode
+    var cfg = new EasyHKMP.HybridCoop.TrialOfRivals.TrialMatchConfig();
+    ulong allThree = EasyHKMP.HybridCoop.TrialOfRivals.TrialMatchConfig.BitFor(EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind.Hornet)
+                   | EasyHKMP.HybridCoop.TrialOfRivals.TrialMatchConfig.BitFor(EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind.FalseKnight)
+                   | EasyHKMP.HybridCoop.TrialOfRivals.TrialMatchConfig.BitFor(EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind.Grimm);
+    cfg.Reset(allThree);
+    Check(cfg.MaxStocks == 3 && cfg.JarFrequencyTier == 1 && !cfg.IsPureKnightMode,
+        "TrialMatchConfig defaults to 3 stocks, default jar frequency, all bosses enabled");
+
+    // Verify 64-bit boss bitmask supports > 32 bosses (e.g. boss ID 42)
+    ulong highBossMask = 1UL << 42;
+    cfg.ApplySync(3, 1, highBossMask);
+    Check(!cfg.IsPureKnightMode && cfg.PickRandomEnabledBoss(0) == (EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind)42,
+        "TrialMatchConfig 64-bit mask supports boss IDs above 31 (40+ boss roster)");
+    cfg.Reset(allThree);
+
+    cfg.ApplyToggle(EasyHKMP.HybridCoop.TrialOfRivals.TrialConfigTarget.Stocks, 0, allThree);
+    Check(cfg.MaxStocks == 5, "stocks lever toggles 3 -> 5");
+    cfg.ApplyToggle(EasyHKMP.HybridCoop.TrialOfRivals.TrialConfigTarget.Stocks, 0, allThree);
+    Check(cfg.MaxStocks == 3, "stocks lever toggles 5 -> 3");
+
+    Check(cfg.GetJarInterval() == (20f, 25f), "jar tier 1 returns default 20-25s");
+    cfg.ApplyToggle(EasyHKMP.HybridCoop.TrialOfRivals.TrialConfigTarget.JarFrequency, 0, allThree);
+    Check(cfg.JarFrequencyTier == 2 && cfg.GetJarInterval() == (10f, 12f), "jar tier 2 returns mayhem 10-12s");
+    cfg.ApplyToggle(EasyHKMP.HybridCoop.TrialOfRivals.TrialConfigTarget.JarFrequency, 0, allThree);
+    Check(cfg.JarFrequencyTier == 0 && cfg.GetJarInterval() == (35f, 40f), "jar tier 0 returns rare 35-40s");
+
+    // Disable Hornet & Grimm, leaving only FalseKnight enabled
+    cfg.ApplyToggle(EasyHKMP.HybridCoop.TrialOfRivals.TrialConfigTarget.BossBit,
+        (byte)EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind.Hornet, allThree);
+    cfg.ApplyToggle(EasyHKMP.HybridCoop.TrialOfRivals.TrialConfigTarget.BossBit,
+        (byte)EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind.Grimm, allThree);
+    Check(!cfg.IsPureKnightMode &&
+          cfg.PickRandomEnabledBoss(0) == EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind.FalseKnight &&
+          cfg.PickRandomEnabledBoss(7) == EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind.FalseKnight,
+        "PickRandomEnabledBoss returns only enabled bosses");
+
+    // Turn off remaining boss -> Pure Knight mode skips jar spawn completely
+    cfg.ApplyToggle(EasyHKMP.HybridCoop.TrialOfRivals.TrialConfigTarget.BossBit,
+        (byte)EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind.FalseKnight, allThree);
+    var pureJar = new EasyHKMP.HybridCoop.TrialOfRivals.TrialJarState();
+    pureJar.ScheduleNext(0f, 10f);
+    Check(cfg.IsPureKnightMode &&
+          cfg.PickRandomEnabledBoss(0) == EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind.None &&
+          !pureJar.TrySpawn(50f, bossActive: false, 100f, pureKnightMode: cfg.IsPureKnightMode),
+        "all bosses OFF activates Pure Knight mode and suppresses boss jar spawns");
+
+    // 5. Jar 15s despawn timer counts from landing (0.67s drop+bounce + 15.0s)
+    var timerJar = new EasyHKMP.HybridCoop.TrialOfRivals.TrialJarState();
+    timerJar.ScheduleNext(0f, 5f);
+    Check(timerJar.TrySpawn(10f, bossActive: false, 100f), "timer jar spawns at t=10");
+    Check(!timerJar.CheckExpired(25.2f, 20f), "jar does not expire before 15s post-landing");
+    Check(timerJar.CheckExpired(25.7f, 20f) && !timerJar.Active, "jar expires cleanly 15s after landing");
+
+    // 6. All HybridPacketId values (including TrialOfRivals = 208) pass the shared production transport filter
+    var (pHost, pGuest) = Peer.Pair();
+    pHost.Link(pGuest);
+    var rHost = new HybridPacketRouter(pHost);
+    var rGuest = new HybridPacketRouter(pGuest);
+    int receivedIds = 0;
+    foreach (HybridPacketId pid in Enum.GetValues(typeof(HybridPacketId))) {
+        Check(HybridPacketRouter.IsAllowedPacketType((byte)pid),
+            $"HybridPacketRouter.IsAllowedPacketType accepts {pid} ({(byte)pid})");
+        rGuest.RegisterHandler(pid, (sender, data) => {
+            if (sender == 0 && data.Length == 1 && data[0] == (byte)pid) receivedIds++;
+        });
+        rHost.SendReliable(pid, new byte[] { (byte)pid });
+    }
+    Check(receivedIds == Enum.GetValues(typeof(HybridPacketId)).Length,
+        "every HybridPacketId including TrialOfRivals (208) passes production transport filter end-to-end");
+
+    // Verify unallocated IDs are rejected by the exact same shared production filter
+    bool leakedUnallocated = false;
+    pGuest.OnPacketReceived += (rawType, _, _) => { if (rawType == 209) leakedUnallocated = true; };
+    pHost.SendReliable(209, new byte[] { 1 });
+    Check(!HybridPacketRouter.IsAllowedPacketType(209) && !leakedUnallocated,
+        "unallocated packet ID (209) is dropped by shared transport filter");
+}
 
 // 4-stage Boss Aggro Evaluator deterministic unit tests
 {
@@ -200,6 +343,20 @@ Gameplay.Run(Check);
     Check(VfxMath.AwakeningVignetteAlpha(1.3f) > 0.99f, "vfx AwakeningOverlay outer edge darkens smoothly");
     Check(VfxMath.SoulAscendFade(0f) > 0.99f && VfxMath.SoulAscendFade(0.5f) > 0.99f && VfxMath.SoulAscendFade(1f) < 0.001f,
         "vfx SoulAscend starts fully opaque (1.0) and fades cleanly to 0");
+
+    // TrialStockHud diamond mask alpha checks (regression test against Unity Mathf.SmoothStep square-patch bug)
+    Check(EasyHKMP.HybridCoop.TrialOfRivals.TrialDiamondMask.EvaluateAlpha(0f, 0f, filled: true) > 0.99f,
+        "trial diamond filled: center is fully opaque");
+    Check(EasyHKMP.HybridCoop.TrialOfRivals.TrialDiamondMask.EvaluateAlpha(1f, 1f, filled: true) < 0.001f,
+        "trial diamond filled: square corner is completely transparent (no square patch)");
+    Check(EasyHKMP.HybridCoop.TrialOfRivals.TrialDiamondMask.EvaluateAlpha(0.6f, 0.5f, filled: true) < 0.001f,
+        "trial diamond filled: outside diamond edge (d=1.1) is completely transparent");
+    Check(EasyHKMP.HybridCoop.TrialOfRivals.TrialDiamondMask.EvaluateAlpha(0f, 0f, filled: false) < 0.001f,
+        "trial diamond hollow: center is completely transparent");
+    Check(EasyHKMP.HybridCoop.TrialOfRivals.TrialDiamondMask.EvaluateAlpha(0.75f, 0f, filled: false) > 0.99f,
+        "trial diamond hollow: border ring is opaque");
+    Check(EasyHKMP.HybridCoop.TrialOfRivals.TrialDiamondMask.EvaluateAlpha(1f, 1f, filled: false) < 0.001f,
+        "trial diamond hollow: square corner is completely transparent");
 }
 
 static void Check(bool condition, string name) {
@@ -226,6 +383,8 @@ sealed class Peer(bool isHost, ushort id) : IHybridTransport {
     }
     public void SendReliable(byte type, byte[] payload) {
         if (DropOne) { DropOne = false; return; }
+        // Mirror EasyHKMPTransportAdapter.IsHybridPacket by calling the exact shared production filter.
+        if (!HybridPacketRouter.IsAllowedPacketType(type)) return;
         _peer?.OnPacketReceived?.Invoke(type, id, (byte[])payload.Clone());
     }
     public void SendUnreliable(byte type, byte[] payload) => SendReliable(type, payload);

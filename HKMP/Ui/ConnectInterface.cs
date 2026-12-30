@@ -123,10 +123,12 @@ internal class ConnectInterface {
 
     private readonly ComponentGroup _homePage;
     private readonly ComponentGroup _hostPage;
+    private readonly ComponentGroup _trialPage;
     private readonly ComponentGroup _lobbyPage;
     private readonly ComponentGroup _friendsPage;
     private readonly ComponentGroup _codePage;
     private readonly ComponentGroup _directPage;
+    private bool _inTrialMenuFlow;
 
     private IInputComponent _usernameInput;
     private IInputComponent _codeInput;
@@ -135,6 +137,8 @@ internal class ConnectInterface {
 
     private ComponentGroup _updateGroup;
     private ButtonComponent _updateButton;
+    private ComponentGroup _trialGroup;
+    private bool _trialShown;
 
     private ButtonComponent _savesButton;
     private ButtonComponent _enemiesButton;
@@ -259,6 +263,7 @@ internal class ConnectInterface {
 
         _homePage = new ComponentGroup(true, connectGroup);
         _hostPage = new ComponentGroup(false, connectGroup);
+        _trialPage = new ComponentGroup(false, connectGroup);
         _lobbyPage = new ComponentGroup(false, connectGroup);
         _friendsPage = new ComponentGroup(false, connectGroup);
         _codePage = new ComponentGroup(false, connectGroup);
@@ -266,6 +271,7 @@ internal class ConnectInterface {
 
         CreateHomePage();
         CreateHostPage();
+        CreateTrialPage();
         CreateLobbyPage();
         CreateFriendsPage();
         CreateCodePage();
@@ -368,6 +374,10 @@ internal class ConnectInterface {
     /// Go back to the first page, for when the menu opens.
     /// </summary>
     public void ShowHomePage() {
+        _inTrialMenuFlow = false;
+        if (!EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession) {
+            EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.PendingMenuLaunch = false;
+        }
         HideOldJoinText();
         ShowPage(_homePage);
     }
@@ -401,6 +411,15 @@ internal class ConnectInterface {
             return false;
         }
 
+        if (_inTrialMenuFlow && _currentPage != _trialPage) {
+            OpenPage(_trialPage);
+            return true;
+        }
+
+        _inTrialMenuFlow = false;
+        if (!EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession) {
+            EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.PendingMenuLaunch = false;
+        }
         OpenPage(_homePage);
         return true;
     }
@@ -422,7 +441,7 @@ internal class ConnectInterface {
 
         var previousPage = _currentPage;
 
-        foreach (var otherPage in new[] { _homePage, _hostPage, _lobbyPage, _friendsPage, _codePage, _directPage }) {
+        foreach (var otherPage in new[] { _homePage, _hostPage, _trialPage, _lobbyPage, _friendsPage, _codePage, _directPage }) {
             if (otherPage != page) {
                 otherPage.SetActive(false);
             }
@@ -430,6 +449,10 @@ internal class ConnectInterface {
 
         page.SetActive(true);
         _currentPage = page;
+
+        if (page == _homePage) {
+            RefreshTrialUnlockButton();
+        }
 
         if (page == _hostPage) {
             UpdateSaveMode();
@@ -500,10 +523,69 @@ internal class ConnectInterface {
 
         _pageBottoms[_homePage] = y;
 
+        // Dynamically shown as soon as Room_Colosseum_01 has been reached (no game restart needed).
+        _trialGroup = new ComponentGroup(false, _homePage);
+        float trialY = y - Spacing;
+        var trialBtn = CreateButtonComponent(_trialGroup, trialY, InnerWidth,
+            CoopText.Pick("Trial of Rivals", "결투의 시련"),
+            OnTrialOfRivalsPressed);
+        trialBtn.SetTextColor(PanelStyle.PositiveColor);
+        _pageButtons[_trialPage] = trialBtn;
+
         _updateGroup = new ComponentGroup(false, _homePage);
-        y = CreateLine(_updateGroup, y);
-        _updateButton = CreateButtonComponent(_updateGroup, y, InnerWidth, "", OnUpdatePressed);
+        float updateY = CreateLine(_updateGroup, trialY - ButtonComponent.DefaultHeight - Spacing);
+        _updateButton = CreateButtonComponent(_updateGroup, updateY, InnerWidth, "", OnUpdatePressed);
         _updateButton.SetTextColor(PanelStyle.PositiveColor);
+
+        RefreshTrialUnlockButton();
+    }
+
+    private void RefreshTrialUnlockButton() {
+        if (_trialShown || _trialGroup == null || !EasyHKMP.HybridCoop.TrialOfRivals.TrialUnlockStore.IsUnlocked) {
+            return;
+        }
+        _trialShown = true;
+        _trialGroup.SetActive(true);
+        _pageBottoms[_homePage] -= ButtonComponent.DefaultHeight + Spacing;
+    }
+
+    private void CreateTrialPage() {
+        var y = CreateHeader(_trialPage, CoopText.Pick("Trial of Rivals", "결투의 시련"));
+
+        CreateText(_trialPage, y,
+            CoopText.Pick("Host or join a friend to begin Trial of Rivals.", "방을 만들거나 친구에게 합류하면 결투의 시련이 시작됩니다."))
+            .SetColor(PanelStyle.ExplanationColor);
+        y -= TextHeight * 2f + Spacing;
+
+        var hostBtn = CreateButtonComponent(_trialPage, y, InnerWidth,
+            CoopText.Pick("Host a game", "방 만들기"), () => OpenPage(_hostPage));
+        _firstItems[_trialPage] = hostBtn;
+        y -= ButtonComponent.DefaultHeight + Spacing;
+
+        if (_hasSteam) {
+            CreateButtonComponent(_trialPage, y, InnerWidth,
+                CoopText.Pick("Join a Steam friend", "Steam 친구에게 합류"), () => OpenPage(_friendsPage));
+            y -= ButtonComponent.DefaultHeight + Spacing;
+        }
+
+        CreateButtonComponent(_trialPage, y, InnerWidth,
+            CoopText.Pick("Join with a code", "참가 코드로 합류"), () => OpenPage(_codePage));
+        y -= ButtonComponent.DefaultHeight + Spacing;
+
+        EndPage(_trialPage, y);
+    }
+
+    private void OnTrialOfRivalsPressed() {
+        var mgr = EasyHKMP.HybridCoop.Core.HybridCoopManager.Instance?.TrialOfRivals;
+        if (mgr != null && EasyHKMP.HybridCoop.Core.HybridCoopManager.Instance.Transport?.IsConnected == true) {
+            mgr.RequestEntry();
+            SetFeedbackText(PanelStyle.PositiveColor,
+                CoopText.Pick("Entering Trial of Rivals...", "결투의 시련으로 입장합니다..."), false);
+        } else {
+            EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.PendingMenuLaunch = true;
+            _inTrialMenuFlow = true;
+            OpenPage(_trialPage);
+        }
     }
 
     /// <summary>

@@ -43,6 +43,9 @@ namespace EasyHKMP.HybridCoop.BossInstance
 
         internal static void ApplyPartnerEffect(GameObject effect, GameObject player)
         {
+            // Keep opponent combat VFX at 100% visibility during Trial of Rivals (prep & combat).
+            var trial = HybridCoopManager.Instance?.TrialOfRivals;
+            if (trial != null && (trial.IsPrepPhase || trial.IsMatchActive)) return;
             if (HybridCoopManager.Instance?.Transport is EasyHKMPTransportAdapter adapter && adapter.IsConnected &&
                 adapter.ClientManager.GetPlayer(adapter.PartnerPlayerId)?.PlayerObject == player)
                 ApplyRemoteEffectAlpha(effect);

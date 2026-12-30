@@ -229,6 +229,8 @@ namespace EasyHKMP.HybridCoop.Infra
 
         private int ScaleNailSoul(int amount)
         {
+            var trial = HybridCoopManager.Instance?.TrialOfRivals;
+            if (trial != null && (trial.IsMatchActive || trial.IsPrepPhase)) return amount;
             if (!_transport.IsConnected || !BossArenaDetector.IsReviveRuleScene()) return amount;
             if (_transport is EasyHKMPTransportAdapter adapter &&
                 adapter.ClientManager.GetPlayer(_transport.PartnerPlayerId)?.IsInLocalScene != true) return amount;

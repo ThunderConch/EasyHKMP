@@ -79,8 +79,8 @@ internal sealed class CloakSoul : MonoBehaviour {
     internal void Burst() {
         _burst = 0f;
         _phase = _beat = 0f;
-        NativeFx.PlaySfx(NativeFx.TryGetTakeHitClip(), 0.44f, 0.92f);
-        NativeFx.PlaySfx(NativeFx.TryGetShadowDashClip(), 0.54f, 0.86f);
+        NativeFx.PlaySfx(NativeFx.TryGetTakeHitClip(), 0.31f, 0.92f);
+        NativeFx.PlaySfx(NativeFx.TryGetShadowDashClip(), 0.38f, 0.86f);
     }
 
     private void RestoreMasks() {

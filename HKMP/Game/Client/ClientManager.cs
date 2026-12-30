@@ -238,6 +238,55 @@ internal class ClientManager : IClientManager {
     /// </summary>
     public SkinPicker SkinPicker { get; }
 
+    private bool _trialPvpOverrideActive;
+    private bool _trialSavedPvpEnabled;
+    private bool _trialNamesHiddenActive;
+    private bool _trialSavedDisplayNames;
+    private readonly Dictionary<int, bool> _trialSavedDamageHero = new();
+
+    internal void SetTrialPvpOverride(bool enabled) {
+        // Silently toggle local PvP without posting any ChatBox system messages.
+        if (enabled && !_trialPvpOverrideActive) {
+            _trialPvpOverrideActive = true;
+            _trialSavedPvpEnabled = _serverSettings.IsPvpEnabled;
+            _serverSettings.IsPvpEnabled = true;
+            _playerManager.OnServerSettingsUpdated(true, false);
+        } else if (!enabled && _trialPvpOverrideActive) {
+            _trialPvpOverrideActive = false;
+            _serverSettings.IsPvpEnabled = _trialSavedPvpEnabled;
+            _trialSavedDamageHero.Clear();
+            _playerManager.OnServerSettingsUpdated(true, false);
+        }
+    }
+
+    internal void SetTrialDisplayNamesHidden(bool hidden) {
+        if (hidden && !_trialNamesHiddenActive) {
+            _trialNamesHiddenActive = true;
+            _trialSavedDisplayNames = _serverSettings.DisplayNames;
+            _serverSettings.DisplayNames = false;
+            _playerManager.OnServerSettingsUpdated(false, true);
+        } else if (!hidden && _trialNamesHiddenActive) {
+            _trialNamesHiddenActive = false;
+            _serverSettings.DisplayNames = _trialSavedDisplayNames;
+            _playerManager.OnServerSettingsUpdated(false, true);
+        }
+    }
+
+    internal void SetRemotePlayerPvpBodySuppressed(ushort playerId, bool suppressed) {
+        if (!_playerData.TryGetValue(playerId, out var data) || !data.PlayerObject) return;
+        foreach (var dmg in data.PlayerObject.GetComponentsInChildren<DamageHero>(true)) {
+            if (!dmg) continue;
+            int id = dmg.GetInstanceID();
+            if (suppressed) {
+                if (!_trialSavedDamageHero.ContainsKey(id)) _trialSavedDamageHero[id] = dmg.enabled;
+                dmg.enabled = false;
+            } else if (_trialSavedDamageHero.TryGetValue(id, out bool prev)) {
+                dmg.enabled = prev;
+                _trialSavedDamageHero.Remove(id);
+            }
+        }
+    }
+
     internal bool TryGetFriendHealth(ushort id, out int current, out int max) {
         if (_friendHealth != null) return _friendHealth.TryGetHealth(id, out current, out max);
         current = 0;
@@ -317,7 +366,7 @@ internal class ClientManager : IClientManager {
 
         _playerData = new Dictionary<ushort, ClientPlayerData>();
 
-        _playerManager = new PlayerManager(serverSettings, modSettings, _playerData);
+        _playerManager = new PlayerManager(serverSettings, modSettings, _playerData, () => IsHybridRoom);
         _animationManager = new AnimationManager(netClient, _playerManager);
         _mapManager = new MapManager(netClient, serverSettings);
 
@@ -363,7 +412,9 @@ internal class ClientManager : IClientManager {
             SkinManager,
             modSettings,
             () => _serverSettings.AllowSkins,
-            () => _playerData.Values.Select(player => player.SkinHash)
+            () => _playerData.Values.Select(player => player.SkinHash),
+            skin => IsHybridRoom && _playerData.Values.Any(p =>
+                SkinSharing.DuoAppearance.Matches(skin?.Id ?? 0, skin?.Hash, p.SkinId, p.SkinHash))
         );
         SkinPicker = new SkinPicker(
             UiManager.InGameGroup,
@@ -703,6 +754,7 @@ internal class ClientManager : IClientManager {
 
     /// <inheritdoc />
     public void Disconnect() {
+        _trialSavedDamageHero.Clear();
         if (_netClient.IsConnected) {
             // Send the server that we are disconnecting
             Logger.Info("Sending PlayerDisconnect packet");
@@ -860,6 +912,14 @@ internal class ClientManager : IClientManager {
         if (!_autoConnect) {
             if (IsHybridRoom) {
                 _uiManager.OpenHybridLobby(false);
+            } else if (EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession) {
+                // Solo-signpost in-game overlay only supports HybridCoop rooms; disconnect cleanly
+                // instead of attempting to open the Main Menu save slot picker mid-gameplay.
+                UiManager.InternalChatBox.AddMessage(CoopText.Pick(
+                    "Trial of Rivals requires a HybridCoop room.",
+                    "결투의 시련은 HybridCoop 방에서만 참가할 수 있습니다."));
+                Disconnect();
+                return;
             } else if (_shareSaves) {
                 // This was not an auto-connect and saves are shared, so we set save data.
                 // Otherwise, with hosting we already have the save data, or without shared saves, we don't need it.
@@ -1278,14 +1338,27 @@ internal class ClientManager : IClientManager {
 
         var newServerSettings = update.ServerSettings;
 
+        // While Trial of Rivals overrides PvP/DisplayNames, preserve the underlying server values
+        // silently without emitting ChatBox notifications or reverting the Trial state.
+        if (_trialPvpOverrideActive) {
+            _trialSavedPvpEnabled = newServerSettings.IsPvpEnabled;
+            newServerSettings.IsPvpEnabled = true;
+        }
+        if (_trialNamesHiddenActive) {
+            _trialSavedDisplayNames = newServerSettings.DisplayNames;
+            newServerSettings.DisplayNames = false;
+        }
+
         // Check whether the PvP state changed
         if (_serverSettings.IsPvpEnabled != newServerSettings.IsPvpEnabled) {
             pvpChanged = true;
 
-            var message = CoopText.Korean ? $"대전 · {(newServerSettings.IsPvpEnabled ? "켜기" : "끄기")}" : $"PvP is now {(newServerSettings.IsPvpEnabled ? "enabled" : "disabled")}";
+            if (!_trialPvpOverrideActive) {
+                var message = CoopText.Korean ? $"대전 · {(newServerSettings.IsPvpEnabled ? "켜기" : "끄기")}" : $"PvP is now {(newServerSettings.IsPvpEnabled ? "enabled" : "disabled")}";
 
-            UiManager.InternalChatBox.AddMessage(message);
-            Logger.Info(message);
+                UiManager.InternalChatBox.AddMessage(message);
+                Logger.Info(message);
+            }
         }
 
         // Check whether the body damage state changed

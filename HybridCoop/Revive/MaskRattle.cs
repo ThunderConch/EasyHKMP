@@ -9,12 +9,13 @@ internal sealed class MaskRattle : MonoBehaviour {
     private const int Rate = 44100;
     private AudioClip _fallbackTap, _fallbackBreak, _fallbackRise, _fallbackBurst;
 
-    internal void Fracture() {
+    internal void Fracture(bool localHit) {
         var hit = NativeFx.TryGetTakeHitClip();
         var tap = NativeFx.TryGetImpactTapClip();
         if (hit || tap) {
-            if (hit) NativeFx.PlaySfx(hit, 0.72f, 0.82f);
-            if (tap) NativeFx.PlaySfx(tap, 0.28f, 1.38f);
+            if (hit && !localHit) NativeFx.PlaySfx(hit, 0.45f, 0.82f);
+            if (tap) NativeFx.PlaySfx(tap, 0.18f, 1.38f);
+            NativeFx.PlaySfx(NativeFx.FindClip("crystal_break_1"), 0.29f, 0.92f);
             return;
         }
         _fallbackBreak ??= BreakShell();
@@ -47,7 +48,7 @@ internal sealed class MaskRattle : MonoBehaviour {
         if (last) {
             var charge = NativeFx.TryGetFocusChargeClip();
             if (charge) {
-                NativeFx.PlaySfx(charge, 0.72f, 1.06f);
+                NativeFx.PlayChargeCue(charge, 0.52f, 1.06f, 0.45f);
             } else {
                 _fallbackRise ??= Soul(false);
                 NativeFx.PlaySfx(_fallbackRise, 0.76f, 1f);

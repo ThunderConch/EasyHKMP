@@ -83,7 +83,7 @@ internal sealed class ProxyShade : MonoBehaviour, IHitResponder {
             if (_attackCooldown <= 0f && dist < 3.1f && !hero.cState.dead && !hero.cState.invulnerable) {
                 _windup = 0.44f;
                 _attackCooldown = 2.4f;
-                NativeFx.PlaySfx(NativeFx.TryGetFocusChargeClip(), 0.28f, 0.88f);
+                NativeFx.PlayChargeCue(NativeFx.TryGetFocusChargeClip(), 0.28f, 0.88f);
             }
 
             _orbCooldown -= dt;
