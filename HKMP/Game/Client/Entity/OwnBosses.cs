@@ -92,6 +92,16 @@ internal static class OwnBosses {
     internal static bool IsHybrid { get; set; }
 
     /// <summary>
+    /// Per-room latched value of HostConfig.ShareFieldEnemies (default true), updated only on room transitions
+    /// so toggling F10 mid-room never causes entity ownership desync.
+    /// </summary>
+    internal static bool RoomSharesFieldEnemies { get; private set; } = true;
+
+    internal static void LatchRoomSetting() {
+        RoomSharesFieldEnemies = HybridCoopManager.Instance?.HostConfig?.ShareFieldEnemies ?? true;
+    }
+
+    /// <summary>
     /// Whether every player has all enemies for themselves, so nothing should notice other players.
     /// </summary>
     public static bool IsEverythingOwn { get; set; }
@@ -128,6 +138,7 @@ internal static class OwnBosses {
 
         IsOn = false;
         IsHybrid = false;
+        RoomSharesFieldEnemies = true;
         IsEverythingOwn = false;
         IsInRoom = false;
         ClearAreas();
@@ -210,7 +221,11 @@ internal static class OwnBosses {
     /// <param name="gameObject">The object to check.</param>
     /// <param name="known">The results for objects that were checked before, to check many objects of a room.</param>
     public static bool IsOwnKind(GameObject gameObject, Dictionary<Transform, bool> known = null) {
-        if (IsHybrid) return !IsFightObject(gameObject, known);
+        if (IsHybrid) {
+            // When ShareFieldEnemies is ON (default) for this room, both field mobs and bosses are shared entities.
+            if (RoomSharesFieldEnemies) return false;
+            return !IsFightObject(gameObject, known);
+        }
         return IsOn && IsFightObject(gameObject, known);
     }
 

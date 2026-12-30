@@ -36,7 +36,7 @@ public class ServerSettings : IServerSettings, IEquatable<ServerSettings> {
     /// <inheritdoc />
     [SettingAlias("names")]
     [ModMenuSetting("Show Names", "Show player names above their heads")]
-    public bool DisplayNames { get; set; } = true;
+    public bool DisplayNames { get; set; } = false;
 
     /// <inheritdoc />
     [SettingAlias("teams")]

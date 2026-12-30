@@ -10,6 +10,7 @@ using Logger = Hkmp.Logging.Logger;
 using PlayMakerFsm = HutongGames.PlayMaker.Fsm;
 using ReflectionHelper = Modding.ReflectionHelper;
 using EasyHKMP.HybridCoop.Core;
+using EasyHKMP.HybridCoop.BossInstance;
 
 namespace Hkmp.Game.Client.Entity;
 
@@ -59,6 +60,11 @@ internal class EnemyTargeting {
     private readonly Dictionary<Entity, EntityTarget> _targets = new();
 
     /// <summary>
+    /// Per-boss 4-stage aggro evaluator keyed by boss GameObject instance ID.
+    /// </summary>
+    private readonly Dictionary<int, BossAggroEvaluator> _bossAggro = new();
+
+    /// <summary>
     /// Function to get the objects of the other players in the room.
     /// </summary>
     private readonly Func<IEnumerable<GameObject>> _getOtherPlayers;
@@ -94,6 +100,7 @@ internal class EnemyTargeting {
         On.AlertRange.OnTriggerExit2D += OnAlertRangeExit;
         On.EnemyWakeRegion.OnTriggerEnter2D += OnWakeRegionEnter;
         On.EnemyWakeRegion.OnTriggerExit2D += OnWakeRegionExit;
+        On.HealthManager.TakeDamage += OnHealthManagerTakeDamage;
     }
 
     public void DeregisterHooks() {
@@ -102,6 +109,7 @@ internal class EnemyTargeting {
         On.AlertRange.OnTriggerExit2D -= OnAlertRangeExit;
         On.EnemyWakeRegion.OnTriggerEnter2D -= OnWakeRegionEnter;
         On.EnemyWakeRegion.OnTriggerExit2D -= OnWakeRegionExit;
+        On.HealthManager.TakeDamage -= OnHealthManagerTakeDamage;
 
         Clear();
     }
@@ -119,6 +127,7 @@ internal class EnemyTargeting {
         _forcedRanges.Clear();
         _checkedRanges.Clear();
         _targets.Clear();
+        _bossAggro.Clear();
         _isOwnBoss.Clear();
         _otherPlayers.Clear();
     }
@@ -304,12 +313,103 @@ internal class EnemyTargeting {
     }
 
     /// <summary>
+    /// Feeds boss damage hits into the 3-second burst threat window of the boss's 4-stage aggro evaluator.
+    /// </summary>
+    private void OnHealthManagerTakeDamage(On.HealthManager.orig_TakeDamage orig, HealthManager self, HitInstance hit) {
+        orig(self, hit);
+        if (!self || hit.DamageDealt <= 0 || !BossHealth.IsBossObject(self.gameObject)) return;
+
+        int bossId = self.gameObject.GetInstanceID();
+        if (!_bossAggro.TryGetValue(bossId, out var aggro)) {
+            _bossAggro[bossId] = aggro = new BossAggroEvaluator();
+        }
+
+        int attackerKey = ResolveAttackerKey(hit.Source);
+        if (attackerKey != 0) {
+            aggro.RecordDamage(attackerKey, hit.DamageDealt, Time.unscaledTime);
+        }
+    }
+
+    private int ResolveAttackerKey(GameObject source) {
+        var hero = HeroController.SilentInstance ? HeroController.SilentInstance.gameObject : null;
+        if (!source) return hero ? hero.GetInstanceID() : 0;
+
+        var remoteNail = source.GetComponentInParent<RemoteNail>();
+        if (remoteNail != null) {
+            // Attribute remote slash/spell to the nearest remote player in the room.
+            GameObject bestRemote = null;
+            float bestDist = float.PositiveInfinity;
+            Vector2 srcPos = source.transform.position;
+            foreach (var p in _otherPlayers) {
+                if (!p) continue;
+                float d = Vector2.Distance(srcPos, p.transform.position);
+                if (d < bestDist) {
+                    bestDist = d;
+                    bestRemote = p;
+                }
+            }
+            if (bestRemote) return bestRemote.GetInstanceID();
+        }
+
+        foreach (var p in _otherPlayers) {
+            if (!p) continue;
+            var root = p.transform.parent ? p.transform.parent : p.transform;
+            if (source.transform.IsChildOf(root)) return p.GetInstanceID();
+        }
+
+        return hero ? hero.GetInstanceID() : 0;
+    }
+
+    private static bool IsRemotePlayerFocusing(GameObject player) {
+        if (!player) return false;
+        var anim = player.GetComponent<tk2dSpriteAnimator>();
+        string clipName = anim?.CurrentClip?.name;
+        return !string.IsNullOrEmpty(clipName) &&
+               clipName.IndexOf("Focus", StringComparison.OrdinalIgnoreCase) >= 0;
+    }
+
+    /// <summary>
     /// Get the player that the given enemy should go after.
+    /// Regular mobs keep nearest-player + 0.8 hysteresis; bosses use the 4-stage BossAggroEvaluator.
     /// </summary>
     private GameObject GetTarget(GameObject enemy, GameObject current, GameObject hero) {
         Vector2 position = enemy.transform.position;
+        var downed = OwnBosses.IsHybrid ? HybridCoopManager.Instance?.Downed : null;
+        bool heroDowned = downed?.IsDowned == true;
 
-        bool heroAvailable = !OwnBosses.IsHybrid || HybridCoopManager.Instance?.Downed?.IsDowned != true;
+        if (BossHealth.IsBossObject(enemy)) {
+            int bossId = enemy.GetInstanceID();
+            if (!_bossAggro.TryGetValue(bossId, out var aggro)) {
+                _bossAggro[bossId] = aggro = new BossAggroEvaluator();
+            }
+
+            var candidates = new List<AggroCandidate>(1 + _otherPlayers.Count);
+            var keyToObj = new Dictionary<int, GameObject>(1 + _otherPlayers.Count);
+
+            if (hero) {
+                int heroKey = hero.GetInstanceID();
+                keyToObj[heroKey] = hero;
+                bool heroFocusing = HeroController.SilentInstance && HeroController.SilentInstance.cState.focusing;
+                bool heroReviveProtected = downed?.IsReviveProtected == true;
+                candidates.Add(new AggroCandidate(heroKey, GetDistance(hero), heroDowned, heroReviveProtected, heroFocusing));
+            }
+
+            foreach (var p in _otherPlayers) {
+                if (!p) continue;
+                int pKey = p.GetInstanceID();
+                keyToObj[pKey] = p;
+                bool pDowned = downed?.IsPartnerDowned == true;
+                candidates.Add(new AggroCandidate(pKey, GetDistance(p), pDowned, false, IsRemotePlayerFocusing(p)));
+            }
+
+            int? chosenKey = aggro.SelectTarget(Time.unscaledTime, candidates);
+            if (chosenKey.HasValue && keyToObj.TryGetValue(chosenKey.Value, out var chosenObj)) {
+                return chosenObj;
+            }
+            return current;
+        }
+
+        bool heroAvailable = !heroDowned;
         var nearest = heroAvailable ? hero : null;
         var nearestDistance = heroAvailable ? GetDistance(hero) : float.PositiveInfinity;
         foreach (var player in _otherPlayers) {

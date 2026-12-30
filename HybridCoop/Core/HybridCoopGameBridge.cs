@@ -26,6 +26,7 @@ internal sealed class HybridCoopGameBridge : MonoBehaviour {
     private int _lastPartnerHp = -1;
 
     internal static bool SuppressPartnerDamageAura { get; set; }
+    internal static bool IsPartnerSolidOverride { get; set; }
 
     internal void Initialize(HybridCoopManager coop, EasyHKMPTransportAdapter adapter) {
         _coop = coop;
@@ -128,7 +129,8 @@ internal sealed class HybridCoopGameBridge : MonoBehaviour {
     }
 
     private void RefreshStyle() {
-        bool fieldGhost = !BossArenaDetector.IsReviveRuleScene();
+        bool shareField = Hkmp.Game.Client.Entity.OwnBosses.RoomSharesFieldEnemies;
+        bool fieldGhost = !IsPartnerSolidOverride && !BossArenaDetector.IsReviveRuleScene() && !shareField;
         if (_fieldGhost == fieldGhost) return;
 
         VisualClarityPatcher.ApplyPartnerGhostStyle(_partnerObject, fieldGhost);

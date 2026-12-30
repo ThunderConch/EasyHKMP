@@ -122,6 +122,7 @@ namespace EasyHKMP.HybridCoop.Revive
         private bool CanFocus(On.HeroController.orig_CanFocus orig, HeroController self) => !IsDowned && orig(self);
 
         private bool IsProtected => IsDowned || Time.unscaledTime < _protectedUntil;
+        internal bool IsReviveProtected => !IsDowned && Time.unscaledTime < _protectedUntil;
         private static bool AllowFieldRevive => HybridCoopManager.Instance?.HostConfig?.AllowFieldRevive == true;
 
         private void OnMove(On.HeroController.orig_Move orig, HeroController self, float direction)

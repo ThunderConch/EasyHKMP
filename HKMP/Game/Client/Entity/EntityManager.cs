@@ -695,6 +695,7 @@ internal class EntityManager {
         BossHealth.Clear();
         OwnBosses.IsInRoom = false;
         OwnBosses.ClearAreas();
+        OwnBosses.LatchRoomSetting();
         
         MusicComponent.ClearInstance();
     }

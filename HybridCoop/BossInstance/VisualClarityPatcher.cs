@@ -51,7 +51,8 @@ namespace EasyHKMP.HybridCoop.BossInstance
         public static void ApplyPartnerGhostStyle(GameObject partnerRoot, bool isFieldGhost)
         {
             if (partnerRoot == null) return;
-            Color tint = new(0.65f, 0.90f, 1.0f, isFieldGhost ? 0.50f : 0.85f);
+            // Preserve 100% original cloak/skin RGB; use subtle 0.75 alpha only in non-shared field rooms.
+            Color tint = new(1f, 1f, 1f, isFieldGhost ? 0.75f : 1.0f);
             if (partnerRoot.TryGetComponent<tk2dBaseSprite>(out var sprite)) sprite.color = tint;
             if (partnerRoot.TryGetComponent<SpriteRenderer>(out var renderer)) renderer.color = tint;
         }
