@@ -1,7 +1,7 @@
 # EasyHKMP 인게임 통합 QA 검증 가이드
 
-> **대상 브랜치**: `feat/shade-revive` (`c99a6b6`, 프로토콜 `shade-6`) · `feat/trial-of-rivals` (최신 커밋, 프로토콜 `trial-8`)  
-> **기준 버전**: Hollow Knight `1.5.12620` (Steam 최신) + Modding API `v78`  
+> **대상 브랜치**: `feat/shade-revive` (`3.0.0-easy24-hybrid14`, 프로토콜 `shade-6`) · `feat/trial-of-rivals` (`3.0.0-easy24-hybrid15`, 프로토콜 `trial-8`)<br>
+> **기준 버전**: Hollow Knight `1.5.12620` (Steam 최신) + Modding API `v78`<br>
 > **목적**: 정적 빌드 및 단위 테스트(`HybridSmoke`)로는 확인할 수 없는 **실제 2인 멀티플레이·렌더링·오디오·물리·세이브 복구**를 QA 담당자가 의문 없이 처음부터 끝까지 검증할 수 있도록 정리한 실전 매뉴얼입니다.
 
 ---
@@ -127,7 +127,7 @@
 - **사전 조건**: 네트워크 연결된 상태에서 게임 실행.
 - **조작 순서**: 메인 메뉴 진입 후 5초 대기 → `ModLog.txt`에서 `Updater` 또는 `EasyHKMP` 관련 로그 검색.
 - **합격 기준**:
-  - `Connor-Kasper`가 아닌 `ThunderConch/EasyHKMP` 기준으로 최신 버전을 조회하며, 현재 버전(`3.0.0-easy24-hybrid13`) 파싱 오류나 오탐("구버전입니다")이 뜨지 않음.
+  - `Connor-Kasper`가 아닌 `ThunderConch/EasyHKMP` 기준으로 최신 버전을 조회하며, 현재 버전(`3.0.0-easy24-hybrid14` / `3.0.0-easy24-hybrid15`) 파싱 오류나 오탐("구버전입니다")이 뜨지 않음. *(업스트림 플레이어 수 텔레메트리는 비활성화됨)*
 
 ---
 
