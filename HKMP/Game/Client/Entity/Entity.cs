@@ -2075,7 +2075,7 @@ internal class Entity {
         float dist = UnityEngine.Vector2.Distance(
             new UnityEngine.Vector2(prevLocal.x, prevLocal.y),
             new UnityEngine.Vector2(targetLocalPos.x, targetLocalPos.y));
-        if (dist <= 0.05f || dist > 6.0f || !hostObj.activeInHierarchy) {
+        if (dist <= 0.05f || dist > 6.0f) {
             hostObj.transform.localPosition = targetLocalPos;
             return;
         }

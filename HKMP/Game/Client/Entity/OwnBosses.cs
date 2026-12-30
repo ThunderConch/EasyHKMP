@@ -97,8 +97,11 @@ internal static class OwnBosses {
     /// </summary>
     internal static bool RoomSharesFieldEnemies { get; private set; } = true;
 
-    internal static void LatchRoomSetting() {
-        RoomSharesFieldEnemies = HybridCoopManager.Instance?.HostConfig?.ShareFieldEnemies ?? true;
+    internal static void LatchRoomSetting(string sceneName = null) {
+        var hostConfig = HybridCoopManager.Instance?.HostConfig;
+        RoomSharesFieldEnemies = hostConfig != null
+            ? hostConfig.ResolveRoomShareFieldEnemies(sceneName)
+            : true;
     }
 
     /// <summary>

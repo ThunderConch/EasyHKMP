@@ -795,13 +795,15 @@ internal class PlayerManager {
 
         if (displayNamesChanged) {
             foreach (var playerData in _playerData.Values) {
+                if (!playerData.PlayerContainer) continue;
                 var nameObject = playerData.PlayerContainer.FindGameObjectInChildren(UsernameObjectName);
                 if (nameObject) {
                     nameObject.SetActive(_serverSettings.DisplayNames);
                 }
             }
 
-            var localPlayerObject = HeroController.instance.gameObject;
+            var hero = HeroController.SilentInstance;
+            var localPlayerObject = hero ? hero.gameObject : null;
             if (localPlayerObject) {
                 var nameObject = localPlayerObject.FindGameObjectInChildren(UsernameObjectName);
                 if (nameObject) {

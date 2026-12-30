@@ -134,12 +134,36 @@ Gameplay.Run(Check);
     aggro4.RecordDamage(1, 42, 2.2f);
     Check(aggro4.SelectTarget(2.5f, tankProtectsHeal) == 1, "stage 4: nearby active tank holds aggro so distant ally can heal");
 
-    // Stage 4b: 2s post-revive protection drops player to lowest aggro priority
+    // Stage 4b: 2s post-revive protection drops player to lowest aggro priority (both local & remote)
     var reviveProtected = new[] {
         new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(1, 1.0f, false, true, false),
         new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(2, 12.0f, false, false, false)
     };
     Check(aggro4.SelectTarget(5.0f, reviveProtected) == 2, "stage 4: post-revive 2s invulnerability deprioritizes revived player");
+
+    // Stage 3b: Solo survival time before partner revives must NOT carry over as instant fatigue
+    var aggroSolo = new EasyHKMP.HybridCoop.BossInstance.BossAggroEvaluator();
+    var p1Solo = new[] {
+        new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(1, 2.0f, false, false, false),
+        new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(2, 2.0f, true, false, false)
+    };
+    Check(aggroSolo.SelectTarget(0.0f, p1Solo) == 1, "stage 3b: solo survivor holds target");
+    Check(aggroSolo.SelectTarget(10.0f, p1Solo) == 1, "stage 3b: solo survivor keeps target after 10s alone");
+    var p2Revived = new[] {
+        new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(1, 2.0f, false, false, false),
+        new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(2, 5.0f, false, false, false)
+    };
+    Check(aggroSolo.SelectTarget(10.5f, p2Revived) == 1, "stage 3b: fatigue resets on 1->2 revive transition");
+
+    // Stage 3c: Late-game Pure Nail threat cap (28) cannot permanently lock out fatigue (36)
+    var aggroLate = new EasyHKMP.HybridCoop.BossInstance.BossAggroEvaluator();
+    var latePair = new[] {
+        new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(1, 3.0f, false, false, false),
+        new EasyHKMP.HybridCoop.BossInstance.AggroCandidate(2, 3.5f, false, false, false)
+    };
+    Check(aggroLate.SelectTarget(0.0f, latePair) == 1, "stage 3c: initial lock on p1");
+    aggroLate.RecordDamage(1, 120, 8.0f); // Max threat cap (28)
+    Check(aggroLate.SelectTarget(9.0f, latePair) == 2, "stage 3c: fatigue (36) still rotates aggro even at max threat cap (28)");
 }
 
 static void Check(bool condition, string name) {

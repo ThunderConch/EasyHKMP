@@ -399,7 +399,8 @@ internal class EnemyTargeting {
                 int pKey = p.GetInstanceID();
                 keyToObj[pKey] = p;
                 bool pDowned = downed?.IsPartnerDowned == true;
-                candidates.Add(new AggroCandidate(pKey, GetDistance(p), pDowned, false, IsRemotePlayerFocusing(p)));
+                bool pReviveProtected = downed?.IsRemoteReviveProtected == true;
+                candidates.Add(new AggroCandidate(pKey, GetDistance(p), pDowned, pReviveProtected, IsRemotePlayerFocusing(p)));
             }
 
             int? chosenKey = aggro.SelectTarget(Time.unscaledTime, candidates);

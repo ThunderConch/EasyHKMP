@@ -939,7 +939,7 @@ internal class ModMenu {
                     () => ChangeRules(rules => {
                         rules.IsPvpEnabled = false;
                         rules.AlwaysShowMapIcons = true;
-                        rules.DisplayNames = true;
+                        rules.DisplayNames = false;
                         rules.ShowHealth = true;
                     })
                 );

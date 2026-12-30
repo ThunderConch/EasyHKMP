@@ -666,6 +666,7 @@ internal class EntityManager {
         Logger.Info("Scene changed, clearing registered entities");
             
         ClearEntities();
+        OwnBosses.LatchRoomSetting(newScene.name);
         ResetSceneHost(newScene.name);
 
         if (!_netClient.IsConnected) {
@@ -695,7 +696,6 @@ internal class EntityManager {
         BossHealth.Clear();
         OwnBosses.IsInRoom = false;
         OwnBosses.ClearAreas();
-        OwnBosses.LatchRoomSetting();
         
         MusicComponent.ClearInstance();
     }

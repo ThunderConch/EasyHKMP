@@ -56,6 +56,8 @@ namespace EasyHKMP.HybridCoop.Infra
         private bool _remoteUnvisitedWarp;
         private bool _remoteFieldRevive;
         private bool _remoteShareFieldEnemies = true;
+        private string _partnerLatchedScene;
+        private bool _partnerLatchedShare = true;
         private bool _visible;
         internal bool ForceShowcaseVisible { get; set; }
         internal bool SuppressMenu { get; set; }
@@ -64,6 +66,31 @@ namespace EasyHKMP.HybridCoop.Infra
         internal bool AllowUnvisitedBenchWarp => _transport.IsHost ? _config.AllowUnvisitedBenchWarp : _remoteUnvisitedWarp;
         internal bool AllowFieldRevive => _transport.IsHost ? _config.AllowFieldRevive : _remoteFieldRevive;
         internal bool ShareFieldEnemies => _transport.IsHost ? _config.ShareFieldEnemies : _remoteShareFieldEnemies;
+
+        /// <summary>
+        /// Resolves the room-level ShareFieldEnemies policy when entering <paramref name="sceneName"/>.
+        /// If the partner is already inside this scene, adopts their latched setting so both peers
+        /// in the same room always register identical entity sets even after a mid-room F10 toggle.
+        /// </summary>
+        internal bool ResolveRoomShareFieldEnemies(string sceneName)
+        {
+            bool resolved = !string.IsNullOrEmpty(sceneName) &&
+                string.Equals(_partnerLatchedScene, sceneName, StringComparison.Ordinal)
+                ? _partnerLatchedShare
+                : ShareFieldEnemies;
+
+            if (_transport != null && _transport.IsConnected && !string.IsNullOrEmpty(sceneName))
+            {
+                using var buffer = new MemoryStream();
+                using var writer = new BinaryWriter(buffer);
+                writer.Write((byte)0xFF);
+                writer.Write((byte)0xFE);
+                writer.Write(sceneName);
+                writer.Write(resolved);
+                _router.SendReliable(HybridPacketId.BossSettings, buffer.ToArray());
+            }
+            return resolved;
+        }
 
         internal void Initialize(IHybridTransport transport, HybridPacketRouter router, HostConfigSettings config)
         {
@@ -150,6 +177,21 @@ namespace EasyHKMP.HybridCoop.Infra
         private void OnSettings(ushort sender, byte[] payload)
         {
             if (sender != _transport.PartnerPlayerId || !_transport.IsConnected) return;
+
+            // Room-latch handshake ([0xFF, 0xFE, sceneName, bool share]): accepted by both Host and Guest.
+            if (payload.Length >= 4 && payload[0] == 0xFF && payload[1] == 0xFE)
+            {
+                try
+                {
+                    using var ms = new MemoryStream(payload, 2, payload.Length - 2);
+                    using var br = new BinaryReader(ms);
+                    _partnerLatchedScene = br.ReadString();
+                    _partnerLatchedShare = br.ReadBoolean();
+                }
+                catch { }
+                return;
+            }
+
             if (_transport.IsHost)
             {
                 if (payload.Length == 0) PublishSettings();
@@ -190,6 +232,8 @@ namespace EasyHKMP.HybridCoop.Infra
             _remoteUnvisitedWarp = false;
             _remoteFieldRevive = false;
             _remoteShareFieldEnemies = true;
+            _partnerLatchedScene = null;
+            _partnerLatchedShare = true;
         }
 
         private void OnDestroy()

@@ -40,6 +40,7 @@ namespace EasyHKMP.HybridCoop.Revive
         internal uint PartnerDownEpisode { get; private set; }
         internal string PartnerDownScene { get; private set; }
         internal uint LocalDownEpisode => _episode;
+        internal bool IsRemoteReviveProtected => Time.unscaledTime < _remoteProtectedUntil;
 
         public event Action<ushort, bool, int, int> OnPartnerDownStateChanged;
         public event Action OnPartyWipeTriggered;
@@ -55,6 +56,7 @@ namespace EasyHKMP.HybridCoop.Revive
         private EncounterType _downedEncounter;
         private int _soulGranted;
         private float _protectedUntil;
+        private float _remoteProtectedUntil;
         private float _nextSafetySample;
         private float _lastRegularBossAlive = float.NegativeInfinity;
         private Vector2? _lastSafePosition;
@@ -204,18 +206,42 @@ namespace EasyHKMP.HybridCoop.Revive
             switch (packet.EventType)
             {
                 case ReviveEventType.EnteredDowned:
+                    // Re-ACK if the partner is retrying an already-accepted active episode (lost ACK recovery).
+                    if (IsPartnerDowned && packet.TargetPlayerId == sender && packet.Episode == PartnerDownEpisode)
+                    {
+                        Send(new ReviveStatePacket
+                        {
+                            TargetPlayerId = sender,
+                            EventType = ReviveEventType.DownedAck,
+                            Episode = packet.Episode,
+                            Scene = packet.Scene
+                        });
+                        break;
+                    }
                     bool awakening = packet.Scene == AwakeningScene && packet.DownCount == 0 && packet.RemainingHits == 1;
                     bool isResync = !IsPartnerDowned && packet.Episode == PartnerDownEpisode &&
                         packet.Episode > _completedPartnerEpisode;
                     if (packet.TargetPlayerId != sender || (!isResync && packet.Episode <= PartnerDownEpisode)) return;
                     bool allowedScene = BossArenaDetector.IsReviveRuleScene() || AllowFieldRevive;
                     if (!awakening && (!allowedScene || _encounterEnded ||
-                        packet.DownCount == 0 || packet.RemainingHits == 0)) return;
+                        packet.DownCount == 0 || packet.RemainingHits == 0))
+                    {
+                        // Explicitly reject so the sender does not hang waiting for retries to expire.
+                        Send(new ReviveStatePacket
+                        {
+                            TargetPlayerId = sender,
+                            EventType = ReviveEventType.DownedReject,
+                            Episode = packet.Episode,
+                            Scene = packet.Scene
+                        });
+                        return;
+                    }
 
                     if (awakening) NativeFx.PlaySfx(NativeFx.TryGetFocusChargeClip(), 0.22f, 1.15f);
                     else HybridCoopManager.Instance?.ReviveUI?.Fracture();
                     PartnerDownEpisode = packet.Episode;
                     PartnerDownScene = packet.Scene;
+                    _remoteProtectedUntil = 0f;
                     _soulGranted = 0;
                     SetPartnerState(sender, true, packet.DownCount, packet.RemainingHits);
                     // Acknowledge receipt so the downed partner stops retrying EnteredDowned.
@@ -235,6 +261,15 @@ namespace EasyHKMP.HybridCoop.Revive
                     {
                         _downedAcked = true;
                         _downedResendLeft = 0;
+                    }
+                    break;
+
+                case ReviveEventType.DownedReject:
+                    if (IsDowned && !_downedAcked && !_reviveArriving &&
+                        packet.TargetPlayerId == _transport.LocalPlayerId &&
+                        packet.Episode == _episode)
+                    {
+                        HandleAbandonedDown();
                     }
                     break;
 
@@ -268,7 +303,10 @@ namespace EasyHKMP.HybridCoop.Revive
                         }
                     }
                     if (packet.EventType == ReviveEventType.Revived || packet.RemainingHits == 0)
+                    {
                         _completedPartnerEpisode = Math.Max(_completedPartnerEpisode, PartnerDownEpisode);
+                        if (packet.DownCount > 0) _remoteProtectedUntil = Time.unscaledTime + ReviveProtection;
+                    }
                     SetPartnerState(sender, packet.RemainingHits > 0, packet.DownCount, packet.RemainingHits);
                     break;
 
@@ -377,7 +415,7 @@ namespace EasyHKMP.HybridCoop.Revive
                     : downCount == 2 ? Math.Max(2, maxHp / 2)
                     : downCount == 3 ? 2
                     : 1;
-                if (targetHp >= maxHp) hero.MaxHealth();
+                if (!joni && targetHp >= maxHp) hero.MaxHealth();
                 else RestoreHealthTo(hero, Math.Min(targetHp, maxHp));
             }
             if (!awakening) StartReviveBlink(hero);
@@ -423,7 +461,7 @@ namespace EasyHKMP.HybridCoop.Revive
 
         private void CheckPartyWipe()
         {
-            if (!_transport.IsHost || !IsDowned || !IsPartnerDowned) return;
+            if (!_transport.IsHost || !IsDowned || _reviveArriving || !IsPartnerDowned) return;
 
             Send(new ReviveStatePacket
             {
@@ -470,6 +508,7 @@ namespace EasyHKMP.HybridCoop.Revive
             _downedAcked = false;
             _downedResendLeft = 0;
             _protectedUntil = 0;
+            _remoteProtectedUntil = 0;
             RemainingHits = 0;
             MaxHitsForCurrentDown = 0;
             if (IsPartnerDowned)
@@ -557,13 +596,14 @@ namespace EasyHKMP.HybridCoop.Revive
             PartnerDownEpisode = 0;
             _completedPartnerEpisode = 0;
             PartnerDownScene = null;
+            _remoteProtectedUntil = 0f;
         }
 
         // Awakening in Tutorial_01 is non-lethal so leaving wakes cleanly; a real combat down
         // with no partner left in the room ends in normal death instead of a free revive exploit.
         private void HandleAbandonedDown()
         {
-            if (!IsDowned) return;
+            if (!IsDowned || _reviveArriving) return;
             if (IsAwakening) ForceClearDownedState();
             else ExecutePartyWipe();
         }
@@ -575,13 +615,20 @@ namespace EasyHKMP.HybridCoop.Revive
 
             if (IsDowned && !HasPartnerInScene()) HandleAbandonedDown();
 
-            // Retry EnteredDowned up to 5 times (1s interval) until the partner acknowledges receipt,
-            // preventing stuck downs if a config toggle or scene sync raced the initial packet.
-            if (IsDowned && !_downedAcked && _downedResendLeft > 0 && Time.unscaledTime >= _nextDownedResendAt)
+            // Retry EnteredDowned up to 5 times (1s interval) until the partner acknowledges receipt.
+            // If all retries expire with no ACK, exit the downed lock safely instead of stranding the player.
+            if (IsDowned && !_downedAcked && !_reviveArriving && Time.unscaledTime >= _nextDownedResendAt)
             {
-                _downedResendLeft--;
-                _nextDownedResendAt = Time.unscaledTime + 1.0f;
-                SendLocalState(ReviveEventType.EnteredDowned);
+                if (_downedResendLeft > 0)
+                {
+                    _downedResendLeft--;
+                    _nextDownedResendAt = Time.unscaledTime + 1.0f;
+                    SendLocalState(ReviveEventType.EnteredDowned);
+                }
+                else
+                {
+                    HandleAbandonedDown();
+                }
             }
 
             // Pressing Jump/Attack while downed or dormant rattles the mask on both clients

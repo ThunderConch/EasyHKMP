@@ -11,7 +11,8 @@ namespace EasyHKMP.HybridCoop.Revive
         ResetDownCount = 4, // 누적 다운 카운트 초기화
         DownedProgress = 5,
         Wiggle = 6,         // 빈사/잠든 상태 꿈틀거림 신호
-        DownedAck = 7       // 동료가 빈사 상태를 정상 수신·적용했음을 확인
+        DownedAck = 7,      // 동료가 빈사 상태를 정상 수신·적용했음을 확인
+        DownedReject = 8    // 동료가 규칙/씬 불일치로 빈사 패킷을 거절했음을 통지
     }
 
     public struct ReviveStatePacket

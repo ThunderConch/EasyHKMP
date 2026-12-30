@@ -300,13 +300,14 @@ internal class RoomManager {
 
     private static bool IsHybridRoomEvent(RoomEvent roomEvent) {
         if (OwnBosses.RoomSharesFieldEnemies) {
-            // Share all standard room/enemy/scuttler/cocoon events while keeping HybridCoop's own
-            // Shade, Personal Geo, and ItemFlagSync systems isolated.
+            // Share standard field enemy/object events while keeping HybridCoop's own Shade,
+            // Personal Geo, ItemFlagSync, and Lifeblood Cocoon/Scuttler systems isolated.
             return roomEvent.Type is not (
                 RoomEventType.ShadeInfo or RoomEventType.ShadeMove or RoomEventType.ShadeState or
                 RoomEventType.ShadeHandover or RoomEventType.ShadeKilled or RoomEventType.ShadeRequest or
                 RoomEventType.GeoTotal or RoomEventType.GeoSpawn or RoomEventType.GeoRest or RoomEventType.GeoGone or
-                RoomEventType.ItemGrant or RoomEventType.ItemsGone or RoomEventType.Unlock);
+                RoomEventType.ItemGrant or RoomEventType.ItemsGone or RoomEventType.Unlock or
+                RoomEventType.CocoonOpen or RoomEventType.ScuttlerMove or RoomEventType.ScuttlerPop);
         }
         return roomEvent.Type is
             RoomEventType.Effect or RoomEventType.Object or RoomEventType.HelperHit or
