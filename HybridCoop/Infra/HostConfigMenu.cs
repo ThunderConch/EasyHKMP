@@ -27,6 +27,16 @@ namespace EasyHKMP.HybridCoop.Infra
             BossSoulGainMultiplier = Mathf.Clamp(BossSoulGainMultiplier, 0.5f, 1.5f);
         }
 
+        public void ResetRulesToDefaults()
+        {
+            BossHpMultiplier = 1.5f;
+            BossSoulGainMultiplier = 1.0f;
+            AllowUnvisitedBenchWarp = false;
+            AllowFieldRevive = false;
+            ShareFieldEnemies = true;
+            // Personal key bindings (WarpKey, AcceptKey, DeclineKey) are intentionally preserved across save slots.
+        }
+
         internal void CopyFrom(HostConfigSettings saved)
         {
             BossHpMultiplier = saved.BossHpMultiplier;

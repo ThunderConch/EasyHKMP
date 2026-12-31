@@ -28,10 +28,11 @@
 ## 3. 자동 판별 & 안전장치
 
 1. **Steam / 게임 폴더 자동 탐색**: 기본 Steam 라이브러리·보조 드라이브·SD 카드(Steam Deck)·Microsoft Store 경로를 자동 탐색하고, 못 찾으면 폴더 선택 프롬프트 제공.
-2. **할로우 나이트 버전 자동 판별 (`1.5.12620` 단독 지원)**: Steam 최신판 `1.5.12620`을 자동 검증하고 필수 의존성(`HKMP.dll` + `BouncyCastle.Cryptography.dll`) 누락 시 설치를 즉시 중단(구버전 감지 시 `'None' (1.5.12620)` 전환 안내).
-3. **세이브 자동 백업**: 설치 직전 기존 세이브 폴더를 자동 백업(`Documents/Hollow Knight Backup` — 동일 초 충돌 시 고유 접미사로 기존 백업 보존 — 및 게임 내 `HybridCoop/EasyHKMP Backups/` 최대 10개 롤링 백업).
-4. **Lumafly 공존**: Lumafly 설정 파일(`InstalledMods.json`)에 EasyHKMP를 커스텀 모드로 등록해 *"Update All"* 시 기존 HKMP로 덮어씌워지는 사고 방지(기존 사용자 커스텀 항목은 매니페스트로 구분해 보존). 중복 HKMP 사본은 `Mods/Disabled`로 안전 이동.
-5. **매니페스트 기반 원클릭 완전 순정 복원 (Uninstall)**: 설치기 실행 시 **`[1] 설치 / 업데이트`** · **`[2] 완전 순정 복원 (제거)`** 선택지(및 `--uninstall` CLI 플래그)를 제공.
-   - 설치 시 `Managed/EasyHKMP-install-manifest.tsv`에 모든 설치·수정 파일(`MAIN`, `SIBLING`, `API_ADDED`, `MOD_FILE`, `LUMAFLY`)의 `BEFORE_SHA256`·`AFTER_SHA256`을 기록.
-   - 순정 DLL 백업(`*.vanilla.bak`)은 PE 헤더(`MZ`/`PE\0\0`) + CLR/CLI 메타데이터 + `HeroController` + `!ModHooks`까지 검증하며, Steam 업데이트로 게임이 새 순정 DLL을 내려받은 경우 옛 백업으로 덮어쓰지 않고 보존.
-   - EasyHKMP가 소유하지 않은 외부 DLL/백업(`Other.dll` 등), 사용자 파일(`whitelist.json` 등), 외국 Lumafly 항목, **플레이어 세이브 파일과 백업 폴더는 절대 삭제·수정하지 않습니다.** 복원이 부분적으로만 완료된 경우 종료 코드 `2`와 Steam 무결성 검사 안내를 반환합니다.
+2. **할로우 나이트 버전 자동 판별 (`1.5.12620` 단독 지원)**: Steam 최신판 `1.5.12620`을 자동 검증하고, 게임 파일에 손대기 **전**에 `HKMP.dll`과 `BouncyCastle.Cryptography.dll` 두 파일의 PE(`MZ`) 유효성을 먼저 검사합니다(빈 파일/손상 시 0바이트 변경으로 즉시 중단; 구버전 감지 시 `'None' (1.5.12620)` 전환 안내).
+3. **세이브 자동 백업 & 인게임 업데이터 안전 격리**: 설치 직전 기존 세이브 폴더를 자동 백업(`Documents/Hollow Knight Backup` — 동일 초 충돌 시 고유 접미사로 기존 백업 보존 — 및 게임 내 `HybridCoop/EasyHKMP Backups/` 최대 10개 롤링 백업). 인게임 업데이터(`Updater.cs`)도 매회 격리된 임시 스테이징 폴더를 사용해 사용자 `*.old`/`*.new` 수동 백업을 건드리지 않으며, 교체 성공 후 설치 매니페스트의 `MOD_FILE` SHA-256을 함께 갱신합니다.
+4. **Lumafly 공존**: Lumafly 설정 파일(`InstalledMods.json`)에 EasyHKMP를 커스텀 모드로 등록하고 정확한 항목 SHA-256 시그니처를 매니페스트에 기록해 *"Update All"* 덮어쓰기와 외부 수정 항목 오삭제를 모두 방지합니다. 중복 HKMP 사본은 `Mods/Disabled`로 안전 이동.
+5. **매니페스트 v2 기반 원클릭 완전 순정 복원 (Uninstall)**: 설치기 실행 시 **`[1] 설치 / 업데이트`** · **`[2] 완전 순정 복원 (제거)`** 선택지(및 `--uninstall` CLI 플래그)를 제공.
+   - 소유 백업은 전용 하위 폴더 `Managed/EasyHKMP-backups/`에 저장해 **기존 제3자 `*.vanilla.bak`을 절대 덮어쓰거나 삭제하지 않습니다** *(기존 pre-manifest EasyHKMP `hybrid16`/`17`에서 업그레이드할 때만 검증된 `.vanilla.bak`을 원본 비훼손 상태로 `EasyHKMP-backups/`에 복사 편입)*.
+   - 설치 시 `Managed/EasyHKMP-install-manifest.tsv`에 `KIND\tRELPATH\tBEFORE_SHA256\tAFTER_SHA256\tBACKUP_REL` 5열을 기록하며, 백업 복사·검증·매니페스트 기록 실패 시 교체한 게임 파일을 즉시 롤백하고 비정상 종료합니다(Unix 명령 치환 오류 누락 차단).
+   - 순정 DLL 복원은 `curSha == AFTER_SHA256` 일치 및 백업 PE/CLR/CLI(`MZ`/`PE\0\0`/`HeroController`/`!ModHooks`) 검증 통과 시에만 수행하며, Steam 업데이트나 외부 모딩 DLL로 변경된 경우·형제 DLL 부재·파일 잠금·외부 수정 `MOD_FILE`/`LUMAFLY`는 보존하고 잔여 매니페스트와 함께 **종료 코드 `2`** 및 안내를 반환합니다.
+   - **플레이어 세이브 파일과 백업 폴더, 사용자 설정(`whitelist.json`, `Skins/`), 수동 설치 파일은 절대 삭제·수정하지 않습니다.**

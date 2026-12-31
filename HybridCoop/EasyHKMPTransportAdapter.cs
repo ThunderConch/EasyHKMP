@@ -19,7 +19,7 @@ namespace EasyHKMP.HybridCoop;
 
 internal sealed class EasyHKMPTransportAdapter : IHybridTransport {
     private const string AddonName = "HybridCoop";
-    private const string ProtocolVersion = "trial-11";
+    private const string ProtocolVersion = "trial-12";
     private const int MaxPayloadLength = 2048;
 
     private readonly HybridClientAddon _addon;
@@ -103,9 +103,7 @@ internal sealed class EasyHKMPTransportAdapter : IHybridTransport {
     }
 
     private void DispatchIncoming(MessageData data) {
-        if (IsConnected && data.SenderId == _partnerId && HybridTransportRelay.ShouldAcceptPacketType(data.Type)) {
-            OnPacketReceived?.Invoke(data.Type, data.SenderId, data.Payload);
-        }
+        EasyHKMPTransportDispatch.DispatchIncoming(IsConnected, _partnerId, data.SenderId, data.Type, data.Payload, OnPacketReceived);
     }
 
     private enum AddonPacketId : byte { RequestSession, Session, Reliable, Unreliable }
@@ -188,7 +186,7 @@ internal sealed class EasyHKMPTransportAdapter : IHybridTransport {
         }
 
         public void Send(byte type, byte[] payload, bool reliable) {
-            if (!adapter.IsConnected || !HybridTransportRelay.ShouldAcceptPacketType(type)) return;
+            if (!EasyHKMPTransportDispatch.ShouldSendOutgoing(adapter.IsConnected, type)) return;
             if (payload == null) throw new ArgumentNullException(nameof(payload));
             if (payload.Length > MaxPayloadLength) throw new ArgumentOutOfRangeException(nameof(payload));
 
@@ -241,7 +239,7 @@ internal sealed class EasyHKMPTransportAdapter : IHybridTransport {
         }
 
         private void RelayReliable(ushort senderId, ReliableMessageData message) {
-            if (!HybridTransportRelay.ShouldAcceptPacketType(message.Type) || !TryGetPair(senderId, out var sender, out var partner)) return;
+            if (!EasyHKMPTransportDispatch.ShouldRelayPacket(message.Type) || !TryGetPair(senderId, out var sender, out var partner)) return;
 
             // Keep server-authoritative HybridShareFieldEnemies synced with Host's BossSettings broadcasts
             // (also works when hosting via standalone HKMPServer).
@@ -257,7 +255,7 @@ internal sealed class EasyHKMPTransportAdapter : IHybridTransport {
         }
 
         private void RelayUnreliable(ushort senderId, MessageData message) {
-            if (!HybridTransportRelay.ShouldAcceptPacketType(message.Type) || !TryGetPair(senderId, out _, out var partner)) return;
+            if (!EasyHKMPTransportDispatch.ShouldRelayPacket(message.Type) || !TryGetPair(senderId, out _, out var partner)) return;
 
             message.SenderId = senderId;
             _sender.SendSingleData(AddonPacketId.Unreliable, message, partner.Id);

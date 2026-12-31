@@ -17,6 +17,8 @@ namespace EasyHKMP.HybridCoop {
         public string LocalSteamId=>LocalPlayerId.ToString();
         public bool SharesHkmpEnemies=>true;
         public bool IsSceneHost=true;
+        public bool TrialPvpOverride;
+        public void SetTrialPvpOverride(bool enabled)=>TrialPvpOverride=enabled;
         public EasyHKMPTransportAdapter ClientManager=>this;
         public IClientPlayer remote=new();
         public IClientPlayer GetPlayer(ushort id)=>remote;
@@ -213,5 +215,167 @@ class Gameplay {
         g.Select();g.ui.accept();h.Tick();g.Tick();
         Time.realtimeSinceStartup+=1.1f;g.Tick();
         check(g.game.pending?.SceneName=="Crossroads_10","standing up from bench lets player cleanly accept and travel to boss");
+
+        // Regression 5 (M2-04): External boss door walk-away cancels OutgoingOffer even when StartedInRoom == false.
+        TransitionPoint.TransitionPoints.Clear();
+        var extGate = new TransitionPoint { targetScene = "Crossroads_10", entryPoint = "left1" };
+        TransitionPoint.TransitionPoints.Add(extGate);
+        h=new(true);g=new(false);h.net.other=g.net;g.net.other=h.net;
+        h.scene="Crossroads_04";g.scene="Town";
+        h.Tick(KeyCode.B);g.Tick();
+        check(g.ui.accept!=null,"external boss door sends summon offer");
+        h.hero.transform.position=new(10f,0,0); // > GateRange(4) + 2.5 = 6.5
+        h.Tick();g.Tick();
+        check(g.ui.accept==null,"walking away from external boss door cancels OutgoingOffer on both peers (M2-04)");
+
+        // Regression 6 (M2-08): Host requests from outside, Guest walks into boss room before accepting -> no IsSceneHost deadlock and Guest doesn't reload!
+        TransitionPoint.TransitionPoints.Clear();
+        TransitionPoint.TransitionPoints.Add(new TransitionPoint { targetScene = "Crossroads_10", entryPoint = "left1" });
+        h=new(true);g=new(false);h.net.other=g.net;g.net.other=h.net;
+        h.scene="Crossroads_04";g.scene="Town";
+        h.net.IsSceneHost=false; // Guest holds scene host authority after entering boss room first
+        h.Tick(KeyCode.B);g.Tick();
+        check(g.ui.accept!=null,"host external offer reaches guest");
+        g.scene="Crossroads_10"; // Guest walks straight into boss room BEFORE clicking accept
+        g.Select();g.ui.accept();
+        h.Tick();g.Tick();
+        Time.realtimeSinceStartup+=1.1f;h.Tick();
+        check(h.game.pending?.SceneName=="Crossroads_10" && g.game.pending==null,
+            "M2-08: host travels to boss room while pre-entered guest does not reload");
+        h.scene="Crossroads_10";
+        h.Tick();g.Tick();h.Tick();g.Tick();
+        Time.realtimeSinceStartup+=1.0f;h.Tick();g.Tick();
+        h.Select();
+        check(h.boss.HasActiveEncounter && h.scale==1,
+            "M2-08: host completes summon without IsSceneHost deadlock when guest entered room first");
+        g.Select();
+        check(g.boss.HasActiveEncounter && g.scale==1,
+            "M2-08: pre-entered guest enters fighting state cleanly");
+
+        // Regression 7 (M9 / N10 / N11 / M2-09 / 5-11): Real production NpcVoteManager tests!
+        RunNpcVoteProductionTests(check);
+    }
+
+    static void RunNpcVoteProductionTests(Action<bool,string> check) {
+        var hostNet = new EasyHKMPTransportAdapter(true);
+        var guestNet = new EasyHKMPTransportAdapter(false);
+        hostNet.other = guestNet; guestNet.other = hostNet;
+        var hostCoop = new HybridCoopManager { Router = new HybridPacketRouter(hostNet) };
+        var guestCoop = new HybridCoopManager { Router = new HybridPacketRouter(guestNet) };
+        var hostVote = new EasyHKMP.HybridCoop.Infra.NpcVoteManager();
+        var guestVote = new EasyHKMP.HybridCoop.Infra.NpcVoteManager();
+        var hostVoteUi = new EasyHKMP.HybridCoop.Infra.NpcVoteToastUI();
+        var guestVoteUi = new EasyHKMP.HybridCoop.Infra.NpcVoteToastUI();
+        var guestCarry = new CarryController();
+        guestCoop.Carry = guestCarry;
+        guestCarry.Initialize(guestCoop, guestNet);
+        hostVote.Initialize(hostNet, hostCoop.Router, hostVoteUi, hostCoop.Config);
+        guestVote.Initialize(guestNet, guestCoop.Router, guestVoteUi, guestCoop.Config);
+        var gm = new GameManager { gameState = GlobalEnums.GameState.PLAYING };
+        var hero = new HeroController();
+
+        void SelectHost() { GameManager.instance = gm; HeroController.instance = hero; HybridCoopManager.Instance = hostCoop; }
+        void SelectGuest() { GameManager.instance = gm; HeroController.instance = hero; HybridCoopManager.Instance = guestCoop; }
+
+        // M9 + N11: Real NpcVoteManager.RestoreDecisions preserves Carefree Melody (level 5) and removes Grimmchild (level 3) + SharedBoolFlags["gotCharm_40"]!
+        SelectHost();
+        PlayerData.instance = new PlayerData { gotCharm_40 = true, equippedCharm_40 = true, grimmChildLevel = 5 };
+        PlayerData.instance.equippedCharms.Add(40);
+        hostCoop.ItemSync.SharedBoolFlags.Add("gotCharm_40");
+        hostVote.RestoreDecisions(new[] { nameof(PlayerData.destroyedNightmareLantern) });
+        check(PlayerData.instance.gotCharm_40 && PlayerData.instance.equippedCharm_40 &&
+              PlayerData.instance.equippedCharms.Contains(40) &&
+              hostCoop.ItemSync.SharedBoolFlags.Contains("gotCharm_40"),
+            "M9 real NpcVoteManager.ApplyDecision preserves Carefree Melody (grimmChildLevel == 5)");
+
+        PlayerData.instance = new PlayerData { gotCharm_40 = true, equippedCharm_40 = true, grimmChildLevel = 3 };
+        PlayerData.instance.equippedCharms.Add(40);
+        hostCoop.ItemSync.SharedBoolFlags.Add("gotCharm_40");
+        hostVote.RestoreDecisions(new[] { nameof(PlayerData.destroyedNightmareLantern) });
+        check(!PlayerData.instance.gotCharm_40 && !PlayerData.instance.equippedCharm_40 &&
+              !PlayerData.instance.equippedCharms.Contains(40) &&
+              !hostCoop.ItemSync.SharedBoolFlags.Contains("gotCharm_40") &&
+              PlayerData.instance.notchesRecalculated == 1 && hero.charmUpdates == 1,
+            "M9/N11 real NpcVoteManager.ApplyDecision removes Grimmchild (level <= 4) and strips gotCharm_40 from SharedBoolFlags");
+
+        // N10: SyncDecision received during IsInSceneTransition queues and auto-applies in Update() once transition finishes!
+        SelectHost();
+        hostVote.RestoreDecisions(new[] { nameof(PlayerData.nailsmithSpared) });
+        hostVote.BroadcastDecisions();
+        SelectGuest();
+        PlayerData.instance = new PlayerData();
+        gm.IsInSceneTransition = true;
+        guestNet.Read();
+        check(!PlayerData.instance.nailsmithSpared, "N10: SyncDecision defers while IsInSceneTransition is true");
+        gm.IsInSceneTransition = false;
+        Call(guestVote, "Update");
+        check(PlayerData.instance.nailsmithSpared, "N10: real NpcVoteManager.Update flushes pending SyncDecision once scene settles");
+
+        // N10b: CancelPendingVote clears queued decisions so disconnect never leaks into next session
+        SelectHost();
+        hostVote.RestoreDecisions(new[] { nameof(PlayerData.zoteRescuedDeepnest) });
+        hostVote.BroadcastDecisions();
+        SelectGuest();
+        PlayerData.instance = new PlayerData();
+        gm.IsInSceneTransition = true;
+        guestNet.Read();
+        guestVote.CancelPendingVote("disconnect");
+        gm.IsInSceneTransition = false;
+        Call(guestVote, "Update");
+        check(!PlayerData.instance.zoteRescuedDeepnest, "N10: CancelPendingVote clears pending SyncDecision queue on disconnect");
+
+        // M2-09: Out-of-order Cancel arriving before Propose drops late Propose (cannot orphan _remotePermits)!
+        SelectHost(); hostVote.RestoreDecisions(Array.Empty<string>());
+        SelectGuest(); guestVote.RestoreDecisions(Array.Empty<string>());
+        var sentPayloads = new List<byte[]>();
+        using (var ms = new MemoryStream())
+        using (var bw = new BinaryWriter(ms)) {
+            bw.Write((byte)EasyHKMP.HybridCoop.Infra.NpcVoteEvent.Cancel);
+            bw.Write(77);
+            bw.Write(nameof(PlayerData.nailsmithKilled));
+            sentPayloads.Add(ms.ToArray());
+        }
+        using (var ms = new MemoryStream())
+        using (var bw = new BinaryWriter(ms)) {
+            bw.Write((byte)EasyHKMP.HybridCoop.Infra.NpcVoteEvent.Propose);
+            bw.Write(77);
+            bw.Write(nameof(PlayerData.nailsmithKilled));
+            sentPayloads.Add(ms.ToArray());
+        }
+        SelectHost();
+        hostCoop.Router.SendReliable(HybridPacketId.NpcVote, sentPayloads[0]); // Cancel #77 first
+        hostCoop.Router.SendReliable(HybridPacketId.NpcVote, sentPayloads[1]); // Late Propose #77 second
+        SelectGuest();
+        guestNet.Read();
+        check(!guestVote.HasActiveVote && !guestVoteUi.visible,
+            "M2-09: real NpcVoteManager drops out-of-order Propose after Cancel arrived");
+
+        // 5-11: Opening or receiving an NPC proposal cancels pending Carry offer on BOTH peers!
+        var hostCarry = new CarryController();
+        hostCoop.Carry = hostCarry;
+        hostCarry.Initialize(hostCoop, hostNet);
+        SceneManager.current = new Scene { name = "Town" };
+        SelectHost();
+        using (var ms = new MemoryStream())
+        using (var bw = new BinaryWriter(ms)) {
+            bw.Write((byte)0); // CarryController.Event.Offer
+            bw.Write(1);
+            bw.Write("Town");
+            hostCoop.Router.SendReliable(HybridPacketId.Carry, ms.ToArray());
+        }
+        SelectGuest();
+        guestNet.Read();
+        var carryStateField = typeof(CarryController).GetField("_state", BindingFlags.NonPublic | BindingFlags.Instance);
+        check(carryStateField.GetValue(guestCarry).ToString() == "Offered",
+            "5-11: guest holds active Carry offer before NPC vote arrives");
+        SelectHost();
+        hostVote.RequestBranchAgreement(nameof(PlayerData.nailsmithKilled), "Kill", null, null);
+        SelectGuest();
+        guestNet.Read();
+        check(guestVote.HasActiveVote && guestVoteUi.visible, "5-11: NPC vote opens on receiver");
+        check(carryStateField.GetValue(guestCarry).ToString() == "Idle",
+            "5-11: receiving an NPC proposal cancels any pending Carry offer so prompts never overlap");
+        guestVote.CancelPendingVote("cleanup");
+        hostVote.CancelPendingVote("cleanup");
     }
 }

@@ -137,22 +137,31 @@ internal sealed class FallenMask : MonoBehaviour {
         }
     }
 
+    // S8: Called on the exact SoulReturn arrival frame when local control unlocks so body visibility,
+    // Focus burst, and control unlock occur together with zero invisible-knight gap.
+    internal void FinishRevealNow() {
+        if (!_body || _revealed) return;
+        _revealed = true;
+        _rising = true;
+        Core.HybridCoopManager.Instance?.ReviveUI?.Release();
+        if (_target) Core.NativeFx.SpawnFocusBurst(_target.position + Vector3.up * 0.2f, 1.15f, 1.5f);
+        _body.forceRenderingOff = _wasHidden;
+        if (_pivot) _pivot.gameObject.SetActive(false);
+        if (_cloak) _cloak.gameObject.SetActive(false);
+    }
+
     private void Draw() {
         if (!_body) return;
         transform.position = _target.position + Vector3.back * 0.25f;
         float age = Time.time - _start;
-        if (_rising && age >= 0.60f && !_revealed) {
-            _revealed = true;
-            Core.HybridCoopManager.Instance?.ReviveUI?.Release();
-            Core.NativeFx.SpawnFocusBurst(_target.position + Vector3.up * 0.2f, 1.15f, 1.5f);
-            _body.forceRenderingOff = _wasHidden;
-            _pivot.gameObject.SetActive(false);
-            if (_cloak) _cloak.gameObject.SetActive(false);
+        float revealAt = Core.SoulReturn.Duration;
+        if (_rising && age >= revealAt && !_revealed) {
+            FinishRevealNow();
         }
         float t = Time.time - _hit;
         float shake = Clamp01(1f - t / 0.24f);
         float wobble = shake * shake * Sin(t * 64f);
-        float progress = Clamp01(age / (_rising ? 0.53f : 0.64f));
+        float progress = Clamp01(age / (_rising ? revealAt : 0.64f));
         float lift = SmoothStep(0, 1, _rising ? progress : 1 - progress);
         float arc = Sin(PI * progress);
         _pivot.localRotation = Quaternion.Euler(0, 0, -54 * (1 - lift) + wobble * 16);

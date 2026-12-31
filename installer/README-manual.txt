@@ -5,7 +5,10 @@ Everybody else: the 1-Click installer (EasyHKMP-Installer.exe / .command / .sh) 
 https://github.com/ThunderConch/EasyHKMP
 
 BEFORE YOU START
-Close the game and copy your saves somewhere safe. This is where they are:
+Close the game, copy your saves somewhere safe, AND make a separate backup copy of your original vanilla
+Managed/Assembly-CSharp.dll (for example, copy it to your Desktop or Documents). Manual installation does NOT create
+the automatic install manifest (EasyHKMP-install-manifest.tsv) used by the 1-Click uninstaller.
+This is where your saves are:
   Windows: %USERPROFILE%\AppData\LocalLow\Team Cherry\Hollow Knight
            (press Win+R, paste that and press Enter)
   Linux:   ~/.config/unity3d/Team Cherry/Hollow Knight
@@ -47,10 +50,14 @@ You don't have to do this again for a new version of the mod. Press Update under
 Only when Steam updates the game itself, the Modding API is gone. Then do steps 2 to 4 again.
 
 REMOVE IT
-Run EasyHKMP-Installer and choose [2] Uninstall & Restore Vanilla (or pass --uninstall) to remove HKMP and restore the
-backed-up vanilla Assembly-CSharp.dll automatically (your saves and backups are never touched).
-Or delete Managed/Mods/HKMP manually. To get rid of the Modding API too, right-click Hollow Knight in Steam > Properties >
-Installed Files > Verify integrity of game files. If you use other mods, leave the Modding API there, they need it.
+Because manual installation does not write Managed/EasyHKMP-install-manifest.tsv or Managed/EasyHKMP-backups/, the
+1-Click installer's automatic vanilla restore will intentionally leave manually copied files untouched.
+To remove a manual install cleanly without losing user configs (whitelist.json, Skins/, auth files):
+1. Delete only the mod files you manually copied into Managed/Mods/HKMP (HKMP.dll, BouncyCastle.Cryptography.dll,
+   and README/LICENSE files) — keep whitelist.json and any personal folders intact.
+2. To remove the Modding API as well, restore your backed-up vanilla Assembly-CSharp.dll or right-click Hollow Knight
+   in Steam > Properties > Installed Files > Verify integrity of game files. (If you use other mods, leave the Modding
+   API installed.)
 
 If you get stuck, tell me where: https://github.com/ThunderConch/EasyHKMP/issues
 This is a modified version of HKMP by Extremelyd1 and contributors (LGPL-2.1), not an official release. The licences are in

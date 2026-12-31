@@ -26,6 +26,7 @@ namespace EasyHKMP.HybridCoop.Revive
         public bool HasShadePos;
         public float ShadeX;
         public float ShadeY;
+        public uint HitSeq;
 
         public byte[] Serialize()
         {
@@ -44,6 +45,7 @@ namespace EasyHKMP.HybridCoop.Revive
                     bw.Write(ShadeX);
                     bw.Write(ShadeY);
                 }
+                bw.Write(HitSeq);
                 return ms.ToArray();
             }
         }
@@ -70,6 +72,10 @@ namespace EasyHKMP.HybridCoop.Revive
                         p.ShadeX = br.ReadSingle();
                         p.ShadeY = br.ReadSingle();
                     }
+                }
+                if (ms.Position + 4 <= ms.Length)
+                {
+                    p.HitSeq = br.ReadUInt32();
                 }
                 return p;
             }

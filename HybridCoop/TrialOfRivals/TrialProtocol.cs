@@ -28,7 +28,10 @@ public enum TrialEvent : byte {
     DeclineEntry = 22,
     CharmsChanged = 23,
     BossActionEnd = 24,
-    BossApexOrbs = 25
+    BossApexOrbs = 25,
+    PrepArrived = 26,
+    MatchStartAck = 27,
+    BossLandImpact = 28
 }
 
 public enum TrialConfigTarget : byte {
@@ -60,6 +63,7 @@ public sealed class TrialMatchConfig {
     public byte JarFrequencyTier { get; private set; } = 1; // 0: Rare (35-40s), 1: Default (20-25s), 2: Mayhem (10-12s)
     public ulong EnabledBossMask { get; private set; }
     public byte WinsTarget { get; private set; } // 0: Infinite free rematch, 2: First-to-2 (Bo3), 3: First-to-3 (Bo5)
+    public uint SessionId { get; private set; }
     public uint Revision { get; private set; }
 
     public bool IsPureKnightMode => EnabledBossMask == 0UL;
@@ -76,15 +80,36 @@ public sealed class TrialMatchConfig {
     };
 
     public void Reset(ulong registeredBossMask) {
+        ResetForSession(SessionId + 1u, registeredBossMask, isHost: true);
+    }
+
+    // PR-06: Session-scoped reset so a prior aborted entry can never leave Guest with a higher Revision
+    // than Host's next session baseline.
+    public void ResetForSession(uint sessionId, ulong registeredBossMask, bool isHost) {
+        SessionId = sessionId;
         MaxStocks = 3;
         JarFrequencyTier = 1;
         EnabledBossMask = registeredBossMask;
         WinsTarget = 0;
-        Revision++;
+        Revision = isHost ? 1u : 0u;
     }
 
-    public bool ApplySync(byte maxStocks, byte jarFrequencyTier, ulong enabledBossMask, byte winsTarget = 0, uint? revision = null) {
-        // PR-06: Reject stale out-of-order ConfigSync packets whose revision is older than our current revision.
+    public bool ApplySync(byte maxStocks, byte jarFrequencyTier, ulong enabledBossMask, byte winsTarget = 0,
+        uint? revision = null, uint? sessionId = null) {
+        // PR-06 / P1-1: Within a bound session, reject mismatched older sessions; when SessionId == 0
+        // (fresh/reconnected peer) or a strictly newer session arrives, adopt it and reset Revision baseline.
+        if (sessionId.HasValue && sessionId.Value != 0) {
+            if (SessionId == 0) {
+                SessionId = sessionId.Value;
+                Revision = 0u;
+            } else if (sessionId.Value < SessionId) {
+                return false;
+            } else if (sessionId.Value > SessionId) {
+                SessionId = sessionId.Value;
+                Revision = 0u;
+            }
+        }
+        // Within the same session, reject stale out-of-order ConfigSync packets with an older revision.
         if (revision.HasValue && revision.Value != 0 && revision.Value < Revision) {
             return false;
         }
@@ -199,7 +224,7 @@ public sealed class TrialArmorBucket {
     public int CurrentHp { get; private set; }
     private float _recentBurst;
     private float _lastHitAt = float.NegativeInfinity;
-    private float _lastNailSenderAt = float.NegativeInfinity;
+    private readonly List<(uint BurstId, float SenderAt)> _recentNailHits = new(16);
     private readonly Dictionary<uint, int> _castDamageByBurstId = new();
     private readonly Queue<uint> _castOrder = new();
 
@@ -211,7 +236,7 @@ public sealed class TrialArmorBucket {
         CurrentHp = MaxHp;
         _recentBurst = 0f;
         _lastHitAt = float.NegativeInfinity;
-        _lastNailSenderAt = float.NegativeInfinity;
+        _recentNailHits.Clear();
         _castDamageByBurstId.Clear();
         _castOrder.Clear();
     }
@@ -230,16 +255,23 @@ public sealed class TrialArmorBucket {
             if (castRemaining <= 0) return 0;
         }
 
-        // TC-03: Distinct nail swings with valid sender spacing (>= 0.14s) are never clipped by network
-        // arrival bunching, while still respecting the per-swing 40% cap.
+        // TC-03: Distinct nail swings with valid bidirectional sender spacing (>= 0.14s) are never
+        // dropped by out-of-order arrival or packet bunching, while still enforcing duplicates & 40% cap.
         if (!isSpell && burstId != 0) {
-            if (senderNow.HasValue && !float.IsNegativeInfinity(_lastNailSenderAt) &&
-                senderNow.Value - _lastNailSenderAt < 0.14f) {
-                return 0;
+            if (senderNow.HasValue) {
+                for (int i = 0; i < _recentNailHits.Count; i++) {
+                    var prev = _recentNailHits[i];
+                    if (prev.BurstId == burstId || Math.Abs(senderNow.Value - prev.SenderAt) < 0.14f) {
+                        return 0;
+                    }
+                }
             }
             int nailApplied = Math.Min(Math.Min(rawDamage, castRemaining), CurrentHp);
             if (nailApplied <= 0) return 0;
-            if (senderNow.HasValue) _lastNailSenderAt = senderNow.Value;
+            if (senderNow.HasValue) {
+                _recentNailHits.Add((burstId, senderNow.Value));
+                if (_recentNailHits.Count > 16) _recentNailHits.RemoveAt(0);
+            }
             CurrentHp -= nailApplied;
             RecordBurstDamage(burstId, nailApplied);
             return nailApplied;
@@ -298,14 +330,14 @@ public sealed class TrialJarState {
     public float NextSpawnAt { get; private set; }
     public float SpawnX { get; private set; }
     private readonly Dictionary<ushort, float> _lastHitByPlayer = new();
-    private readonly Dictionary<ushort, float> _lastSenderClockByPlayer = new();
+    private readonly Dictionary<ushort, List<(uint Seq, float SenderAt)>> _senderHitsByPlayer = new();
     private readonly Dictionary<ushort, (float hostStart, float senderStart)> _clockAnchorByPlayer = new();
 
     public void ScheduleNext(float now, float offsetSeconds) {
         Active = false;
         HitsRemaining = 0;
         _lastHitByPlayer.Clear();
-        _lastSenderClockByPlayer.Clear();
+        _senderHitsByPlayer.Clear();
         _clockAnchorByPlayer.Clear();
         NextSpawnAt = now + Math.Max(1f, offsetSeconds);
     }
@@ -317,7 +349,7 @@ public sealed class TrialJarState {
         HitsRemaining = MaxHits;
         SpawnedAt = now;
         _lastHitByPlayer.Clear();
-        _lastSenderClockByPlayer.Clear();
+        _senderHitsByPlayer.Clear();
         _clockAnchorByPlayer.Clear();
         SpawnX = spawnX;
         return true;
@@ -330,9 +362,10 @@ public sealed class TrialJarState {
     }
 
     // Returns true if this hit broke the jar (caller becomes the single authoritative boss winner).
-    // TC-09: Allows legitimate >= 0.25s sender hits even when bunched into <80ms host arrival gaps,
-    // while bounding cumulative sender clock drift to 0.35s against spoofed speed hacks.
-    public bool TryRegisterHit(int jarId, ushort playerId, float now, out bool accepted, float? senderNow = null) {
+    // TC-09: Allows legitimate >= 0.25s sender hits even when bunched OR reordered in transit,
+    // while blocking duplicate hitSeq, < 0.25s double-taps, and > 0.35s forward clock spoofing.
+    public bool TryRegisterHit(int jarId, ushort playerId, float now, out bool accepted,
+        float? senderNow = null, uint hitSeq = 0) {
         accepted = false;
         if (!Active || jarId != JarId || HitsRemaining <= 0) return false;
         float age = now - SpawnedAt;
@@ -340,9 +373,14 @@ public sealed class TrialJarState {
 
         bool hasPrevHost = _lastHitByPlayer.TryGetValue(playerId, out float lastHostAt);
         if (senderNow.HasValue) {
-            if (_lastSenderClockByPlayer.TryGetValue(playerId, out float lastSenderAt)) {
-                float senderDelta = senderNow.Value - lastSenderAt;
-                if (senderDelta < HitCooldown) return false;
+            if (_senderHitsByPlayer.TryGetValue(playerId, out var priorHits)) {
+                for (int i = 0; i < priorHits.Count; i++) {
+                    var prev = priorHits[i];
+                    if ((hitSeq != 0 && prev.Seq == hitSeq) ||
+                        Math.Abs(senderNow.Value - prev.SenderAt) < HitCooldown) {
+                        return false;
+                    }
+                }
             }
             if (_clockAnchorByPlayer.TryGetValue(playerId, out var anchor)) {
                 float senderElapsed = senderNow.Value - anchor.senderStart;
@@ -356,7 +394,11 @@ public sealed class TrialJarState {
         accepted = true;
         _lastHitByPlayer[playerId] = now;
         if (senderNow.HasValue) {
-            _lastSenderClockByPlayer[playerId] = senderNow.Value;
+            if (!_senderHitsByPlayer.TryGetValue(playerId, out var list)) {
+                list = new List<(uint, float)>(8);
+                _senderHitsByPlayer[playerId] = list;
+            }
+            list.Add((hitSeq, senderNow.Value));
             if (!_clockAnchorByPlayer.ContainsKey(playerId)) {
                 _clockAnchorByPlayer[playerId] = (now, senderNow.Value);
             }
@@ -424,12 +466,24 @@ public sealed class TrialSeriesState {
     public bool HasLastWinner { get; private set; }
     public bool LastWinnerIsHost { get; private set; }
     public bool PendingAwardAnimation { get; private set; }
+    public uint ScoreSeq { get; private set; }
 
     public bool IsSeriesComplete => WinsTarget > 0 && (HostWins >= WinsTarget || GuestWins >= WinsTarget);
     public bool IsHostMatchPoint => WinsTarget > 0 && !IsSeriesComplete && HostWins == WinsTarget - 1;
     public bool IsGuestMatchPoint => WinsTarget > 0 && !IsSeriesComplete && GuestWins == WinsTarget - 1;
     public bool IsHostChampion => IsSeriesComplete && HostWins >= WinsTarget;
     public bool IsGuestChampion => IsSeriesComplete && GuestWins >= WinsTarget;
+
+    public void ResetForSession() {
+        ScoreSeq = 0u;
+        WinsTarget = 0;
+        HostWins = 0;
+        GuestWins = 0;
+        HasLastWinner = false;
+        LastWinnerIsHost = false;
+        PendingAwardAnimation = false;
+        ResetMatchGuards();
+    }
 
     public void SetTarget(byte winsTarget) {
         WinsTarget = TrialMatchConfig.NormalizeWinsTarget(winsTarget);
@@ -442,10 +496,19 @@ public sealed class TrialSeriesState {
         HasLastWinner = false;
         LastWinnerIsHost = false;
         PendingAwardAnimation = false;
+        ScoreSeq++;
     }
 
-    public void SyncFromHost(byte winsTarget, byte hostWins, byte guestWins,
-        bool hasLastWinner, bool lastWinnerIsHost, bool pendingAward) {
+    // TC-01: Monotonic ScoreSeq prevents a delayed pre-void ConfigSync (2 wins) from overwriting
+    // a newer post-void ConfigSync (1 win) even when Config.Revision did not change.
+    public bool SyncFromHost(byte winsTarget, byte hostWins, byte guestWins,
+        bool hasLastWinner, bool lastWinnerIsHost, bool pendingAward, uint? scoreSeq = null, bool newSession = false) {
+        if (newSession) ScoreSeq = 0u;
+        if (scoreSeq.HasValue && scoreSeq.Value != 0 && scoreSeq.Value < ScoreSeq) {
+            return false;
+        }
+        if (scoreSeq.HasValue && scoreSeq.Value != 0) ScoreSeq = scoreSeq.Value;
+
         WinsTarget = TrialMatchConfig.NormalizeWinsTarget(winsTarget);
         if (WinsTarget == 0) {
             HostWins = 0;
@@ -453,13 +516,14 @@ public sealed class TrialSeriesState {
             HasLastWinner = hasLastWinner;
             LastWinnerIsHost = lastWinnerIsHost;
             PendingAwardAnimation = false;
-            return;
+            return true;
         }
         HostWins = Math.Min(hostWins, WinsTarget);
         GuestWins = Math.Min(guestWins, WinsTarget);
         HasLastWinner = hasLastWinner;
         LastWinnerIsHost = lastWinnerIsHost;
         PendingAwardAnimation = pendingAward && hasLastWinner && (lastWinnerIsHost ? HostWins > 0 : GuestWins > 0);
+        return true;
     }
 
     // Records a round victory. Returns true when this win completes the series.
@@ -476,6 +540,7 @@ public sealed class TrialSeriesState {
             _lastScoredMatchGen = 0;
             PendingAwardAnimation = false;
             HasLastWinner = false;
+            ScoreSeq++;
         }
     }
 
@@ -488,6 +553,7 @@ public sealed class TrialSeriesState {
             HasLastWinner = true;
             LastWinnerIsHost = hostWon;
             PendingAwardAnimation = false;
+            ScoreSeq++;
             return false;
         }
         if (IsSeriesComplete) {
@@ -498,6 +564,7 @@ public sealed class TrialSeriesState {
         HasLastWinner = true;
         LastWinnerIsHost = hostWon;
         PendingAwardAnimation = true;
+        ScoreSeq++;
         return IsSeriesComplete;
     }
 
@@ -513,6 +580,46 @@ public sealed class TrialSeriesState {
         if (!IsSeriesComplete) return false;
         ResetScores();
         return true;
+    }
+}
+
+// PR-02: Collision-free charm loadout comparison replacing integer polynomial hashing.
+public static class TrialCharmSnapshot {
+    public static List<int> Capture(IList<int> equippedCharms) {
+        var copy = new List<int>();
+        if (equippedCharms != null) {
+            for (int i = 0; i < equippedCharms.Count; i++) copy.Add(equippedCharms[i]);
+            copy.Sort();
+        }
+        return copy;
+    }
+
+    public static bool Equals(IReadOnlyList<int> a, bool overA, IReadOnlyList<int> b, bool overB) {
+        if (overA != overB) return false;
+        int ca = a?.Count ?? 0;
+        int cb = b?.Count ?? 0;
+        if (ca != cb) return false;
+        for (int i = 0; i < ca; i++) {
+            if (a[i] != b[i]) return false;
+        }
+        return true;
+    }
+}
+
+// B02: Per-transform action ordering tracker so an out-of-order BossActionEnd arriving
+// BEFORE BossAction discards the late BossAction instead of spawning a ghost strike zone.
+public sealed class TrialActionOrderTracker {
+    private readonly HashSet<uint> _endedIds = new();
+
+    public void Reset() => _endedIds.Clear();
+
+    public bool TryStart(uint actionId) {
+        if (actionId == 0) return true;
+        return !_endedIds.Contains(actionId);
+    }
+
+    public void MarkEnded(uint actionId) {
+        if (actionId != 0) _endedIds.Add(actionId);
     }
 }
 

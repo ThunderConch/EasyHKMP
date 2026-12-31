@@ -33,6 +33,7 @@ namespace EasyHKMP.HybridCoop.Core
         public ShopSyncHooks ShopSync { get; private set; }
         public PartnerWarpController PartnerWarp { get; private set; }
         public MapPinTracker MapPins { get; private set; }
+        internal CarryController Carry { get; private set; }
 
         // Part 3
         public BossSummonManager BossSummon { get; private set; }
@@ -65,7 +66,7 @@ namespace EasyHKMP.HybridCoop.Core
             Config = config;
             CoopInput.UseTapReleaseForCarryKey = true;
             CoopInput.TextInputActiveProvider = IsUiTextInputOrPaused;
-            CoopInput.ExclusivePromptActiveProvider = () => NpcVoteUI?.IsVisible == true;
+            CoopInput.ExclusivePromptActiveProvider = () => NpcVoteUI?.IsVisible == true || NpcVote?.HasActiveVote == true;
             On.HeroController.CanQuickMap += OnCanQuickMap;
             Router = new HybridPacketRouter(transport);
             Effects = gameObject.AddComponent<CoopEffects>();
@@ -106,7 +107,8 @@ namespace EasyHKMP.HybridCoop.Core
             {
                 Lobby = new HybridReadyLobby(adapter, Router);
                 adapter.ClientManager.DisconnectEvent += Lobby.Reset;
-                gameObject.AddComponent<CarryController>().Initialize(this, adapter);
+                Carry = gameObject.AddComponent<CarryController>();
+                Carry.Initialize(this, adapter);
                 _bridge = gameObject.AddComponent<HybridCoopGameBridge>();
                 _bridge.Initialize(this, adapter);
             }

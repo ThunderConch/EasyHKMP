@@ -33,6 +33,7 @@ namespace EasyHKMP.HybridCoop.Revive
 
         internal void Fracture(bool localHit = false) => _rattle.Fracture(localHit);
         internal void Release() => _rattle.Release();
+        internal void FinishLocalReveal() => _local?.FinishRevealNow();
 
         internal bool Covers(Transform root) =>
             (_local && _local.Covers(root)) || (_remote && _remote.Covers(root));

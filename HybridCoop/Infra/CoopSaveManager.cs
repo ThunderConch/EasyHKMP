@@ -130,6 +130,8 @@ namespace EasyHKMP.HybridCoop.Infra
             _snapshot = new HybridCoopSaveFile { SlotId = slotId };
             _resumePosition = null;
             _initialSpawn = null;
+            // Reset per-slot host rules to defaults while preserving personal key bindings (N12).
+            HybridCoopManager.Instance?.Config?.ResetRulesToDefaults();
             // Preserve already-received host progress & NPC decisions queued during slot selection and re-request a snapshot.
             _itemSync.ResetProgress(keepPending: true);
             _sendProgressWhenReady = true;
@@ -342,6 +344,7 @@ namespace EasyHKMP.HybridCoop.Infra
             _resumePosition = null;
             _initialSpawn = null;
             _sendProgressWhenReady = false;
+            HybridCoopManager.Instance?.Config?.ResetRulesToDefaults();
             _itemSync.ResetProgress();
             HybridCoopManager.Instance?.NpcVote?.RestoreDecisions(null, keepPending: false);
         }
@@ -377,13 +380,22 @@ namespace EasyHKMP.HybridCoop.Infra
                 void SaveNative() => orig(game, slotId, saved =>
                 {
                     bool ok = saved;
-                    // Guard against delayed async save callbacks arriving after Trial loadout or slot switch.
-                    if (saved && saveEpoch == _trialSaveEpoch && _protectedSlot == expectedSlot &&
-                        HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive != true)
+                    // Guard against delayed async save callbacks arriving after Trial loadout or slot switch (N09).
+                    if (saved)
                     {
-                        bool metaOk = SaveCapturedSnapshot(expectedSlot, true, capturedSave);
-                        if (metaOk) Logger.Log($"[HybridCoop] Saved dedicated co-op slot {expectedSlot}.");
-                        else ok = false;
+                        if (saveEpoch == _trialSaveEpoch && _protectedSlot == expectedSlot &&
+                            capturedSave != null &&
+                            HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive != true)
+                        {
+                            bool metaOk = SaveCapturedSnapshot(expectedSlot, true, capturedSave);
+                            if (metaOk) Logger.Log($"[HybridCoop] Saved dedicated co-op slot {expectedSlot}.");
+                            else ok = false;
+                        }
+                        else
+                        {
+                            Logger.LogWarn($"[HybridCoop] Discarded stale co-op metadata write for slot {expectedSlot}.");
+                            ok = false;
+                        }
                     }
                     callback?.Invoke(ok);
                 });
@@ -411,8 +423,32 @@ namespace EasyHKMP.HybridCoop.Infra
                 EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession) return;
             if (!HasLoadedSlot || Benches.ContainsKey(visit.Key)) return;
             Benches.Add(visit.Key, visit);
-            // The native bench save can complete before PlayerData.atBench becomes true.
-            SaveSnapshot(_protectedSlot, UsesDedicatedProfiles);
+            // The native bench save can complete before PlayerData.atBench becomes true, OR can fail.
+            // Persist ONLY the newly visited bench list into the already-committed snapshot so uncommitted
+            // unique pickups/flags are NEVER written before native .dat save returns saved == true (N13).
+            SaveBenchListOnly(_protectedSlot, UsesDedicatedProfiles);
+        }
+
+        private bool SaveBenchListOnly(int slotId, bool dedicated)
+        {
+            if (HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive == true ||
+                EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession) return false;
+            if (slotId <= 0) return false;
+            string path = GetCoopSavePath(slotId, dedicated);
+            var existing = ReadSnapshot(path) ?? (_protectedSlot == slotId && _snapshot != null
+                ? JsonConvert.DeserializeObject<HybridCoopSaveFile>(JsonConvert.SerializeObject(_snapshot))
+                : new HybridCoopSaveFile { SlotId = slotId });
+            string steamId = _transport.LocalSteamId ?? "local";
+            existing.Players ??= new List<PlayerIndividualSaveData>();
+            var individual = existing.Players.Find(p => p.SteamId == steamId);
+            if (individual == null)
+            {
+                individual = new PlayerIndividualSaveData { SteamId = steamId };
+                existing.Players.Add(individual);
+            }
+            individual.Benches ??= new List<BenchVisit>();
+            CoopBenchMergePolicy.ApplyBenchOnly(individual.Benches, Benches.Values);
+            return SaveCapturedSnapshot(slotId, dedicated, existing);
         }
 
         private bool SaveSnapshot(int slotId, bool dedicated)
@@ -546,16 +582,19 @@ namespace EasyHKMP.HybridCoop.Infra
             _protectedSlot = slotId;
             try
             {
+                var coop = HybridCoopManager.Instance;
+                // Always reset per-slot host rules to defaults first so settings never bleed from a prior slot (N12).
+                coop?.Config?.ResetRulesToDefaults();
+
                 _snapshot = ReadSnapshot(GetCoopSavePath(slotId, UsesDedicatedProfiles));
                 if (_snapshot == null)
                 {
-                    HybridCoopManager.Instance?.NpcVote?.FlushPendingDecisions();
+                    coop?.NpcVote?.FlushPendingDecisions();
                     return;
                 }
 
                 _itemSync.RestoreProgress(_snapshot.SharedBoolFlags, _snapshot.CollectedUniquePickups,
                     _snapshot.SharedIntFlags, _snapshot.SharedSceneFlags, _snapshot.CollectedPickupRewards);
-                var coop = HybridCoopManager.Instance;
                 coop?.NpcVote?.RestoreDecisions(_snapshot.NpcDecisions, keepPending: true);
                 coop?.NpcVote?.FlushPendingDecisions();
                 if (coop?.Config != null && _snapshot.HostConfig != null)

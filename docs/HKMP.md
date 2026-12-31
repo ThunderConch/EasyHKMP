@@ -51,13 +51,10 @@ the server or execute commands that require higher permission.
 - `deauth [name|auth key]`: De-authorize the online player with the given username or auth key.
 
 ### Standalone server
-It is possible to run a standalone server on Windows, Linux and Mac.
-The latest executable of the server can be found on the [releases page](https://github.com/Extremelyd1/HKMP/releases).
-For Linux and Mac, the server can be run with [Mono](https://www.mono-project.com) installed.
-After installing Mono, the same executable can be run using `mono HKMPServer.exe <port>`.
+It is possible to run a standalone server on Windows, Linux and Mac built from this same **ThunderConch/EasyHKMP** repository (upstream Extremelyd1/HKMP servers use a different mod version and will reject EasyHKMP clients).
+Build `HKMPServer` from source using the instructions below, and deploy the **entire output folder** (`HKMPServer.exe` together with `HKMP.dll`, `Newtonsoft.Json.dll`, and `BouncyCastle.Cryptography.dll`).
+For Linux and Mac, the server can be run with [Mono](https://www.mono-project.com) installed using `mono HKMPServer.exe <port>`.
 Currently, the only command-line argument is the port that the server should be hosted on.
-
-Alternatively, a Docker image is available on [DockerHub](https://hub.docker.com/r/maximalmax90/hkmpserver) (courtesy of [maximalmax90](https://github.com/maximalmax90)).
 
 The server will read/create a settings file called `serversettings.json`, which can be changed to alter the default startup settings of the server.
 Alternatively, settings can be changed by running the settings command on the command line.
@@ -175,7 +172,9 @@ And the following assemblies are needed from **the Hollow Knight game/Unity**:
 - `UnityEngine.UIModule.dll`
 
 For Hollow Knight 1.5.12620 also `MMHOOK_TeamCherry.TK2D.dll` (modding API), `TeamCherry.TK2D.dll`,
-`TeamCherry.Localization.dll` and `Unity.TextMeshPro.dll`.
+`TeamCherry.Localization.dll`, `TeamCherry.SharedUtils.dll`, `Unity.TextMeshPro.dll`, `Mono.Cecil.dll`,
+`Newtonsoft.Json.dll`, `com.rlabrecque.steamworks.net.dll`, and `Assembly-CSharp-firstpass.dll`.
+In practice, point `-p:References=...` directly at the **entire Hollow Knight `Managed` folder** (with Modding API installed) rather than copying individual DLLs.
 
 All the files above can be found in the following directory based on your operating system (and might vary depending on installation):
 - **Windows**: `C:\Program Files (x86)\Steam\steamapps\common\Hollow Knight\hollow_knight_Data\Managed`.
@@ -200,7 +199,7 @@ dotnet build HKMP/HKMP.csproj -c Release -p:References=/path/to/Managed
 dotnet build HKMPServer/HKMPServer.csproj -c Release -p:References=/path/to/Managed
 ```
 
-Make sure to build `HKMP/HKMP.csproj` first (or pass `-p:References=...`) so the compiled `HKMP.dll` and `Newtonsoft.Json.dll` are embedded into `HKMPServer.exe`.
+Make sure to build `HKMP/HKMP.csproj` first (passing `-p:References=/path/to/Managed` to both commands). `HKMPServer.csproj` references `HKMP.dll` and `Newtonsoft.Json.dll` as output-directory dependencies (they are NOT embedded into a single-file `HKMPServer.exe`), so deploy the entire `HKMPServer/bin/Release/net472/` folder together.
 
 ## Patreon
 If you like this project and are interested in its development, consider becoming a supporter on

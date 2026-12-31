@@ -9,6 +9,7 @@ namespace EasyHKMP.HybridCoop.Infra
     /// </summary>
     public class NpcVoteToastUI : MonoBehaviour
     {
+        private const float GamepadConfirmHoldSeconds = 0.60f;
         private bool _visible;
         internal bool IsVisible => _visible;
         private int _openedFrame = -1;
@@ -16,6 +17,8 @@ namespace EasyHKMP.HybridCoop.Infra
         private float _remainingSeconds;
         private float _timeoutSeconds;
         private float _shownAt;
+        private float _gamepadAcceptHold;
+        private bool _gamepadWasHeldOnOpen;
         private Action _onAccept;
         private Action _onDecline;
         private string _outcomeText;
@@ -33,6 +36,8 @@ namespace EasyHKMP.HybridCoop.Infra
             _remainingSeconds = timeoutSeconds;
             _timeoutSeconds = Mathf.Max(1f, timeoutSeconds);
             _shownAt = Time.unscaledTime;
+            _gamepadAcceptHold = 0f;
+            _gamepadWasHeldOnOpen = Core.CoopInput.IsVoteAcceptGamepadHeld();
             _onAccept = onAccept;
             _onDecline = onDecline;
             _visible = true;
@@ -43,6 +48,8 @@ namespace EasyHKMP.HybridCoop.Infra
         public void Hide()
         {
             _visible = false;
+            _gamepadAcceptHold = 0f;
+            _gamepadWasHeldOnOpen = false;
             _onAccept = null;
             _onDecline = null;
         }
@@ -67,15 +74,36 @@ namespace EasyHKMP.HybridCoop.Infra
             KeyCode acceptKey = cfg != null ? cfg.AcceptKey : KeyCode.Y;
             KeyCode declineKey = cfg != null ? cfg.DeclineKey : KeyCode.N;
 
-            if (Core.CoopInput.AcceptPressed(acceptKey))
+            // Keyboard uses Y (distinct from Carry G). Gamepad requires a deliberate 0.60s hold of Up+QuickMap
+            // so a quick Carry tap can NEVER accidentally confirm an irreversible NPC branch (5-11).
+            bool accepted = Core.CoopInput.IsVoteAcceptKeyPressed(acceptKey);
+            if (!accepted)
+            {
+                bool gpHeld = Core.CoopInput.IsVoteAcceptGamepadHeld();
+                if (!gpHeld)
+                {
+                    _gamepadWasHeldOnOpen = false;
+                    _gamepadAcceptHold = 0f;
+                }
+                else if (!_gamepadWasHeldOnOpen)
+                {
+                    _gamepadAcceptHold += Time.unscaledDeltaTime;
+                    if (_gamepadAcceptHold >= GamepadConfirmHoldSeconds)
+                        accepted = true;
+                }
+            }
+
+            if (accepted)
             {
                 Core.CoopInput.ConsumeAccept();
+                _gamepadAcceptHold = 0f;
                 _visible = false;
                 _onAccept?.Invoke();
             }
             else if (Core.CoopInput.DeclinePressed(declineKey))
             {
                 Core.CoopInput.ConsumeDecline();
+                _gamepadAcceptHold = 0f;
                 _visible = false;
                 _onDecline?.Invoke();
             }
@@ -103,10 +131,19 @@ namespace EasyHKMP.HybridCoop.Infra
             KeyCode dec = cfg?.DeclineKey ?? KeyCode.N;
             if (Core.HybridCoopManager.Instance?.BossSummonUI?.IsVisible != true)
             {
-                Hkmp.Ui.CoopHud.DelayedWhisper(
-                    Hkmp.Ui.CoopText.Pick($"[{acc} / ↑+Map] Accept  ·  [{dec} / ↓+Map] Decline",
-                        $"[{acc} / ↑+지도] 동의  ·  [{dec} / ↓+지도] 거절"),
-                    elapsed, 3.5f);
+                if (_gamepadAcceptHold > 0.02f)
+                {
+                    int pct = Mathf.Clamp(Mathf.RoundToInt(_gamepadAcceptHold / GamepadConfirmHoldSeconds * 100f), 1, 100);
+                    Hkmp.Ui.CoopHud.Whisper(
+                        Hkmp.Ui.CoopText.Pick($"Confirming decision... {pct}%", $"결정 동의 중... {pct}%"), 0.5f);
+                }
+                else
+                {
+                    Hkmp.Ui.CoopHud.DelayedWhisper(
+                        Hkmp.Ui.CoopText.Pick($"[{acc} / Hold ↑+Map] Accept  ·  [{dec} / ↓+Map] Decline",
+                            $"[{acc} / ↑+지도 길게] 동의  ·  [{dec} / ↓+지도] 거절"),
+                        elapsed, 1.2f);
+                }
             }
         }
     }

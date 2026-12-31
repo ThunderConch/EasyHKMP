@@ -168,9 +168,10 @@ internal static class Updater {
     }
 
     private const string TempManifestName = "EasyHKMP-updater-temp.txt";
+    private const string StageDirPrefix = ".easyhkmp-upd-";
 
     /// <summary>
-    /// Delete only temporary files created by a previous in-game update (never user *.old/*.new files).
+    /// Delete only temporary staging directories/files created by a previous in-game update (never user *.old/*.new files).
     /// </summary>
     public static void RemoveOldFiles() {
         try {
@@ -181,10 +182,21 @@ internal static class Updater {
             var remaining = new List<string>();
             foreach (var raw in File.ReadAllLines(manifest)) {
                 var name = raw?.Trim();
-                if (string.IsNullOrEmpty(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) continue;
+                if (string.IsNullOrEmpty(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+                    name.Contains("..") || name.Contains("/") || name.Contains("\\")) continue;
+
+                var full = Path.Combine(dir, name);
+                if (name.StartsWith(StageDirPrefix, StringComparison.Ordinal)) {
+                    try {
+                        if (Directory.Exists(full)) Directory.Delete(full, true);
+                    } catch {
+                        remaining.Add(name);
+                    }
+                    continue;
+                }
+
                 if (!name.EndsWith(OldExtension, StringComparison.Ordinal) &&
                     !name.EndsWith(NewExtension, StringComparison.Ordinal)) continue;
-                var full = Path.Combine(dir, name);
                 try {
                     if (File.Exists(full)) File.Delete(full);
                 } catch {
@@ -222,7 +234,8 @@ internal static class Updater {
             files[entry.Name] = memory.ToArray();
         }
 
-        if (!files.ContainsKey("HKMP.dll") || !files.ContainsKey("BouncyCastle.Cryptography.dll")) {
+        if (!files.ContainsKey("HKMP.dll") || !files.ContainsKey("BouncyCastle.Cryptography.dll") ||
+            files["HKMP.dll"].Length == 0 || files["BouncyCastle.Cryptography.dll"].Length == 0) {
             throw new InvalidDataException("the download is missing required mod files (HKMP.dll / BouncyCastle.Cryptography.dll)");
         }
 
@@ -230,47 +243,105 @@ internal static class Updater {
     }
 
     /// <summary>
-    /// Replace the files in the given directory. Files that are in use can't be overwritten, but they can be renamed. If
-    /// anything goes wrong, the old files are put back.
+    /// Replace the files in the given directory using a fresh isolated per-update staging folder so pre-existing
+    /// user *.old/*.new backups are never touched or deleted. Also updates EasyHKMP-install-manifest.tsv hashes.
     /// </summary>
     private static void ReplaceFiles(Dictionary<string, byte[]> files, string directory) {
-        var paths = files.Keys.Select(name => Path.Combine(directory, name)).ToList();
-        var tempNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var stageName = StageDirPrefix + Guid.NewGuid().ToString("N");
+        var stageDir = Path.Combine(directory, stageName);
+        Directory.CreateDirectory(stageDir);
+
+        var tempEntries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var manifestPath = Path.Combine(directory, TempManifestName);
         if (File.Exists(manifestPath)) {
             foreach (var line in File.ReadAllLines(manifestPath)) {
                 var trimmed = line?.Trim();
-                if (!string.IsNullOrEmpty(trimmed)) tempNames.Add(trimmed);
+                if (!string.IsNullOrEmpty(trimmed)) tempEntries.Add(trimmed);
             }
         }
-        foreach (var file in files) {
-            var newName = file.Key + NewExtension;
-            tempNames.Add(newName);
-            tempNames.Add(file.Key + OldExtension);
-            File.WriteAllBytes(Path.Combine(directory, newName), file.Value);
-        }
-        File.WriteAllLines(manifestPath, tempNames);
+        tempEntries.Add(stageName);
+        File.WriteAllLines(manifestPath, tempEntries);
 
-        var replaced = new List<string>();
+        var newHashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        using (var sha = SHA256.Create()) {
+            foreach (var file in files) {
+                File.WriteAllBytes(Path.Combine(stageDir, file.Key + NewExtension), file.Value);
+                newHashes[file.Key] = BitConverter.ToString(sha.ComputeHash(file.Value)).Replace("-", "").ToLowerInvariant();
+            }
+        }
+
+        var replaced = new List<(string Name, string TargetPath, string OldPath)>();
         try {
-            foreach (var path in paths) {
-                File.Delete(path + OldExtension);
-                if (File.Exists(path)) {
-                    File.Move(path, path + OldExtension);
+            foreach (var file in files) {
+                var targetPath = Path.Combine(directory, file.Key);
+                var oldPath = Path.Combine(stageDir, file.Key + OldExtension);
+                var newPath = Path.Combine(stageDir, file.Key + NewExtension);
+                if (File.Exists(targetPath)) {
+                    File.Move(targetPath, oldPath);
                 }
 
-                replaced.Add(path);
-                File.Move(path + NewExtension, path);
+                replaced.Add((file.Key, targetPath, oldPath));
+                File.Move(newPath, targetPath);
             }
         } catch {
-            foreach (var path in replaced) {
-                File.Delete(path);
-                if (File.Exists(path + OldExtension)) {
-                    File.Move(path + OldExtension, path);
+            for (var i = replaced.Count - 1; i >= 0; i--) {
+                var item = replaced[i];
+                try {
+                    if (File.Exists(item.TargetPath)) File.Delete(item.TargetPath);
+                    if (File.Exists(item.OldPath)) File.Move(item.OldPath, item.TargetPath);
+                } catch {
+                    // Best-effort rollback of prior files before rethrowing
                 }
             }
 
             throw;
+        }
+
+        TryUpdateInstallManifest(directory, newHashes);
+    }
+
+    private static void TryUpdateInstallManifest(string modDir, Dictionary<string, string> updatedHashes) {
+        try {
+            var managedDir = Path.GetFullPath(Path.Combine(modDir, "..", ".."));
+            var manifestFile = Path.Combine(managedDir, "EasyHKMP-install-manifest.tsv");
+            if (!File.Exists(manifestFile)) return;
+
+            var lines = File.ReadAllLines(manifestFile);
+            var outLines = new List<string>(lines.Length + updatedHashes.Count);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var line in lines) {
+                if (string.IsNullOrEmpty(line) || line.StartsWith("#", StringComparison.Ordinal)) {
+                    outLines.Add(line);
+                    continue;
+                }
+
+                var parts = line.Split('\t');
+                if (parts.Length >= 4 && parts[0] == "MOD_FILE" &&
+                    parts[1].StartsWith("Mods/HKMP/", StringComparison.OrdinalIgnoreCase)) {
+                    var fileName = parts[1].Substring("Mods/HKMP/".Length);
+                    if (updatedHashes.TryGetValue(fileName, out var newSha)) {
+                        seen.Add(fileName);
+                        parts[3] = newSha;
+                        outLines.Add(string.Join("\t", parts));
+                        continue;
+                    }
+                }
+
+                outLines.Add(line);
+            }
+
+            foreach (var kv in updatedHashes) {
+                if (seen.Contains(kv.Key)) continue;
+                outLines.Add($"MOD_FILE\tMods/HKMP/{kv.Key}\t-\t{kv.Value}\t-");
+            }
+
+            var tmp = manifestFile + ".upd.tmp";
+            File.WriteAllLines(tmp, outLines, new System.Text.UTF8Encoding(false));
+            if (File.Exists(manifestFile)) File.Delete(manifestFile);
+            File.Move(tmp, manifestFile);
+        } catch (Exception e) {
+            Logger.Warn($"Could not refresh EasyHKMP-install-manifest.tsv after update: {e.Message}");
         }
     }
 }

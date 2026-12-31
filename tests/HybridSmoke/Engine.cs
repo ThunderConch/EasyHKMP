@@ -4,9 +4,14 @@ using UnityEngine.SceneManagement;
 using EasyHKMP.HybridCoop.Core;
 using Hkmp.Api.Client;
 namespace UnityEngine {
-    public class Obj { public string name; public static implicit operator bool(Obj o) => o != null; }
+    public class Obj {
+        public string name;
+        public static implicit operator bool(Obj o) => o != null;
+        public static void Destroy(Obj o) {}
+    }
     public class MonoBehaviour : Obj {
         public GameObject gameObject = new();
+        public bool isActiveAndEnabled = true;
         public Transform transform => gameObject.transform;
         public bool TryGetComponent<T>(out T value) => gameObject.TryGetComponent(out value);
     }
@@ -97,18 +102,34 @@ public class HeroController : MonoBehaviour {
     public static HeroController SilentInstance => instance;
     public HeroController cState=>this;
     public bool onGround=true,dead,controlReqlinquished,hazardDeath,hazardRespawning,transitioning,facingRight;
-    public int damage;
+    public int damage, charmUpdates;
     public void FaceRight()=>facingRight=true;
     public void FaceLeft()=>facingRight=false;
     public void RelinquishControl()=>controlReqlinquished=true;
     public void RegainControl()=>controlReqlinquished=false;
     public void TakeDamage(GameObject obj,GlobalEnums.CollisionSide side,int amount,int type)=>damage+=amount;
+    public void CharmUpdate()=>charmUpdates++;
 }
 public class PlayerData {
     public static PlayerData instance=new();
     public bool atBench,respawnFacingRight;
     public string respawnScene="Town",respawnMarkerName="bench";
     public int respawnType;
+    public bool nailsmithKilled,nailsmithSpared,destroyedNightmareLantern,defeatedNightmareGrimm,zoteRescuedDeepnest;
+    public bool nymmInTown,troupeInTown,divineInTown,gotCharm_40,equippedCharm_40;
+    public int grimmChildLevel,notchesRecalculated;
+    public List<int> equippedCharms=new();
+    public void SetBoolInternal(string key,bool value){
+        switch(key){
+            case nameof(nailsmithKilled): nailsmithKilled=value; break;
+            case nameof(nailsmithSpared): nailsmithSpared=value; break;
+            case nameof(destroyedNightmareLantern): destroyedNightmareLantern=value; break;
+            case nameof(defeatedNightmareGrimm): defeatedNightmareGrimm=value; break;
+            case nameof(zoteRescuedDeepnest): zoteRescuedDeepnest=value; break;
+            case nameof(equippedCharm_40): equippedCharm_40=value; break;
+        }
+    }
+    public void CalculateNotchesUsed()=>notchesRecalculated++;
 }
 public class TransitionPoint : MonoBehaviour {
     public static List<TransitionPoint> TransitionPoints=new();
@@ -122,7 +143,27 @@ public class tk2dSpriteAnimator {
     public void SetSprite(int collection,int id){}
 }
 public class BossSceneController {}
-namespace HutongGames.PlayMaker { public class Fsm { public GameObject GameObject=new(); } }
+namespace HutongGames.PlayMaker {
+    public class FsmEvent { public string Name; }
+    public class FsmEventData {}
+    public class Fsm {
+        public GameObject GameObject=new();
+        public string OwnerName,Name,ActiveStateName;
+        public MonoBehaviour FsmComponent;
+        public bool isActiveAndEnabled=true;
+        public void ProcessEvent(FsmEvent ev){}
+    }
+}
+namespace Modding {
+    public static class ModHooks {
+        public static event Func<string,bool,bool> SetPlayerBoolHook;
+    }
+    public static class Logger {
+        public static readonly List<string> Warnings=new();
+        public static void LogError(string message)=>throw new Exception(message);
+        public static void LogWarn(string message)=>Warnings.Add(message);
+    }
+}
 namespace On {
     public class GameManager {
         public delegate void orig_BeginSceneTransition(global::GameManager game,global::GameManager.SceneLoadInfo info);
@@ -141,6 +182,8 @@ namespace On.HutongGames.PlayMaker {
     public class Fsm {
         public delegate void orig_Update(global::HutongGames.PlayMaker.Fsm fsm);
         public static event Action<orig_Update,global::HutongGames.PlayMaker.Fsm> Update;
+        public delegate void orig_ProcessEvent(global::HutongGames.PlayMaker.Fsm fsm,global::HutongGames.PlayMaker.FsmEvent fsmEvent,global::HutongGames.PlayMaker.FsmEventData eventData);
+        public static event Action<orig_ProcessEvent,global::HutongGames.PlayMaker.Fsm,global::HutongGames.PlayMaker.FsmEvent,global::HutongGames.PlayMaker.FsmEventData> ProcessEvent;
     }
 }
 namespace Hkmp.Ui { static class CoopHud { public static void Whisper(string hint,float age){} public static void DelayedWhisper(string hint,float elapsed,float delay=3.5f){} } static class CoopText { public static string Pick(string en,string ko)=>en; } }
@@ -152,15 +195,26 @@ namespace Hkmp.Api.Client {
         public GameObject PlayerObject=new();
     }
 }
-namespace EasyHKMP.HybridCoop.Infra { public class HostConfigSettings { public KeyCode DeclineKey = KeyCode.N; } }
+namespace EasyHKMP.HybridCoop.Infra {
+    public class HostConfigSettings { public KeyCode DeclineKey = KeyCode.N; }
+    public class CoopSaveManager { public bool HasLoadedSlot = true; }
+    public class NpcVoteToastUI {
+        public Action accept, decline;
+        public string lastOutcome;
+        public bool visible;
+        public void ShowVote(string text, float duration, Action yes, Action no) { visible = true; accept = yes; decline = no; }
+        public void ShowOutcome(string text) { lastOutcome = text; }
+        public void Hide() { visible = false; accept = null; decline = null; }
+    }
+}
+namespace EasyHKMP.HybridCoop.Exploration {
+    public class ItemFlagSyncManager {
+        public readonly HashSet<string> SharedBoolFlags = new(StringComparer.Ordinal);
+    }
+}
 namespace EasyHKMP.HybridCoop.Core {
-    public class HybridCoopManager {
-        public static HybridCoopManager Instance;
-        public HybridPacketRouter Router;
-        public Infra.HostConfigSettings Config = new();
-        public Revive.DownedController Downed=new();
-        public HybridCoopManager Effects=>this;
-        public int mounts,drops,arrivals,bursts;
+    public class HybridEffectsStub {
+        public int mounts,drops,arrivals,bursts,ascents;
         public float pressure;
         public void Pressure(float left,bool local)=>pressure=left;
         public void Burst()=>bursts++;
@@ -171,11 +225,27 @@ namespace EasyHKMP.HybridCoop.Core {
         public void HopOffSfx(){}
         public void EndInvite(){}
         public void StopSoul(){}
-        public int ascents;
         public void Ascend(GameObject obj)=>ascents++;
         public void SummonRing(GameObject obj){}
         public void EndSummon(){}
         public void BossArrival(GameObject obj,bool partner)=>arrivals++;
+    }
+    public class HybridCoopManager {
+        public static HybridCoopManager Instance;
+        public HybridPacketRouter Router;
+        public Infra.HostConfigSettings Config = new();
+        public Infra.CoopSaveManager SaveManager = new();
+        public Exploration.ItemFlagSyncManager ItemSync = new();
+        internal Exploration.CarryController Carry;
+        public TrialOfRivals.TrialOfRivalsManager TrialOfRivals;
+        public Revive.DownedController Downed=new();
+        public HybridEffectsStub Effects = new();
+        public int mounts => Effects.mounts;
+        public int drops => Effects.drops;
+        public int arrivals => Effects.arrivals;
+        public int bursts => Effects.bursts;
+        public int ascents => Effects.ascents;
+        public float pressure => Effects.pressure;
     }
     public static class BossArenaDetector {
         public static bool InReviveRuleScene;
@@ -183,6 +253,7 @@ namespace EasyHKMP.HybridCoop.Core {
         public static bool IsBossCandidateScene(Scene s)=>InReviveRuleScene;
         public static bool HasLiveRegularBoss(Scene s)=>true;
         public static bool HasUnbeatenRegularBoss(Scene s)=>true;
+        public static bool IsOrdinaryBossScene(string sceneName)=>sceneName=="Crossroads_10"||sceneName=="Fungus1_04";
         public static bool IsRegularBossSceneUnbeaten(string sceneName)=>sceneName=="Crossroads_10"||sceneName=="Fungus1_04";
         public static bool IsDreamEncounter(string s)=>false;
         public static bool IsColosseumScene(string s)=>false;

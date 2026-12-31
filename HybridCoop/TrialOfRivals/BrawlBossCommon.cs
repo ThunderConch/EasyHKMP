@@ -229,7 +229,7 @@ internal static class BrawlBossCommon {
             else _nextNailHitAt = now + NailHitCooldown;
 
             uint burstId = _burstTracker.StampHit(isSpell, now);
-            NativeFx.PlaySfx(NativeFx.TryGetTakeHitClip(), 0.42f, HitPitch);
+            // TC-10: Do NOT play local hit confirmation SFX before Boss owner approves via BossArmorSync.
             OnHit?.Invoke(dmg, burstId, isSpell, now);
         }
     }
@@ -243,6 +243,7 @@ internal static class BrawlBossCommon {
         private float _endAt;
         private bool _hitOnce;
         private BossAttackSlot _slot;
+        private uint _actionId;
         private Action<Vector2> _onHitHero;
 
         internal static void ClearAll() {
@@ -252,16 +253,17 @@ internal static class BrawlBossCommon {
             Active.Clear();
         }
 
-        internal static void EndSlot(BossAttackSlot slot) {
+        internal static void EndAction(uint actionId, BossAttackSlot slot) {
             for (int i = Active.Count - 1; i >= 0; i--) {
-                if (Active[i] && Active[i]._slot == slot) {
-                    UnityEngine.Object.Destroy(Active[i].gameObject);
-                }
+                var z = Active[i];
+                if (!z) continue;
+                bool match = actionId != 0 ? z._actionId == actionId : z._slot == slot;
+                if (match) UnityEngine.Object.Destroy(z.gameObject);
             }
         }
 
         internal static void Spawn(Transform followTarget, Vector2 worldOrLocalPos, Vector2 size,
-            float duration, float windupDelay, Action<Vector2> onHitHero, BossAttackSlot slot = 0) {
+            float duration, float windupDelay, Action<Vector2> onHitHero, BossAttackSlot slot = 0, uint actionId = 0) {
             var go = new GameObject("TrialOfRivals SharedBossStrikeZone");
             go.transform.position = followTarget
                 ? followTarget.position + new Vector3(worldOrLocalPos.x, worldOrLocalPos.y, 0f)
@@ -274,6 +276,7 @@ internal static class BrawlBossCommon {
             zone._activeAt = Time.time + Max(0f, windupDelay);
             zone._endAt = Time.time + duration;
             zone._slot = slot;
+            zone._actionId = actionId;
             zone._onHitHero = onHitHero;
         }
 
