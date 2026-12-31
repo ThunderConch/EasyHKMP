@@ -39,6 +39,7 @@ namespace EasyHKMP.HybridCoop.Exploration
         private string _lastShadeScene;
         private Vector2 _lastShadePosition;
         private uint _lastPublishedShadeId;
+        private uint _localShadeSeq;
         private readonly ShadeEpisodeTracker _shadeTracker = new();
         private GameManager _destGame;
         private string _destScene;
@@ -471,6 +472,9 @@ namespace EasyHKMP.HybridCoop.Exploration
                 var shadeMap = (Vector2)data.shadeMapPos;
                 projectedShade = ValidMapPoint(shadeMap) ? shadeMap : map?.GetLocalMapPosition(game, shadeScene, shade);
             }
+            unchecked { _localShadeSeq++; }
+            if (_localShadeSeq == 0) _localShadeSeq = 1;
+            uint seq = _localShadeSeq;
             Send(WarpPacketType.PartnerShade, writer =>
             {
                 writer.Write(shadeScene);
@@ -479,6 +483,7 @@ namespace EasyHKMP.HybridCoop.Exploration
                 if (projectedShade.HasValue)
                     WritePosition(writer, projectedShade.Value);
                 writer.Write(shadeId);
+                writer.Write(seq);
             });
         }
 
@@ -563,6 +568,7 @@ namespace EasyHKMP.HybridCoop.Exploration
             string bench = null;
             uint generation = 0;
             uint shadeId = 0;
+            uint shadeSeq = 0;
             if (type == WarpPacketType.PartnerPosition && reader.BaseStream.Position < reader.BaseStream.Length)
             {
                 bench = reader.ReadString();
@@ -572,6 +578,8 @@ namespace EasyHKMP.HybridCoop.Exploration
             else if (type == WarpPacketType.PartnerShade && reader.BaseStream.Position + 4 <= reader.BaseStream.Length)
             {
                 shadeId = reader.ReadUInt32();
+                if (reader.BaseStream.Position + 4 <= reader.BaseStream.Length)
+                    shadeSeq = reader.ReadUInt32();
             }
             if (reader.BaseStream.Position != reader.BaseStream.Length ||
                 (type == WarpPacketType.PartnerPosition && scene.Length is 0 or > 80) ||
@@ -590,7 +598,7 @@ namespace EasyHKMP.HybridCoop.Exploration
                 map?.UpdatePartnerTransform(scene, position, grounded, projected);
             }
             else
-                map?.UpdatePartnerShade(scene, position, projected, shadeId);
+                map?.UpdatePartnerShade(scene, position, projected, shadeId, shadeSeq);
         }
 
         private void ExecuteWarp(GameManager game, string scene, Vector2 position)

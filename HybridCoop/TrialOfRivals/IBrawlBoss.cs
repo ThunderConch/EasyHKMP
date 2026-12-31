@@ -15,17 +15,19 @@ internal interface IBrawlBoss {
         Transform host,
         Renderer refBody,
         bool isLocal,
-        Action<BossAttackSlot, Vector2, float> onLocalAction,
+        Action<BossAttackSlot, Vector2, float, uint> onLocalAction,
         Action<int, uint, bool, float> onRemoteHitReceived,
         Action<int, Vector2> onRemoteAttackHitLocal,
         Func<bool> isRoarLocked = null,
-        Action<BossAttackSlot> onLocalActionEnd = null,
-        Action<Vector2> onLocalApexOrbs = null);
+        Action<BossAttackSlot, uint> onLocalActionEnd = null,
+        Action<Vector2> onLocalApexOrbs = null,
+        Action<Vector2, float, uint> onLocalLandImpact = null);
 
     void Tick(float dt, float remainingSeconds, float armorRatio, float roarElapsed);
-    void PlayRemoteAction(BossAttackSlot slot, Vector2 pos, float facing);
-    void OnRemoteActionEnd(BossAttackSlot slot);
+    void PlayRemoteAction(BossAttackSlot slot, Vector2 pos, float facing, uint actionId);
+    void OnRemoteActionEnd(BossAttackSlot slot, uint actionId);
     void OnRemoteApexOrbs(Vector2 apexPos);
+    void OnRemoteLandImpact(Vector2 landPos, float facing, uint actionId);
     void TriggerHitFlash();
     void End(bool broken);
 }

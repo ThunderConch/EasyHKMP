@@ -129,6 +129,17 @@ internal static class CoopInput {
         return Input.GetKeyDown(acceptKey) || (actions != null && actions.up.IsPressed && actions.quickMap.WasPressed);
     }
 
+    // Distinct confirmation for irreversible NPC branch votes (5-11): keyboard AcceptKey (Y, distinct from Carry G)
+    // or a deliberate gamepad Up+QuickMap hold (never a quick Carry tap).
+    internal static bool IsVoteAcceptKeyPressed(KeyCode acceptKey) =>
+        !IsTextInputActive && _consumedAcceptFrame != Time.frameCount && Input.GetKeyDown(acceptKey);
+
+    internal static bool IsVoteAcceptGamepadHeld() {
+        if (IsTextInputActive) return false;
+        var actions = Actions;
+        return actions != null && actions.up.IsPressed && actions.quickMap.IsPressed;
+    }
+
     internal static bool DeclinePressed(KeyCode declineKey) {
         if (IsTextInputActive || _consumedDeclineFrame == Time.frameCount) return false;
         var actions = Actions;

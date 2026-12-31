@@ -97,9 +97,16 @@ namespace EasyHKMP.HybridCoop.Exploration
         private bool OnSetPlayerBool(string name, bool value)
         {
             if (!_isApplyingRemoteSync && CanTrackProgress && value && IsSyncedBoolKey(name)
-                && IsLocalShopPurchase?.Invoke(name) != true && SharedBoolFlags.Add(name))
+                && IsLocalShopPurchase?.Invoke(name) != true)
             {
-                SendFlag(SyncPayloadKind.PlayerBool, name, 1);
+                if (name == "gotCharm_40" && PlayerData.instance != null &&
+                    GrimmBanishPolicy.ShouldSkipCharm40Grant(PlayerData.instance.destroyedNightmareLantern,
+                        PlayerData.instance.grimmChildLevel))
+                {
+                    return value;
+                }
+                if (SharedBoolFlags.Add(name))
+                    SendFlag(SyncPayloadKind.PlayerBool, name, 1);
             }
             return value;
         }
@@ -441,14 +448,26 @@ namespace EasyHKMP.HybridCoop.Exploration
 
         private void ApplyBool(string name, bool grantReward)
         {
-            SharedBoolFlags.Add(name);
             var data = PlayerData.instance;
             if (data == null)
+            {
+                SharedBoolFlags.Add(name);
                 return;
+            }
 
             // Never re-grant charms or keys that were already permanently given away (e.g. Fragile charms at Divine, Sly's key).
             if (GivenAwayItemPolicy.ShouldSkipRegrant(name, SharedItemTable.GivenAway, data.GetBoolInternal))
                 return;
+
+            // After Grimm Troupe banishment, ignore late gotCharm_40 syncs until Nymm grants Carefree Melody (level 5) (N11).
+            if (name == "gotCharm_40" &&
+                GrimmBanishPolicy.ShouldSkipCharm40Grant(data.destroyedNightmareLantern, data.grimmChildLevel))
+            {
+                SharedBoolFlags.Remove(name);
+                return;
+            }
+
+            SharedBoolFlags.Add(name);
 
             bool alreadyTrue = data.GetBoolInternal(name);
             if (alreadyTrue)
@@ -514,8 +533,16 @@ namespace EasyHKMP.HybridCoop.Exploration
                 SharedIntFlags[name] = value;
 
             var data = PlayerData.instance;
-            if (data == null || data.GetIntInternal(name) >= value)
+            if (data == null)
                 return;
+
+            if (data.GetIntInternal(name) >= value)
+            {
+                // Even if royalCharmState is already 4, reconcile corrupted/legacy slots where gotCharm_36 or cost is stale (N03).
+                if (name == "royalCharmState" && value >= 4)
+                    ReconcileRoyalCharm(data);
+                return;
+            }
 
             data.SetInt(name, value);
             if (name is "fireballLevel" or "quakeLevel" or "screamLevel")
@@ -546,6 +573,7 @@ namespace EasyHKMP.HybridCoop.Exploration
                 data.CountCharms();
             }
             data.CalculateNotchesUsed();
+            GameManager.UnsafeInstance?.RefreshOvercharm();
             DerivedData.UpdateVoidHeart();
             PlayMakerFSM.BroadcastEvent("CHARM INDICATOR CHECK");
         }

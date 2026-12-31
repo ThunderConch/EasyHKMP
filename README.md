@@ -18,7 +18,7 @@
 
 | 기능 | 설명 |
 |---|---|
-| **HybridCoop 탐험 & 전용 프로필** | 각자 개인 세이브를 건드리지 않는 코옵 전용 프로필, 중요 아이템·NPC 투표 동기화(지오·부적은 개인 소유), `F10` 호스트 설정창(Ink & Soul 스타일) |
+| **HybridCoop 탐험 & 전용 프로필** | 각자 개인 세이브를 건드리지 않는 코옵 전용 프로필, **공유 획득**(열쇠·기술·주문·일반 부적 획득·가면/영혼 조각·NPC 투표) / **개인 장착·경제·강화**(장착 부적·지오·대못 장인 강화) 분리, `F10` 호스트 설정창(Ink & Soul 스타일) |
 | **그림자 부활 (Shade Revive)** | 보스전 빈사 시 원작 죽음 연출 직후 바닥 껍질에서 원작 그림자(`Hollow Shade`)가 빠져나와 동료와 교전 — 제압 시 순백 영혼 실크 리본 귀환과 함께 부활(회차별 체력 체감·3~4회차 보이드 영혼 탄 폭주). `F10`으로 일반 필드 빈사 ON/OFF 지원 |
 | **원격 원작 그림자 대리 처치** | 일반 필드 사망 후 남은 파트너의 원작 그림자를 대신 처치해 어느 방에 있든 깨진 영혼 그릇과 지오를 원격 복구 |
 | **4단계 보스 어그로 & 보스방 소환** | 보스방 입구 엘든링식 영혼 빛기둥 소환(`B` / `G`), 최소 2초 유지·폭딜 위협도·지속 피로도·힐 견제/부활 보호 4단계 보스 어그로, 보스 체력 기본 `1.5x` |
@@ -42,7 +42,7 @@
 ### 원클릭 완전 순정 복원 / 제거 (Uninstall & Restore Vanilla)
 - 설치 파일(`EasyHKMP-Installer.exe` / `.command` / `.sh`)을 다시 실행해 **`[2] 완전 순정 복원 (Uninstall & Restore Vanilla)`** 을 선택하거나 터미널에서 `--uninstall` 플래그로 실행하면 설치 매니페스트(`Managed/EasyHKMP-install-manifest.tsv`) SHA-256 검증을 거쳐 **EasyHKMP가 직접 설치·백업한 순정 `Assembly-CSharp.dll` 원복 + 설치된 `Managed/Mods/HKMP` 파일 정리 + EasyHKMP Lumafly 항목 정리**까지 안전하게 완료됩니다.
 - **플레이어 세이브 파일(`user*.dat` · `HybridCoop/`), `Documents/Hollow Knight Backup`, `HybridCoop/EasyHKMP Backups`, 사용자 설정(`whitelist.json` 등), 그리고 외부 모드/백업 파일은 절대 삭제·덮어쓰지 않습니다.** (복원이 부분적으로만 완료된 경우 종료 코드 `2`와 Steam 무결성 검사 안내를 반환합니다.)
-- 수동으로 모드만 비활성화하려면 Hollow Knight 설치 폴더의 `hollow_knight_Data/Managed/Mods/HKMP` 폴더를 삭제하세요.
+- 수동으로 모드만 비활성화하려면 사용자 설정(`whitelist.json`, `Skins/` 등)을 보존한 채 `hollow_knight_Data/Managed/Mods/HKMP` 안의 모드 바이너리(`HKMP.dll`, `BouncyCastle.Cryptography.dll`)만 제거하거나 이동하세요.
 
 ---
 
@@ -52,11 +52,14 @@
 |---|---|---|
 | **호스트 설정창 (Host 전용)** | `F10` | — |
 | **보스방 입구 소환** | `B` (입구 안쪽 `G`) | `↑ + 빠른 지도(LB/L1)` |
-| **업기 (Carry) / 합류 수락** | `G` / `Y` | `↑ + 빠른 지도(LB/L1)` |
+| **업기 (Carry) / 소환 수락** | `G` / `Y` | `↑ + 빠른 지도(LB/L1)` |
+| **NPC 분기 투표 수락** | `Y` | `↑ + 빠른 지도(LB/L1)` `0.6초` 길게 *(업기 탭과 분리)* |
 | **감정 표현 휠** | `G` 길게(`0.22초+`) | 왼쪽 스틱 클릭 |
 | **합류·투표 거절** | `N` | `↓ + 빠른 지도(LB/L1)` |
-| **파트너 벤치 워프** | `V` (`1.2초` 홀드) | `↓ + 빠른 지도(LB/L1)` 홀드 |
-| **결투 표지판 / 준비 벤치 / 스킨 거울 / 초대 수락** | `↑` / `F` | `↑` / `↑ + 빠른 지도(LB/L1)` (준비실 레버는 대못 전용) |
+| **파트너 벤치 워프** | `V` (`1.2초` 홀드 · **영혼 33 소모**) | `↓ + 빠른 지도(LB/L1)` 홀드 (**영혼 33 소모**) |
+| **결투 표지판 / 준비 벤치 / 스킨 거울** | `↑` | `↑` |
+| **결투 초대 수락** | `F` | `↑ + 빠른 지도(LB/L1)` |
+| **결투 준비실 Ready / 레버** | `F` 또는 **대못 공격** | **Ready 석상·레버 대못 공격 전용** |
 | **채팅** | `T` | 설정에서 지정 가능 |
 
 ---
@@ -69,7 +72,7 @@
   - [3-OS 1-Click 설치기 사양](docs/design/03-one-click-installer/installer-spec.md)
   - [결투의 시련 (Trial of Rivals) GDD](docs/design/04-trial-of-rivals/boss-brawl-gdd.md)
   - [기획 · 배포 의사결정 기록 (`D-01`~`D-22`)](docs/design/open-design-decisions.md)
-- **인게임 통합 QA 가이드 (`QA-01`~`QA-55`)**: [docs/qa/in-game-qa-guide.md](docs/qa/in-game-qa-guide.md) · [로컬 2인 회귀 기록](docs/qa/local-duo-regression.md) · [결투 연출 & 2인 음향 검증](docs/qa/trial-feel.md)
+- **인게임 통합 QA 가이드 (`QA-01`~`QA-55`)**: [docs/qa/in-game-qa-guide.md](docs/qa/in-game-qa-guide.md) · [적대적 감사 수정 대조표](docs/qa/audit-325471d-resolution.md) · [로컬 2인 회귀 기록](docs/qa/local-duo-regression.md) · [결투 연출 & 2인 음향 검증](docs/qa/trial-feel.md)
 - **HKMP 명령어 · 서버 설정 · 커스텀 스킨 · 개발 빌드 가이드**: [docs/HKMP.md](docs/HKMP.md) · [FORK_CHANGES.md](FORK_CHANGES.md)
 - **개인정보 / 텔레메트리**: 이 포크(`ThunderConch/EasyHKMP`)는 플레이어 수 집계 텔레메트리를 비활성화했으며, 게임 시작 시 GitHub 최신 릴리스 버전 확인만 수행합니다(`설정 > HKMP`에서 끌 수 있습니다).
 - **1-Click 패키징 명령** *(사전 요구사항: .NET 9 SDK + Python 3 + Hollow Knight `1.5.12620` `Managed` 참조 경로; `HKMP.csproj`·`HKMPServer.csproj`·`OneClickInstaller` 모두 깨끗한 클론에서 최초 1회 실행으로 빌드/패키징 가능)*:

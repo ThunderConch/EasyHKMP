@@ -59,10 +59,7 @@ namespace EasyHKMP.HybridCoop.Revive
             if (now < _nextHitTime) return;
             _nextHitTime = now + HitCooldown;
 
-            if (damage >= coop.Downed.PartnerRemainingHits)
-            {
-                coop.Downed.NotePendingRescueBlow(episode);
-            }
+            uint hitSeq = coop.Downed.RecordLocalRescueHit(episode, damage);
             var packet = new ReviveStatePacket
             {
                 TargetPlayerId = RemotePlayerId,
@@ -72,7 +69,8 @@ namespace EasyHKMP.HybridCoop.Revive
                 Scene = coop.Downed.PartnerDownScene,
                 HasShadePos = true,
                 ShadeX = transform.position.x,
-                ShadeY = transform.position.y
+                ShadeY = transform.position.y,
+                HitSeq = hitSeq
             };
             _router.SendReliable(HybridPacketId.ReviveState, packet.Serialize());
         }

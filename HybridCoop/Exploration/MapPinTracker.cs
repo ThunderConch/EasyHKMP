@@ -18,6 +18,8 @@ namespace EasyHKMP.HybridCoop.Exploration
         private Vector2? _shadeMapPosition;
         private Vector3? _groundPosition;
         private float _positionReceivedAt;
+        private MonotonicSequenceGate _shadeSeqGate;
+        private uint _locallyClearedShadeId;
 
         public string PartnerScene { get; private set; }
         public Vector3 PartnerPosition { get; private set; }
@@ -49,13 +51,21 @@ namespace EasyHKMP.HybridCoop.Exploration
             UpdatePins();
         }
 
-        public void UpdatePartnerShade(string scene, Vector3 pos, Vector2? mapPosition = null, uint shadeId = 0)
+        public void UpdatePartnerShade(string scene, Vector3 pos, Vector2? mapPosition = null, uint shadeId = 0, uint shadeSeq = 0)
         {
+            // S9: Reject out-of-order stale shade positions arriving after a newer clear/position update.
+            if (!_shadeSeqGate.TryAccept(shadeSeq))
+                return;
             if (string.IsNullOrEmpty(scene) || scene == "None")
             {
-                ClearPartnerShade();
+                PartnerShadeScene = null;
+                PartnerShadeId = 0;
+                _shadeMapPosition = null;
+                UpdatePins();
                 return;
             }
+            if (shadeId != 0 && shadeId == _locallyClearedShadeId)
+                return;
             PartnerShadeScene = scene;
             PartnerShadePosition = pos;
             PartnerShadeId = shadeId;
@@ -65,6 +75,7 @@ namespace EasyHKMP.HybridCoop.Exploration
 
         internal void ClearPartnerShade()
         {
+            if (PartnerShadeId != 0) _locallyClearedShadeId = PartnerShadeId;
             PartnerShadeScene = null;
             PartnerShadeId = 0;
             _shadeMapPosition = null;
@@ -203,6 +214,9 @@ namespace EasyHKMP.HybridCoop.Exploration
         {
             PartnerScene = null;
             PartnerShadeScene = null;
+            PartnerShadeId = 0;
+            _shadeSeqGate.Reset();
+            _locallyClearedShadeId = 0;
             _partnerMapPosition = null;
             _shadeMapPosition = null;
             _groundPosition = null;

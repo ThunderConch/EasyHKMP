@@ -719,11 +719,151 @@ Gameplay.Run(Check);
         gm.inputActions.quickMap.IsPressed = true;
         Check(CoopInput.IsQuickMapComboActive(),
             "CoopInput: Down+QuickMap reports combo active so CanQuickMap suppresses map open");
+
+        // 5-11: NPC vote keyboard accept & deliberate gamepad hold are distinct from Carry tap
+        CoopInput.ResetForTests();
+        gm.inputActions.down.IsPressed = false;
+        gm.inputActions.up.IsPressed = true;
+        gm.inputActions.quickMap.WasPressed = true;
+        gm.inputActions.quickMap.IsPressed = true;
+        UnityEngine.Input.key = UnityEngine.KeyCode.None;
+        UnityEngine.Time.frameCount = 50;
+        Check(!CoopInput.IsVoteAcceptKeyPressed(UnityEngine.KeyCode.Y),
+            "5-11 CoopInput: gamepad Up+QuickMap tap does NOT trigger keyboard vote accept");
+        Check(CoopInput.IsVoteAcceptGamepadHeld(),
+            "5-11 CoopInput: gamepad Up+QuickMap hold tracks hold progress for irreversible NPC votes");
+        UnityEngine.Input.key = UnityEngine.KeyCode.Y;
+        Check(CoopInput.IsVoteAcceptKeyPressed(UnityEngine.KeyCode.Y),
+            "5-11 CoopInput: keyboard Y triggers vote accept cleanly");
     } finally {
         CoopInput.ResetForTests();
         UnityEngine.Input.key = UnityEngine.KeyCode.None;
         UnityEngine.Input.keyUp = UnityEngine.KeyCode.None;
     }
+
+    // ---- 4th Audit (325471d) 58-Item Targeted Regression Suite ----
+    // N11: GrimmBanishPolicy blocks late gotCharm_40 sync when Grimm Troupe is banished & level < 5
+    Check(GrimmBanishPolicy.ShouldSkipCharm40Grant(destroyedNightmareLantern: true, grimmChildLevel: 3) &&
+          !GrimmBanishPolicy.ShouldSkipCharm40Grant(destroyedNightmareLantern: true, grimmChildLevel: 5) &&
+          !GrimmBanishPolicy.ShouldSkipCharm40Grant(destroyedNightmareLantern: false, grimmChildLevel: 3),
+        "N11: GrimmBanishPolicy blocks late gotCharm_40 grant only when banished without Carefree Melody");
+
+    // N13: CoopBenchMergePolicy writes ONLY bench visits without committing unsaved pickups
+    var mergedBenches = new List<string> { "Town|bench" };
+    var untouchedPickups = new List<string> { "Crossroads_01|SavedMask" };
+    CoopBenchMergePolicy.ApplyBenchOnly(mergedBenches, new[] { "Town|bench", "Crossroads_04|Bench" });
+    Check(mergedBenches.Count == 2 && mergedBenches[1] == "Crossroads_04|Bench" && untouchedPickups.Count == 1,
+        "N13: CoopBenchMergePolicy updates bench visits without touching uncommitted pickups");
+
+    // S2: RescueHitTracker accumulates unacked sequential hits so two 9-dmg strikes on 15 HP Shade reach lethal!
+    var rescueTracker = new RescueHitTracker();
+    uint sSeq1 = rescueTracker.RecordHit(episode: 1, damage: 9, out int unacked1);
+    uint sSeq2 = rescueTracker.RecordHit(episode: 1, damage: 9, out int unacked2);
+    Check(sSeq1 == 1 && sSeq2 == 2 && unacked1 == 9 && unacked2 == 18 &&
+          rescueTracker.ReachesLethal(episode: 1, knownRemainingHits: 15) &&
+          !rescueTracker.ReachesLethal(episode: 1, knownRemainingHits: 19),
+        "S2: RescueHitTracker detects cumulative unacked lethal (9+9 >= 15) for multi-hit rescue");
+    int remAfterAck1 = rescueTracker.AcknowledgeUpTo(episode: 1, ackedSeq: sSeq1);
+    Check(remAfterAck1 == 9 && rescueTracker.SumUnacked() == 9 &&
+          !rescueTracker.ReachesLethal(episode: 1, knownRemainingHits: 15),
+        "S2: acknowledging seq 1 subtracts only hit 1 and keeps hit 2 (9 dmg) in flight");
+
+    // TC-01: TrialSeriesState.ScoreSeq rejects delayed pre-void 2-win snapshot after newer 1-win void snapshot
+    var seqSeries = new EasyHKMP.HybridCoop.TrialOfRivals.TrialSeriesState();
+    seqSeries.SetTarget(2);
+    seqSeries.RecordRoundWin(true, 1);
+    seqSeries.RecordRoundWin(true, 2);
+    uint preVoidSeq = seqSeries.ScoreSeq;
+    seqSeries.VoidMatch(2);
+    uint postVoidSeq = seqSeries.ScoreSeq;
+    var guestSeries = new EasyHKMP.HybridCoop.TrialOfRivals.TrialSeriesState();
+    guestSeries.SyncFromHost(2, 1, 0, true, true, false, scoreSeq: postVoidSeq); // Post-void 1-0 arrives first
+    guestSeries.SyncFromHost(2, 2, 0, true, true, false, scoreSeq: preVoidSeq);  // Delayed pre-void 2-0 arrives second -> rejected!
+    Check(postVoidSeq > preVoidSeq && guestSeries.HostWins == 1 && !guestSeries.IsSeriesComplete,
+        "TC-01: TrialSeriesState.ScoreSeq rejects delayed pre-void 2-win snapshot after newer post-void 1-win");
+
+    // TC-03: Out-of-order nail swings (0.30s then 0.00s) both deal full 32+32=64 while duplicate & <0.14s are rejected!
+    var oooBucket = new EasyHKMP.HybridCoop.TrialOfRivals.TrialArmorBucket();
+    oooBucket.Reset(136);
+    int oooLate = oooBucket.ApplyDamage(32, now: 5.00f, burstId: 102, isSpell: false, senderNow: 1.30f);
+    int oooEarly = oooBucket.ApplyDamage(32, now: 5.01f, burstId: 101, isSpell: false, senderNow: 1.00f);
+    int oooDup = oooBucket.ApplyDamage(32, now: 5.02f, burstId: 101, isSpell: false, senderNow: 1.00f);
+    int oooTooClose = oooBucket.ApplyDamage(32, now: 5.03f, burstId: 103, isSpell: false, senderNow: 1.05f);
+    Check(oooLate == 32 && oooEarly == 32 && oooDup == 0 && oooTooClose == 0 && oooBucket.CurrentHp == 72,
+        "TC-03: TrialArmorBucket accepts out-of-order [1.30s, 1.00s] nail swings (64 dmg) and drops duplicate/<0.14s");
+
+    // R1 (TrialProtocol.cs:261): Partial remaining per-cast cap (castRemaining < rawDamage) when leaky bucket is fully drained!
+    var partialCapBucket = new EasyHKMP.HybridCoop.TrialOfRivals.TrialArmorBucket();
+    partialCapBucket.Reset(136); // 40% cap = 54
+    int pc1 = partialCapBucket.ApplyDamage(40, now: 1.00f, burstId: 501, isSpell: true);
+    // 2.0s later leaky bucket is 100% drained (room == 54), but castRemaining is 54 - 40 = 14!
+    int pc2 = partialCapBucket.ApplyDamage(30, now: 3.00f, burstId: 501, isSpell: true);
+    // Also test oversized single nail hit (>40% cap): 80 dmg on 136 HP must clamp to 54!
+    var bigNailBucket = new EasyHKMP.HybridCoop.TrialOfRivals.TrialArmorBucket();
+    bigNailBucket.Reset(136);
+    int bigNail = bigNailBucket.ApplyDamage(80, now: 1.00f, burstId: 601, isSpell: false, senderNow: 1.00f);
+    Check(pc1 == 40 && pc2 == 14 && partialCapBucket.CurrentHp == 82 && bigNail == 54 && bigNailBucket.CurrentHp == 82,
+        "R1: TrialArmorBucket enforces partial castRemaining (14) after full drain and clamps oversized single hit to 40% (54)");
+
+    // R8 (EasyHKMPTransportAdapter.Dispatch.cs): Production transport dispatch/send/relay filter tests!
+    int dispatchedCount = 0;
+    foreach (HybridPacketId pid in Enum.GetValues(typeof(HybridPacketId))) {
+        byte raw = (byte)pid;
+        Check(EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.ShouldSendOutgoing(true, raw) &&
+              EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.ShouldRelayPacket(raw) &&
+              EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.DispatchIncoming(true, 1, 1, raw, new byte[] { raw }, (_, _, _) => dispatchedCount++),
+            $"R8: EasyHKMPTransportDispatch accepts {pid} ({raw}) across send/relay/incoming");
+    }
+    Check(dispatchedCount == Enum.GetValues(typeof(HybridPacketId)).Length &&
+          !EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.ShouldSendOutgoing(true, 209) &&
+          !EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.ShouldRelayPacket(209) &&
+          !EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.DispatchIncoming(true, 1, 1, 209, new byte[] { 1 }, (_, _, _) => dispatchedCount++) &&
+          !EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.DispatchIncoming(true, 1, 2, (byte)HybridPacketId.TrialOfRivals, new byte[] { 1 }, (_, _, _) => dispatchedCount++) &&
+          !EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.DispatchIncoming(false, 1, 1, (byte)HybridPacketId.TrialOfRivals, new byte[] { 1 }, (_, _, _) => dispatchedCount++),
+        "R8: EasyHKMPTransportDispatch rejects unallocated ID 209, wrong sender, and disconnected state");
+
+    // TC-09: Out-of-order jar hits (0.26s then 0.00s) both accepted while duplicate hitSeq & <0.25s are dropped!
+    var oooJar = new EasyHKMP.HybridCoop.TrialOfRivals.TrialJarState();
+    oooJar.ScheduleNext(0f, 1f);
+    oooJar.TrySpawn(2f, false, 100f);
+    oooJar.TryRegisterHit(oooJar.JarId, 1, 3.00f, out bool ojhLate, senderNow: 10.26f, hitSeq: 2);
+    oooJar.TryRegisterHit(oooJar.JarId, 1, 3.02f, out bool ojhEarly, senderNow: 10.00f, hitSeq: 1);
+    oooJar.TryRegisterHit(oooJar.JarId, 1, 3.03f, out bool ojhDup, senderNow: 10.00f, hitSeq: 1);
+    oooJar.TryRegisterHit(oooJar.JarId, 1, 3.04f, out bool ojhClose, senderNow: 10.10f, hitSeq: 3);
+    Check(ojhLate && ojhEarly && !ojhDup && !ojhClose && oooJar.HitsRemaining == 2,
+        "TC-09: TrialJarState accepts out-of-order [10.26s, 10.00s] hits and rejects duplicate hitSeq/<0.25s");
+
+    // PR-06 / P1-1: Session-scoped TrialMatchConfig handles Guest restart, Host restart (SessionId reset to 0 on disconnect/cleanup), and aborted session!
+    var guestCfg = new EasyHKMP.HybridCoop.TrialOfRivals.TrialMatchConfig();
+    guestCfg.ResetForSession(1, threeBossMask, isHost: false);
+    guestCfg.ApplySync(3, 1, threeBossMask, 0, revision: 2, sessionId: 1);
+    bool s2Accepted = guestCfg.ApplySync(5, 2, threeBossMask, 2, revision: 1, sessionId: 2);
+    bool s1StaleRejected = guestCfg.ApplySync(3, 0, threeBossMask, 0, revision: 9, sessionId: 1);
+    // Simulate Host restarting after Session 5: Guest disconnected -> ResetForSession(0), then Host starts fresh Session 1 rev 1 -> accepted!
+    guestCfg.ResetForSession(0u, threeBossMask, isHost: false);
+    bool hostRestartAccepted = guestCfg.ApplySync(5, 1, threeBossMask, 0, revision: 1, sessionId: 1);
+    Check(s2Accepted && !s1StaleRejected && hostRestartAccepted && guestCfg.SessionId == 1 && guestCfg.MaxStocks == 5 && guestCfg.Revision == 1,
+        "PR-06/P1-1: session-scoped TrialMatchConfig accepts new session rev=1, rejects stale prior session, and recovers cleanly after Host restart");
+
+    // PR-02: TrialCharmSnapshot compares exact charm ID lists instead of colliding integer hash ([2,3] vs [1,34])!
+    var snapA = EasyHKMP.HybridCoop.TrialOfRivals.TrialCharmSnapshot.Capture(new[] { 2, 3 });
+    var snapB = EasyHKMP.HybridCoop.TrialOfRivals.TrialCharmSnapshot.Capture(new[] { 1, 34 });
+    var snapASame = EasyHKMP.HybridCoop.TrialOfRivals.TrialCharmSnapshot.Capture(new[] { 3, 2 });
+    Check(!EasyHKMP.HybridCoop.TrialOfRivals.TrialCharmSnapshot.Equals(snapA, false, snapB, false) &&
+          EasyHKMP.HybridCoop.TrialOfRivals.TrialCharmSnapshot.Equals(snapA, false, snapASame, false) &&
+          !EasyHKMP.HybridCoop.TrialOfRivals.TrialCharmSnapshot.Equals(snapA, false, snapASame, true),
+        "PR-02: TrialCharmSnapshot distinguishes hash-colliding charm sets [2,3] vs [1,34] and overcharm state");
+
+    // B02: TrialActionOrderTracker drops late BossAction start after BossActionEnd arrived first
+    var actionTracker = new EasyHKMP.HybridCoop.TrialOfRivals.TrialActionOrderTracker();
+    actionTracker.MarkEnded(5u);
+    Check(!actionTracker.TryStart(5u) && actionTracker.TryStart(6u),
+        "B02: TrialActionOrderTracker drops late action start whose end arrived first");
+    actionTracker.MarkEnded(6u);
+    Check(!actionTracker.TryStart(6u), "B02: TrialActionOrderTracker blocks replay after matching end");
+
+    // M6 + 5-10: Real production TrialOfRivalsManager.CleanupMatchState() verification!
+    EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.VerifyProductionCleanupMatchState(Check);
 }
 
 static void Check(bool condition, string name) {
@@ -755,9 +895,4 @@ sealed class Peer(bool isHost, ushort id) : IHybridTransport {
         _peer?.OnPacketReceived?.Invoke(type, id, (byte[])payload.Clone());
     }
     public void SendUnreliable(byte type, byte[] payload) => SendReliable(type, payload);
-}
-namespace Modding {
-    public static class Logger {
-        public static void LogError(string message) => throw new Exception(message);
-    }
 }

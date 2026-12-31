@@ -56,7 +56,8 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
     private GameObject _mirrorGo;
     private SoulFlare _mirrorFlare;
     private bool _seatedOnBench;
-    private int _benchCharmHash;
+    private List<int> _benchCharms;
+    private bool _benchOvercharmed;
     private float _nextStationInteractAt;
 
     // Series Victory Pillars + Award Ribbon + Champion Crown Halo
@@ -219,9 +220,11 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
             hero.CharmUpdate();
             PlayMakerFSM.BroadcastEvent("CHARM EQUIP CHECK");
             EventRegister.SendEvent("UPDATE BLUE HEALTH");
-            int afterHash = ComputeCharmHash();
-            if (afterHash != _benchCharmHash) {
-                // PR-02: Notify both sides to reset Ready when charms actually changed on the bench.
+            var data = PlayerData.instance;
+            var afterCharms = TrialCharmSnapshot.Capture(data?.equippedCharms);
+            bool afterOver = data != null && data.overcharmed;
+            if (!TrialCharmSnapshot.Equals(_benchCharms, _benchOvercharmed, afterCharms, afterOver)) {
+                // PR-02: Exact charm list & overcharm diff notifies both sides with zero hash collisions.
                 _onCharmsChanged?.Invoke();
             }
         }
@@ -662,9 +665,11 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
             } else if (nearBench) {
                 _seatedOnBench = true;
                 _nextStationInteractAt = Time.unscaledTime + 0.35f;
-                _benchCharmHash = ComputeCharmHash();
+                var data = PlayerData.instance;
+                _benchCharms = TrialCharmSnapshot.Capture(data?.equippedCharms);
+                _benchOvercharmed = data != null && data.overcharmed;
                 _onPrepInterrupted?.Invoke();
-                if (PlayerData.instance != null) PlayerData.instance.atBench = true;
+                if (data != null) data.atBench = true;
                 hero.CharmUpdate();
                 PlayMakerFSM.BroadcastEvent("CHARM EQUIP CHECK");
                 EventRegister.SendEvent("UPDATE BLUE HEALTH");
@@ -672,16 +677,6 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
                 NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.45f, 1.08f);
             }
         }
-    }
-
-    private static int ComputeCharmHash() {
-        var data = PlayerData.instance;
-        if (data?.equippedCharms == null) return 0;
-        int h = data.overcharmed ? 397 : 17;
-        for (int i = 0; i < data.equippedCharms.Count; i++) {
-            h = h * 31 + data.equippedCharms[i];
-        }
-        return h;
     }
 
     private void Update() {

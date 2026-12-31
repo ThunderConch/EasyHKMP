@@ -2648,6 +2648,47 @@ internal class Entity {
     }
 
     /// <summary>
+    /// Releases a pre-registered entity back to pure local simulation (used when a HybridCoop room's
+    /// server-authoritative ShareFieldEnemies flag is false) without shifting deterministic IDs of
+    /// shared boss entities that remain registered.
+    /// </summary>
+    public void ReleaseToLocal() {
+        _isControlled = true;
+        var pendingEvents = _missedEvents.Count > 0 ? _missedEvents.ToList() : null;
+        _missedEvents.Clear();
+        Destroy();
+        foreach (var part in _detachedClientParts) {
+            if (part != null) UnityEngine.Object.Destroy(part);
+        }
+        _detachedClientParts.Clear();
+        if (!_hasParent && Object.Client != null) {
+            UnityEngine.Object.Destroy(Object.Client);
+        }
+        if (Object.Host != null) {
+            Object.Host.SetActive(_originalIsActive);
+            if (pendingEvents != null && Object.Host.activeInHierarchy) {
+                var host = Object.Host;
+                MonoBehaviourUtil.Instance.StartCoroutine(ReplayReleasedEvents(host, pendingEvents));
+            }
+        }
+    }
+
+    private static IEnumerator ReplayReleasedEvents(GameObject host, List<(PlayMakerFSM fsm, string eventName)> events) {
+        var end = Time.realtimeSinceStartup + 3f;
+        while (events.Count > 0 && Time.realtimeSinceStartup < end && host != null) {
+            for (var i = 0; i < events.Count; i++) {
+                var (fsm, eventName) = events[i];
+                if (fsm == null || !fsm.enabled || !fsm.Fsm.Active) continue;
+                if (!fsm.Fsm.ActiveState.Transitions.Any(t => t.EventName == eventName) &&
+                    !fsm.FsmGlobalTransitions.Any(t => t.EventName == eventName)) continue;
+                events.RemoveAt(i--);
+                fsm.SendEvent(eventName);
+            }
+            yield return null;
+        }
+    }
+
+    /// <summary>
     /// Stop everything that the FSMs of the client object do for as long as they are in their current state.
     /// </summary>
     private void StopActionsInState() {

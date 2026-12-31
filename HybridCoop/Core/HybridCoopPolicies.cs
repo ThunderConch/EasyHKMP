@@ -17,6 +17,68 @@ public static class GrimmBanishPolicy {
     // grimmChildLevel == 5 means the player already received Carefree Melody from Nymm after banishment.
     // Re-applying GrimmBanish on save load MUST NOT clear gotCharm_40 in that state.
     public static bool ShouldRemoveGrimmchild(int grimmChildLevel) => grimmChildLevel < 5;
+
+    // After GrimmBanish (destroyedNightmareLantern == true), late gotCharm_40 syncs from an earlier
+    // history MUST NOT re-grant Grimmchild before Nymm awards Carefree Melody (grimmChildLevel == 5).
+    public static bool ShouldSkipCharm40Grant(bool destroyedNightmareLantern, int grimmChildLevel) =>
+        destroyedNightmareLantern && grimmChildLevel < 5;
+}
+
+public static class CoopBenchMergePolicy {
+    // Merges ONLY newly discovered benches for a single player into an already-committed snapshot,
+    // keeping SharedBoolFlags / CollectedUniquePickups / SharedIntFlags / SharedSceneFlags untouched
+    // until the native .dat save actually returns saved == true (prevents N13 pickup lockout).
+    public static void ApplyBenchOnly<TBench>(IList<TBench> targetBenches, IEnumerable<TBench> latestBenches) {
+        if (targetBenches == null) return;
+        targetBenches.Clear();
+        if (latestBenches == null) return;
+        foreach (var b in latestBenches) {
+            if (b != null) targetBenches.Add(b);
+        }
+    }
+}
+
+public sealed class RescueHitTracker {
+    private uint _episode;
+    private uint _nextSeq;
+    private readonly List<(uint Seq, int Damage)> _unacked = new();
+
+    public uint RecordHit(uint episode, int damage, out int totalUnacked) {
+        if (episode != _episode) {
+            _episode = episode;
+            _unacked.Clear();
+        }
+        unchecked { _nextSeq++; }
+        if (_nextSeq == 0) _nextSeq = 1;
+        int clamped = Math.Max(1, damage);
+        _unacked.Add((_nextSeq, clamped));
+        totalUnacked = SumUnacked();
+        return _nextSeq;
+    }
+
+    public int AcknowledgeUpTo(uint episode, uint ackedSeq) {
+        if (episode != _episode) return 0;
+        if (ackedSeq > 0) {
+            for (int i = _unacked.Count - 1; i >= 0; i--) {
+                if (_unacked[i].Seq <= ackedSeq) _unacked.RemoveAt(i);
+            }
+        }
+        return SumUnacked();
+    }
+
+    public bool ReachesLethal(uint episode, int knownRemainingHits) =>
+        episode == _episode && knownRemainingHits > 0 && SumUnacked() >= knownRemainingHits;
+
+    public int SumUnacked() {
+        int sum = 0;
+        for (int i = 0; i < _unacked.Count; i++) sum += _unacked[i].Damage;
+        return sum;
+    }
+
+    public void Reset() {
+        _episode = 0;
+        _unacked.Clear();
+    }
 }
 
 public static class PickupRewardResolver {

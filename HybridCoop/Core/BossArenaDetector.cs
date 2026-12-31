@@ -92,9 +92,12 @@ namespace EasyHKMP.HybridCoop.Core
             return _liveRegularBoss;
         }
 
+        internal static bool IsOrdinaryBossScene(string sceneName) =>
+            !string.IsNullOrEmpty(sceneName) && RegularBossUnbeatenPredicates.ContainsKey(sceneName);
+
         // Detects both active and dormant/waiting regular bosses (e.g. Mantis Lords seated on thrones,
-        // Watcher Knights before waking, Collector before dropping) without lighting up defeated rooms
-        // or Grimm's tent before the ritual battle is actually available.
+        // Watcher Knights before waking, Collector before dropping) without lighting up defeated rooms,
+        // Dream Warriors before acquiring Dream Nail, or Grimm's tent before the ritual battle is ready.
         internal static bool HasUnbeatenRegularBoss(Scene scene)
         {
             if (HasLiveRegularBoss(scene)) return true;
@@ -105,34 +108,46 @@ namespace EasyHKMP.HybridCoop.Core
         internal static bool IsRegularBossSceneUnbeaten(string sceneName)
         {
             if (string.IsNullOrEmpty(sceneName)) return false;
-            if (!DormantBossDefeatedFlag.TryGetValue(sceneName, out string defeatedBool)) return true;
+            // Single authoritative boss table: unknown/unregistered destinations withhold summon signs (M2-04).
+            if (!RegularBossUnbeatenPredicates.TryGetValue(sceneName, out var isUnbeaten)) return false;
             var data = PlayerData.instance;
-            if (data == null) return true;
-            if (data.GetBoolInternal(defeatedBool)) return false;
-            // Grimm Troupe tent only has Troupe Master Grimm ready once the troupe is in town and flames are collected.
-            if (sceneName == "Grimm_Main_Tent" && (!data.troupeInTown || data.grimmChildLevel < 2))
-                return false;
-            return true;
+            return data != null && isUnbeaten(data);
         }
 
-        private static readonly Dictionary<string, string> DormantBossDefeatedFlag = new(StringComparer.Ordinal)
+        private static readonly Dictionary<string, Func<PlayerData, bool>> RegularBossUnbeatenPredicates =
+            new(StringComparer.Ordinal)
         {
-            ["Crossroads_10"] = nameof(PlayerData.killedFalseKnight),
-            ["Fungus1_04"] = nameof(PlayerData.hornet1Defeated),
-            ["Fungus2_15"] = nameof(PlayerData.defeatedMantisLords),
-            ["Ruins1_24"] = nameof(PlayerData.mageLordDefeated),
-            ["Ruins2_03"] = nameof(PlayerData.killedBlackKnight),
-            ["Ruins2_11"] = nameof(PlayerData.collectorDefeated),
-            ["Waterways_05"] = nameof(PlayerData.defeatedDungDefender),
-            ["Deepnest_East_Hornet"] = nameof(PlayerData.hornetOutskirtsDefeated),
-            ["Mines_18"] = nameof(PlayerData.defeatedMegaBeamMiner),
-            ["Mines_32"] = nameof(PlayerData.defeatedMegaBeamMiner2),
-            ["Hive_05"] = nameof(PlayerData.killedHiveKnight),
-            ["Abyss_19"] = nameof(PlayerData.killedInfectedKnight),
-            ["Fungus3_23"] = nameof(PlayerData.killedTraitorLord),
-            ["Fungus3_archive_02"] = nameof(PlayerData.killedMegaJellyfish),
-            ["Grimm_Main_Tent"] = nameof(PlayerData.killedGrimm),
-            ["Room_Final_Boss_Core"] = nameof(PlayerData.killedHollowKnight)
+            ["Crossroads_04"] = d => !d.giantFlyDefeated && !d.killedBigFly,
+            ["Crossroads_09"] = d => !d.mawlekDefeated && !d.killedMawlek,
+            ["Crossroads_10"] = d => !d.falseKnightDefeated && !d.killedFalseKnight,
+            ["Fungus1_04"] = d => !d.hornet1Defeated,
+            ["Fungus1_20_v02"] = d => !d.giantBuzzerDefeated,
+            ["Fungus1_29"] = d => !d.megaMossChargerDefeated,
+            ["Fungus1_35"] = d => d.hasDreamNail && d.noEyesDefeated < 2 && !d.killedGhostNoEyes,
+            ["Fungus2_15"] = d => !d.defeatedMantisLords,
+            ["Fungus2_32"] = d => d.hasDreamNail && d.elderHuDefeated < 2 && !d.killedGhostHu,
+            ["Fungus3_23"] = d => !d.killedTraitorLord,
+            ["Fungus3_40"] = d => d.hasDreamNail && !d.killedGhostMarmu,
+            ["Fungus3_archive_02"] = d => !d.defeatedMegaJelly && !d.killedMegaJellyfish,
+            ["Ruins1_23"] = d => !d.killedMageKnight,
+            ["Ruins1_24"] = d => !d.mageLordDefeated,
+            ["Ruins1_31b"] = d => d.fireballLevel < 2,
+            ["Ruins2_03"] = d => !d.killedBlackKnight,
+            ["Ruins2_11"] = d => !d.collectorDefeated,
+            ["Waterways_05"] = d => !d.defeatedDungDefender,
+            ["Waterways_12"] = d => !d.flukeMotherDefeated && !d.killedFlukeMother,
+            ["Deepnest_32"] = d => !d.killedMimicSpider,
+            ["Deepnest_40"] = d => d.hasDreamNail && d.galienDefeated < 2 && !d.killedGhostGalien,
+            ["Deepnest_East_10"] = d => d.hasDreamNail && d.markothDefeated < 2 && !d.killedGhostMarkoth,
+            ["Deepnest_East_Hornet"] = d => !d.hornetOutskirtsDefeated,
+            ["Mines_18"] = d => !d.defeatedMegaBeamMiner,
+            ["Mines_32"] = d => !d.defeatedMegaBeamMiner2,
+            ["Hive_05"] = d => !d.killedHiveKnight,
+            ["Abyss_19"] = d => !d.killedInfectedKnight,
+            ["Cliffs_02"] = d => d.hasDreamNail && d.aladarSlugDefeated < 2 && !d.killedGhostAladar,
+            ["RestingGrounds_02"] = d => d.hasDreamNail && d.xeroDefeated < 2 && !d.killedGhostXero,
+            ["Grimm_Main_Tent"] = d => d.troupeInTown && d.grimmChildLevel >= 2 && !d.killedGrimm,
+            ["Room_Final_Boss_Core"] = d => !d.killedHollowKnight
         };
 
         private static bool HasBossInRoom(Scene room, bool liveOnly)

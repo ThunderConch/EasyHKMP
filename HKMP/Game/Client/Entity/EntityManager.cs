@@ -656,9 +656,6 @@ internal class EntityManager {
         }
     }
 
-    private bool _deferredHybridScan;
-    private readonly List<Scene> _deferredSubScenes = new();
-
     /// <summary>
     /// Callback method for when the scene changes. Will clear existing entities and start checking for
     /// new entities.
@@ -669,23 +666,23 @@ internal class EntityManager {
         Logger.Info("Scene changed, clearing registered entities");
             
         ClearEntities();
-        _deferredSubScenes.Clear();
         ResetSceneHost(newScene.name);
 
         if (!_netClient.IsConnected) {
-            _deferredHybridScan = false;
             return;
         }
 
-        // In HybridCoop rooms, defer entity registration until ClientPlayerAlreadyInScene delivers the
-        // server-authoritative per-room ShareFieldEnemies flag so both peers register identical entity sets/IDs.
+        // P1-2: In HybridCoop rooms, ALWAYS register all scene entities immediately on scene load
+        // (before Start/PersistentBoolItem disables locally killed enemies) so both peers assign
+        // 100% identical deterministic entity IDs. When ClientPlayerAlreadyInScene delivers the
+        // server-authoritative ShareFieldEnemies flag, ApplyHybridRoomShare() releases non-boss
+        // field entities back to local simulation if false without shifting remaining boss IDs.
         if (OwnBosses.IsHybrid) {
-            _deferredHybridScan = true;
-            return;
+            OwnBosses.SetRoomShareFieldEnemies(true);
+        } else {
+            OwnBosses.LatchRoomSetting(newScene.name);
         }
 
-        _deferredHybridScan = false;
-        OwnBosses.LatchRoomSetting(newScene.name);
         FindEntitiesInScene(newScene, false);
         
         // Since we have tried finding entities in the scene, we also check whether there are un-applied updates for
@@ -693,18 +690,28 @@ internal class EntityManager {
         CheckReceivedUpdates();
     }
 
-    internal void CompleteDeferredHybridScan(bool shareFieldEnemies) {
+    internal void ApplyHybridRoomShare(bool shareFieldEnemies) {
         OwnBosses.SetRoomShareFieldEnemies(shareFieldEnemies);
-        if (!_deferredHybridScan) return;
-        _deferredHybridScan = false;
-        FindEntitiesInScene(UnityEngine.SceneManagement.SceneManager.GetActiveScene(), false);
-        foreach (var sub in _deferredSubScenes) {
-            if (sub.IsValid() && sub.isLoaded) {
-                FindEntitiesInScene(sub, true);
+        if (shareFieldEnemies) {
+            return;
+        }
+
+        // Release non-boss field entities back to local control while preserving exact IDs of shared bosses.
+        var ownObjects = new Dictionary<Transform, bool>();
+        var toRelease = new List<ushort>();
+        foreach (var pair in _entities) {
+            var hostObj = pair.Value.Object.Host;
+            if (hostObj == null || OwnBosses.IsOwnKind(hostObj, ownObjects)) {
+                toRelease.Add(pair.Key);
             }
         }
-        _deferredSubScenes.Clear();
-        CheckReceivedUpdates();
+        foreach (var id in toRelease) {
+            if (_entities.TryGetValue(id, out var entity)) {
+                entity.ReleaseToLocal();
+                _entities.Remove(id);
+            }
+        }
+        OwnBosses.ClearAreas();
     }
 
     /// <summary>
@@ -745,11 +752,6 @@ internal class EntityManager {
         }
 
         Logger.Info($"Additional scene loaded ({scene.name}), looking for entities");
-
-        if (_deferredHybridScan) {
-            _deferredSubScenes.Add(scene);
-            return;
-        }
 
         FindEntitiesInScene(scene, true);
 

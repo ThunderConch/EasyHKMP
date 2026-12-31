@@ -1,6 +1,6 @@
 # EasyHKMP 인게임 통합 QA 검증 가이드
 
-> **대상 브랜치**: `easy-hkmp` / `feat/trial-of-rivals` (`3.0.0-easy24-hybrid18`, 프로토콜 `trial-11`) · `feat/shade-revive` (`3.0.0-easy24-hybrid16`, 프로토콜 `shade-8`)<br>
+> **대상 브랜치**: `easy-hkmp` / `feat/trial-of-rivals` (`3.0.0-easy24-hybrid19`, 프로토콜 `trial-12`) · `feat/shade-revive` (`3.0.0-easy24-hybrid17`, 프로토콜 `shade-9`)<br>
 > **기준 버전**: Hollow Knight `1.5.12620` (Steam 최신) + Modding API `v78`<br>
 > **목적**: 정적 빌드 및 단위 테스트(`HybridSmoke`)로는 확인할 수 없는 **실제 2인 멀티플레이·렌더링·오디오·물리·세이브 복구**를 QA 담당자가 의문 없이 처음부터 끝까지 검증할 수 있도록 정리한 실전 매뉴얼입니다.
 
@@ -9,14 +9,15 @@
 > [!NOTE]
 > **전수 적대적 재감사 P0/P1/P2 전량 수정 완료 — 자동 검증 범위와 실기 QA 경계**
 >
-> 순수 C# 상태 머신·정책 계약·프로토콜 필터·배치·오디오/VFX 수학·예외 격리 가드(`TrialCleanupGuard`)는 **`HybridSmoke` (`easy-hkmp` 208 PASS)** 및 3-OS 설치기 적대적 시나리오 테스트로 자동 검증을 완료했습니다. 단, Unity `MonoBehaviour` 훅(`HeroController`·`PlayMakerFSM`·`Physics2D`·렌더링 정렬·실제 Steam P2P 중계)은 자동 테스트 범위 밖이므로, 아래 `QA-01`~`QA-55` 실기 검증이 출시 전 필수 게이트입니다.
+> 순수 C# 상태 머신·정책 계약·프로토콜/어댑터 필터·배치·오디오/VFX 수학·실제 `NpcVoteManager` 및 `TrialOfRivalsManager.CleanupMatchState`는 **`HybridSmoke` (`easy-hkmp` 255 PASS, 변이 테스트 M6·M9·R1·R8 포함 전량 격파)** 및 3-OS 설치기 적대적 시나리오 테스트로 자동 검증을 완료했습니다. 단, Unity `MonoBehaviour` 훅(`HeroController`·`PlayMakerFSM`·`Physics2D`·렌더링 정렬·실제 Steam P2P 중계)은 자동 테스트 범위 밖이므로, 아래 `QA-01`~`QA-55` 실기 검증이 출시 전 필수 게이트입니다.
 >
 > | 코드 | 관련 케이스 | 적용된 패치 내용 (확인 포인트) |
 > |---|---|---|
-> | **최종 재감사 하드닝 (`hybrid18`)** | `QA-01`, `QA-13`, `QA-23`, `QA-28`, `QA-37`, `QA-48`~`QA-55` | 3-OS 매니페스트(`EasyHKMP-install-manifest.tsv`) + PE/CLI 검증 순정 복원(`mzCorrupt`·외부 백업/설정 보호·부분 복원 exit `2`) · `CoopSaveManager` 외부 참조 빌드 수정 & 스냅샷 사전 캡처/메타 저장 검증 · `ServerManager` 권위 방별 `ShareFieldEnemies` 락 & 엔티티 지연 스캔 · `Trial` 초대 ID·워프 실패 통지·20초 파트너 도착 타임아웃·`ConfigSync` 리비전 단조성·`MatchStart` 게스트 검증·`MatchAbort` 지연 롤백·`TransformGen` 멱등 `BossBreak`·동일 프레임 대못 비클리핑·`TrialCleanupGuard` 예외 격리 · 보스 3종 원격 페이싱/일시정지 중력 복구/호넷 원형 실폭풍/그림 정확한 정점 오브/폴백 만료 깜빡임 · `CoopInput` NPC 투표 배타 중재 & `G` 탭 프레임 캐시 · `HKMP.csproj` 첫 실행 `package.py` & `HKMPServer` 외부 참조 빌드 |
+> | **4차·3차 적대적 감사 전량 해소 (`hybrid19`)** | `QA-01`, `QA-12`, `QA-16`, `QA-17`, `QA-23`, `QA-26`, `QA-32`, `QA-55` | 3-OS 매니페스트 v2 + 소유 백업(`EasyHKMP-backups/`, 제3자 `.vanilla.bak` 보존 + `hybrid16/17` 검증 백업 안전 복사 편입) + 백업/복사/매니페스트 실패 롤백 + `MAIN`/`SIBLING`/`API_ADDED`/`MOD_FILE`/`LUMAFLY` 해시 검증·잠금/수정 시 exit `2` + `Updater.cs` 격리 스테이징 & 매니페스트 갱신 · 결정론적 씬 로드 엔티티 등록 + `ApplyHybridRoomShare` 로컬 해제(`P1-2` 서로 다른 처치 이력 ID 불일치 차단) · `Trial` 랜덤 프로세스 세션 시드·호스트 권위 `_prepGen`·2단계 `MatchStartAck`·재접속/재시작 초기화(`P1-1`/`PR-01`/`PR-06`/`PR-07`) · `NpcVote` `Y`/패드 `0.6s` 홀드 분리·전환 중 `Update` 재시도·순서 역전 `Cancel` 차단·동행 취소(`5-11`/`N10`/`M2-09`) · 벤치 전용 메타 저장(`N13`) · 단일 31보스 테이블 & 외부 문 이탈/게스트 선입장 소환(`M2-04`/`M2-08`) · `RescueHitTracker` 누적 막타·0타 완료·`0.45s` 본체 동시 공개·그림자 `seq` 단조성(`S2`/`S6`/`S7`/`S8`/`S9`) · `ScoreSeq`·역순 대못/유리병 허용·단조 아머·동작 번호 `actionId`·거짓 기사 실착지·그림 정점 오브(`TC-01`/`02`/`03`/`05`/`06`/`09`/`10`/`11`, `B02`/`05`/`09`, `5-10`) · 실코드 `NpcVoteManager`·`CleanupMatchState`·`EasyHKMPTransportDispatch` 변이 격파 |
+> | **최종 재감사 하드닝 (`hybrid18`)** | `QA-01`, `QA-13`, `QA-23`, `QA-28`, `QA-37`, `QA-48`~`QA-55` | 3-OS 매니페스트(`EasyHKMP-install-manifest.tsv`) + PE/CLI 검증 순정 복원(`mzCorrupt`·외부 백업/설정 보호·부분 복원 exit `2`) · `CoopSaveManager` 외부 참조 빌드 수정 & 스냅샷 사전 캡처/메타 저장 검증 · `ServerManager` 권위 방별 `ShareFieldEnemies` 락 · `Trial` 초대 ID·워프 실패 통지·20초 파트너 도착 타임아웃·`ConfigSync` 리비전 단조성·`MatchStart` 게스트 검증·`MatchAbort` 지연 롤백·`TransformGen` 멱등 `BossBreak`·동일 프레임 대못 비클리핑·`TrialCleanupGuard` 예외 격리 · 보스 3종 원격 페이싱/일시정지 중력 복구/호넷 원형 실폭풍/그림 정확한 정점 오브/폴백 만료 깜빡임 · `CoopInput` NPC 투표 배타 중재 & `G` 탭 프레임 캐시 · `HKMP.csproj` 첫 실행 `package.py` & `HKMPServer` 외부 참조 빌드 |
 > | **제로베이스 전수 감사 수정** | `QA-48`~`QA-55` | 3-OS 설치기 순정 PE 검증(`>=1MB`/`MZ`/비모드)·Steam 업데이트 백업 보호·동일 초 백업 보존 · 그림 극단 추방 후 `근심 없는 멜로디` 보존 · 여왕/왕의 조각 → 왕의 영혼 지급 · 호스트 종료 시 게스트 진행 저장 & `Trial-Only` 월드 잔류 · 신들의 집 `PantheonSync` 부활 퇴장 · 사마귀 군주 2페이즈 빈사 유지 · 준비실 `RemoteNail` 격리 & 벤치 부적창 기립 방지 · 거짓 기사 정방향 & 3종 보스 원격 이동 애니메이션 & 호넷 실폭풍 `0.18s` 예고 · `TrialArmorBucket` 버스트 ID 지터 방어 · 채팅 입력 차단 & `InputHandler.OnGUI` 커서 훅 · 벤치 소환 가드 & 게임패드 `↓+LB` `CanQuickMap` 억제 |
 > | **Phase 2 풀패키지** | `QA-43`~`QA-47` | 거짓 기사(`9.5x` / 200 HP)·그림(`7.0x` / 147 HP) 프리로드/비가시화 방지 폴백 & 종료 시 투사체 정리 · 채워지는 선승제 기둥(`∞`/2선승/3선승, 리본 점등·매치포인트·우승 불기둥/후광) · 스킨 거울 석상(`DuoAppearance` 연동) · 유리병 1~3타 균열/보스 영혼 실루엣 · 3-OS 설치기 `[2] 완전 순정 복원` / `--uninstall` |
-> | **`duo-audio` 통합** | `QA-10`, `QA-22`, `QA-40`, `QA-42` | `HitHeadroom = 0.54f` 2인 피격 헤드룸 및 솔로/일시정지/연결해제 자동 원복 · `FallenMask` 명시적 `IsReviveArriving` 리셋 분리(일시정지 후 원격 재빈사 안전) · 비치명 `GroggyBonusHit` 이중 `TAKE_HIT` 제거 · 수집가 병 `sword_hit_window_1` vs `globe_break_larger` 분리 · 개전 `Zote_Tonk` `0.24s` 간격 & 승자 `crowd_cheer` vs 패자 저음 구분 |
+> | **`duo-audio` 통합** | `QA-10`, `QA-22`, `QA-40`, `QA-42` | `HitHeadroom = 0.54f` 2인 피격 헤드룸 및 솔로/일시정지/연결해제 자동 원복 · `FallenMask` 명시적 `IsReviveArriving` 리셋 분리(일시정지 후 원격 재빈사 안전) · 비치명 `GroggyBonusHit` 이중 `TAKE_HIT` 제거 · 수집가 병 `sword_hit_window_1` vs `globe_break_larger` 분리 · 개전 `Zote_Tonk` `0.24s` 대기 후 `0.52s` 간격 3박자 & 승자 `crowd_cheer` vs 패자 저음 구분 |
 > | **`codex/*` 통합** | `QA-19`, `QA-27`, `QA-28`, `QA-31`, `QA-41`, `QA-42` | `ItemSync` 대못장인 격리 · Solo 오버레이 `StartAcceptingInput` 복구 · `RefreshMaskSlots`(5→9→3/5) · Bronze 피트 좌표/웨이브 FSM 차단 · `tk2dBaseSprite` `SpriteChanged` 콜라이더 재활성화 차단 · 수집가 유리병 실물(`CollectorGlass` 정렬/폴백) · `PlayChargeCue`(19초 서스테인 절단) · 2인 외형 독점(`DuoAppearance` 원격 전파 + `FriendSkins=Off` 존중 + 해시 대기) |
 > | **P1-1~2 (9차)** | `QA-31`, `QA-37` | `SuppressBossRestrictedCharms`에서 `CharmUpdate`/`SyncHudVitals` 제거 + `carefreeShieldEquipped` + `CHARM EQUIP CHECK` 적용(소환수/꿈의 방패 실제 디스폰 및 조니 무한 증식 차단) · `TrialLoadoutSnapshot.SyncHudVitals` 조니 실세이브 복원 2배 증식 차단 + 지연 델타 보정 |
 > | **P1-1~2 (8차)** | `QA-27`, `QA-34` | 팀 체리 표준 3단 블루 체력 갱신(`CharmUpdate` + `CHARM EQUIP CHECK` + `UPDATE BLUE HEALTH`) + `_roundStartBlueMasks` 래치 + `StockRefillRoutine` 1번 가면 `AddHealth(1)` 복구 · `ConnectInterface` 전용 `_trialPage` 도입으로 Guest 메인 메뉴 `결투의 시련` 직행 및 뒤로 가기 취소 동시 보장 |
@@ -53,9 +54,11 @@
 - **테스트 인원**: 2명 (PC 2대 권장, **Host** = 방 생성자 / **Guest** = 참가자).
 - **게임 버전**: Steam Hollow Knight **최신판 (`1.5.12620`)** + Modding API `v78` (`Assembly-CSharp.dll`).
   - *(선택)* `QA-02` 검증용으로 Steam 베타 `1.5.78` 환경 1대가 있으면 더 정확합니다.
-- **필수 세이브 백업 (작업 시작 전 1회 반드시 수행)**:
-  - Windows 세이브 경로: `%USERPROFILE%\AppData\LocalLow\Team Cherry\Hollow Knight\`
-  - 위 폴더의 `user1.dat` ~ `user4.dat` 및 `hybrid_coop_slot*.json`을 바탕화면 등 안전한 곳에 복사해 둡니다.
+- **필수 세이브 백업 (작업 시작 전 1회 반드시 수행 — 루트 + 전용 `HybridCoop/` 양쪽 모두)**:
+  - Windows 세이브 루트: `%USERPROFILE%\AppData\LocalLow\Team Cherry\Hollow Knight\`
+  - **솔로 세이브**: 루트 폴더의 `user1.dat` ~ `user4.dat`, `user1.modded.json` ~ `user4.modded.json`
+  - **전용 코옵 프로필(`D15`)**: `%USERPROFILE%\AppData\LocalLow\Team Cherry\Hollow Knight\HybridCoop\` 하위 폴더의 `user1.dat` ~ `user4.dat`, `user1.modded.json` ~ `user4.modded.json`, `hybrid_coop_slot*.json`
+  - 위 **두 폴더 모두** 바탕화면 등 안전한 곳에 분리 복사하고 전후 SHA-256 해시를 기록해 둡니다(복구 시 솔로 슬롯과 코옵 슬롯을 섞어 덮어쓰지 말 것).
 - **로그 확인 경로**:
   - `ModLog.txt`: `%USERPROFILE%\AppData\LocalLow\Team Cherry\Hollow Knight\ModLog.txt`
   - **불합격 발생 시 반드시 Host와 Guest 양쪽의 `ModLog.txt`를 함께 저장**하세요.
@@ -71,11 +74,13 @@
 |---|---|---|---|
 | **호스트 설정창 (Co-op)** | `F10` | — | 호스트 전용, 결투 중엔 자동 숨김 |
 | **보스방 입구 소환** | `B` (또는 입구에서 `G`) | `↑ + 빠른 지도(LB/L1)` | 보스방 입구 안쪽에서 사용 |
-| **업기 (Carry) / 합류 수락** | `G` / `Y` | `↑ + 빠른 지도(LB/L1)` | 탑승자 하차: `G` / `점프` / `대시` |
+| **업기 (Carry) / 소환 수락** | `G` / `Y` | `↑ + 빠른 지도(LB/L1)` | 탑승자 하차: `G` / `점프` / `대시` |
+| **NPC 분기 투표 수락** | `Y` | `↑ + 빠른 지도(LB/L1)` `0.6초` 길게 | 되돌릴 수 없는 분기 투표 전용(업기 탭과 완전 분리, 열릴 때 동행 제안 자동 취소) |
 | **합류·투표 거절** | `N` | `↓ + 빠른 지도(LB/L1)` | |
-| **파트너 벤치 워프** | `V` (1.2초 길게) | `↓ + 빠른 지도(LB/L1)` 길게 | |
+| **파트너 벤치 워프** | `V` (1.2초 길게) | `↓ + 빠른 지도(LB/L1)` 길게 | **영혼 `33` 소모** (32 이하 거절, 취소 시 0 소모) |
 | **결투 표지판 / 준비 벤치 / 스킨 거울** | 다가가서 `↑ (Up)` | `↑` | 준비 벤치 기립: `점프` / `↓` / 멀어지기 · 거울은 스킨 피커 즉시 오픈 |
-| **결투 초대 수락 / Ready 단축** | `F` | `↑ + 빠른 지도(LB/L1)` | 초대 타임아웃 15초(만료 속삭임 3.5초 자동 소멸) / 준비실은 Ready 석상 대못 타격 권장 |
+| **결투 초대 수락 (`OfferEntry`)** | `F` | `↑ + 빠른 지도(LB/L1)` | 초대 타임아웃 15초(만료 속삭임 3.5초 자동 소멸) |
+| **결투 준비실 `Ready` 전환** | `F` 또는 **Ready 석상 대못 타격** | **Ready 석상 대못 타격 전용** | 게임패드 `↑ + 빠른 지도`는 초대 수락 전용이며 준비실에서는 석상 대못 타격 사용 (`5-06`) |
 | **준비실 레버 조작** | **대못 공격 전용** | **대못 공격 전용** | 주문(마력)은 반응하지 않아야 함 |
 | **보스 변신 조작 (호넷·거짓 기사·그림)** | `공격` / `주문` / `대시` | 동일 | 지상/공중 별도 기술 발동 |
 | **자동 스샷 쇼케이스** *(Debug 빌드 전용)* | `Ctrl + Shift + F11` | — | `<모드 폴더>/debug-shots/`에 6장 PNG 자동 저장 |
@@ -133,7 +138,7 @@
 - **사전 조건**: 네트워크 연결된 상태에서 게임 실행.
 - **조작 순서**: 메인 메뉴 진입 후 5초 대기 → `ModLog.txt`에서 `Updater` 또는 `EasyHKMP` 관련 로그 검색.
 - **합격 기준**:
-  - `Connor-Kasper`가 아닌 `ThunderConch/EasyHKMP` 기준으로 최신 버전을 조회하며, 현재 버전(`3.0.0-easy24-hybrid16` / `3.0.0-easy24-hybrid18`) 파싱 오류나 오탐("구버전입니다")이 뜨지 않음. *(업스트림 플레이어 수 텔레메트리는 비활성화되었으며, `설정 > HKMP > 업데이트 확인`에서 조회 On/Off 가능)*
+  - `Connor-Kasper`가 아닌 `ThunderConch/EasyHKMP` 기준으로 최신 버전을 조회하며, 현재 버전(`3.0.0-easy24-hybrid17` / `3.0.0-easy24-hybrid19`) 파싱 오류나 오탐("구버전입니다")이 뜨지 않음. *(업스트림 플레이어 수 텔레메트리는 비활성화되었으며, `설정 > HKMP > 업데이트 확인`에서 조회 On/Off 가능)*
 
 ---
 
@@ -240,11 +245,13 @@
   1. **체력 `1.0x`**: Host와 Guest가 같은 방에서 일반 잡몹(예: 껍질 파수꾼/벌레)을 쳐서 원작과 동일한 타수에 죽는지 확인 (1.5배로 뻥튀기되면 불합격).
   2. **비-씬호스트 개인 지오**: Host가 먼저 방에 입장(씬호스트) → Guest가 입장 → 두 사람 중 **비-씬호스트(Guest)** 가 막타를 치거나, **씬호스트(Host)** 가 잡몹을 처치했을 때 **양쪽 모두 본인 화면에 개인 지오가 정상 드랍·획득**되는지 확인.
   3. **늦은 입장 동기화**: Host가 방 B에 혼자 들어가 잡몹 2마리를 처치 → 그 뒤 Guest가 방 B에 입장.
-  4. *(추가 관찰)* 생명혈 고치(Lifeblood Cocoon)가 있는 방에서 한 명이 고치를 깨뜨렸을 때 다른 플레이어 화면에서 고치/생명혈 벌레가 어떻게 동작하는지 기록.
+  4. **서로 다른 처치 이력 엔티티 ID 일치 (`P1-2` 회귀 필수)**: 플레이어 A가 혼자 방 C에서 첫 번째 잡몹 1마리를 처치하고 방을 나간 뒤(벤치 휴식 없이), A와 B가 함께 방 C에 재입장해 남은 잡몹들의 위치·동작·타격·처치가 양쪽 화면에서 정확히 같은 개체에 연결되는지 확인.
+  5. *(추가 관찰)* 생명혈 고치(Lifeblood Cocoon)가 있는 방에서 한 명이 고치를 깨뜨렸을 때 다른 플레이어 화면에서 고치/생명혈 벌레가 어떻게 동작하는지 기록.
 - **합격 기준**:
   - 잡몹 HP가 원작과 동일(`1.0x`).
   - 누가 처치하든 비-씬호스트 포함 양쪽 모두 개인 지오가 정상 드랍됨.
   - 늦게 들어온 Guest 화면에 이미 죽은 잡몹이 살아서 배회하지 않음.
+  - 한 명만 일부 잡몹을 잡아 둔 방에 함께 들어가도 엔티티 ID가 밀려 다른 적이 움직이거나 엉뚱한 적이 죽지 않음.
 
 ### `QA-13` F10 `필드 잡몹 공유` 전환 경계 테스트 *(패치 회귀 검증)*
 - [ ] **PASS** / **FAIL**
@@ -280,15 +287,20 @@
   - 공중 하차 시 바닥 착지를 기다리지 않고 **공중에서 즉시 해제**되며 조작이 풀림.
   - 보스방 진입 즉시 자동으로 하차되며, 업기 상태로 보스 공격을 회피하는 치즈가 불가능함.
 
-### `QA-16` 파트너 벤치 워프 (`V` 홀드) & 미방문 벤치 옵션
+### `QA-16` 파트너 벤치 워프 (`V` 홀드 · 영혼 33 소모) & 미방문 벤치 옵션
 - [ ] **PASS** / **FAIL**
 - **사전 조건**: Host와 Guest가 서로 다른 방.
 - **조작 순서**:
-  1. Host가 Guest가 **방문한 적 있는** 벤치에 착석 → Guest가 `V`를 1.2초 길게 누름.
-  2. F10 `미방문 벤치 워프`가 **OFF**인 상태에서 Host가 Guest가 **한 번도 안 가본** 벤치에 착석 → Guest가 `V` 1.2초 홀드.
+  1. **영혼 비용 검증 (`D02`)**: Host가 Guest가 방문한 적 있는 벤치에 착석한 상태에서 Guest가 아래 4가지를 순서대로 시도:
+     - 영혼 **`32`** 상태에서 `V` 1.2초 홀드 → 거절 확인
+     - 영혼 **`33`** 상태에서 `V` 1.2초 홀드 → 워프 성공 + 도착 시 영혼 **`0`** 확인
+     - 영혼 **`66`** 상태에서 `V` 1.2초 홀드 → 워프 성공 + 도착 시 영혼 **`33`** 확인
+     - 영혼 **`66`** 상태에서 `V`를 0.5초만 눌렀다 떼어 취소 → 영혼 **`66`** 유지(무차감) 확인
+  2. F10 `미방문 벤치 워프`가 **OFF**인 상태에서 Host가 Guest가 **한 번도 안 가본** 벤치에 착석 → Guest가 영혼 33+ 상태로 `V` 1.2초 홀드.
   3. F10 `미방문 벤치 워프`를 **ON**으로 바꾼 뒤 2번 재시도.
   4. 같은 씬에 벤치가 있거나 동일 이름 벤치에 재착석할 때도 워프 대상이 정확히 갱신되는지 확인.
 - **합격 기준**:
+  - 영혼 32 거절 · 33→0 · 66→33 · 취소 시 무차감이 정확히 동작함.
   - 방문 벤치는 정상 워프, 미방문 벤치는 OFF일 때 차단되고 ON일 때만 허용됨.
 
 ---
@@ -410,15 +422,16 @@
   - **B 화면**: 그림자가 보이드 폭발로 흩어진 뒤, **순백 영혼 실크 리본 3~4가닥이 하늘/주인 방향으로 치솟음** + 원작 SFX.
   - **A 화면 (다른 방)**: 텍스트 배너 없이 허공에서 **순백 영혼 실크 리본(`SoulReturn`)이 포물선으로 날아와 A에게 꽂힘** + `Focus Burst`/`Focus Heal` 차임과 함께 **깨진 영혼 그릇 UI 금이 즉시 복구되고 잃어버린 지오 500+ 전액 회수**됨.
 
-### `QA-26` 원격 원작 그림자 — 씬 전환 중 회수 & 동일 씬 재사망 경합
+### `QA-26` 원격 원작 그림자 — 씬 전환 중 회수 · 동일 방/동일 좌표 재사망 경합 (`D01`)
 - [ ] **PASS** / **FAIL**
 - **사전 조건**: `QA-25`와 동일.
 - **조작 순서**:
   1. **씬 전환 중 수신**: A가 방 Y → 방 Z로 화면 암전 전환하는 딱 그 순간 B가 방 X의 그림자를 처치 → A가 방 Z에 도착했을 때 복구 여부 확인.
   2. **다른 방 재사망**: A가 방 X에 그림자를 남긴 뒤 방 Z에서 다시 사망(새 그림자 = 방 Z) → B가 옛 방 X 그림자 패킷을 보낼 때 방 Z 그림자가 잘못 지워지지 않는지 확인.
+  3. **동일 방·동일 좌표 재사망 + 지연 1차 처치 (`D01`)**: A가 방 X의 특정 좌표(예: 입구 앞 가시)에서 1차 사망 → B가 1차 그림자를 처치하는 통지가 지연되거나 씬 전환 중 보류된 사이, A가 **같은 방 X의 같은 좌표**에서 2차 사망(새 그림자 + 새 지오/영혼 제한) → 1차 처치 통지가 뒤늦게 도착했을 때 2차 그림자·지오·영혼 제한이 잘못 초기화되지 않는지 확인.
 - **합격 기준**:
   - 씬 전환 중 도착한 회수는 다음 `PLAYING` 진입 즉시 보류 실행되어 지오·영혼 그릇이 누락 없이 복구됨.
-  - 다른 방에서 새로 죽었으면 옛 방 그림자 패킷은 무시됨.
+  - 다른 방 재사망 및 **동일 방·동일 좌표 재사망** 모두에서 구 회차(`shadeId`/`seq`) 패킷이 무시되어 새 그림자·지오·영혼 그릇 제한이 그대로 유지됨.
 
 ---
 
@@ -501,13 +514,13 @@
   4. **경로 B (강제 단절 퇴장)**: 다시 입장해 전투 도중 한쪽이 연결 끊기/강제 종료.
   5. **경로 C (조니의 축복 실세이브 복원)**: 실세이브에 **조니의 축복**을 장착한 상태(풀피 1회 + 일부 피격 상태 1회)로 결투 입장 → 퇴장 레버 복귀 시 `healthBlue`가 `22~24`칸으로 2배 증식하지 않고 입장 전 칸 수 그대로 원복되는지 확인.
   6. 복귀 직후 위치·체력·생명혈·영혼·부적·깨진 취약 부적·지오·Geo HUD·닉네임·F10 메뉴를 전부 대조.
-  7. 복귀 후 가까운 원작 벤치에 앉아 저장 → 게임 종료 후 재실행 → 세이브 슬롯 및 `hybrid_coop_slot*.json` 확인.
+  7. 복귀 후 가까운 원작 벤치에 앉아 저장 → 게임 종료 후 재실행 → 루트 솔로 세이브(`user*.dat`, `user*.modded.json`)와 전용 코옵 폴더(`HybridCoop/user*.dat`, `HybridCoop/user*.modded.json`, `HybridCoop/hybrid_coop_slot*.json`) 양쪽의 전후 내용/해시 확인(`D15`).
 - **합격 기준**:
   - 복귀 시 방의 엉뚱한 입구가 아니라 **입장 직전 원래 방의 원래 좌표**로 정확히 복귀됨.
   - 체력(`3/9` 또는 5가면 세이브 `3/5` 슬롯 수 축소 포함), 생명혈(`+2`), 영혼, 기존 부적, 깨진 취약 부적 상태, `nailsmithCliff == false`(대못장인 절벽 미이동), 지오, Geo HUD, F10 메뉴가 **단 1개도 틀리지 않고 100% 원복**됨.
   - 재접속 후에도 결투 임시 평준화 수치(9가면/40종 부적 등)가 실세이브나 `hybrid_coop_slot*.json`에 **절대 저장/오염되지 않았음**.
 
-### `QA-32` 3회 연속 리매치 & 준비실 좌표 유지 *(패치 회귀 검증)*
+### `QA-32` 3회 연속 리매치 · 준비실 좌표 유지 · 한쪽 재시작 후 재대결 (`P1-1` 회귀 필수)
 - [ ] **PASS** / **FAIL**
 - **사전 조건**: 2인 결투, 스톡 3줄.
 - **조작 순서**:
@@ -515,9 +528,11 @@
   2. 피니시 종료 후 자동으로 아레나 준비실로 복귀되는지 확인 (원래 방으로 강제 퇴장되지 않아야 함).
   3. 복귀된 준비실에서 **Host 화면과 Guest 화면의 석판/레버 X좌표가 동일한지**, 석판이 오른쪽 벽 밖으로 밀려나지 않았는지 확인.
   4. 이 과정을 **3판 연속** 반복한 뒤 마지막에 `[퇴장 석판]`으로 정상 퇴장.
+  5. **한쪽 재시작 후 재대결 (`P1-1`)**: (a) Guest만 게임을 완전히 재시작해 재접속한 뒤 결투 입장 → 양쪽 Ready 개전 확인, (b) Host만 게임을 재시작해 재접속한 뒤 스톡 5줄로 변경 + 양쪽 Ready 개전 확인.
 - **합격 기준**:
   - 매 판 종료 후 원래 방으로 튕기지 않고 아레나 준비실로 부드럽게 복귀함.
   - 1~3판 내내 Host·Guest 양쪽의 준비실 위치가 아레나 중앙에 정확히 고정되어 있음.
+  - Host 또는 Guest 어느 쪽이 게임을 재시작해 재접속해도 `_prepGen`/설정 `Revision` 불일치 없이 스톡 설정 동기화와 Ready 개전이 정상 동작함.
 
 ---
 
@@ -756,7 +771,7 @@
 
 ### `QA-51` ★ 출시 필수 ★ 여왕/왕의 조각 분할 획득 · 그림 극단 추방 `근심 없는 멜로디` · 새 프로필 합류
 - [ ] **PASS** / **FAIL**
-- **사전 조건**: 2인 Co-op 전용 프로필.
+- **사전 조건**: 2인 Co-op 전용 프로필 (**사전 백업**: 루트 솔로 세이브 + `HybridCoop/user*.dat`, `user*.modded.json`, `hybrid_coop_slot*.json` 모두 별도 백업 및 해시 확인, `D15`).
 - **조작 순서**:
   1. Host가 여왕의 조각, Guest가 왕의 조각을 나눠 획득 → 양쪽 모두 부적창에 **왕의 영혼(`Kingsoul`, 36번)** 이 정상 완성되는지 확인.
   2. 그림 극단 추방 투표 완료 → 흙마을 님(Nymm)에게 `근심 없는 멜로디(Carefree Melody, 40번, level 5)` 획득 → 벤치 저장 → 재접속 후 40번 부적이 사라지지 않았는지 확인.
@@ -765,7 +780,7 @@
 
 ### `QA-52` ★ 출시 필수 ★ 호스트 강제 종료 시 게스트 진행 저장 & `Trial-Only` 월드 잔류
 - [ ] **PASS** / **FAIL**
-- **사전 조건**: (a) 일반 Co-op 세션, (b) 솔로 표지판(`Trial-Only`) 결투 세션.
+- **사전 조건**: (a) 일반 Co-op 세션(루트 + `HybridCoop/` 전용 프로필 백업 확보, `D15`), (b) 솔로 표지판(`Trial-Only`) 결투 세션.
 - **조작 순서**:
   1. 일반 Co-op에서 Guest가 마지막 벤치 이후 지오·아이템을 획득한 상태에서 Host가 방 종료(또는 강제 종료) → Guest가 타이틀 복귀 후 재입장해 방금 얻은 지오/아이템 확인.
   2. 솔로 표지판 결투 도중 Host가 방 종료 → Guest가 타이틀로 쫓겨나지 않고 원래 월드(`Room_Colosseum_01`)에 평준화 해제 상태로 안전 복귀하는지 확인.
@@ -790,14 +805,15 @@
   4. 원격 지연 환경에서 심연의 비명 1회 직격 시 40% 상한(호넷 54 / 거짓 기사 80 / 그림 58)이 지터에도 유지되는지, 일반 보스전 어그로(플루크/포자 구름/호스트 소환수 포함)가 공정하게 분산되는지 확인.
 - **합격 기준**: 원격 보스가 포효/공격 자세로 굳지 않고 자연스럽게 이동·점프·공격하며, 거짓 기사 정방향 및 40% 버스트 캡 유지.
 
-### `QA-55` 3-OS 설치기 엣지 케이스 (Steam 업데이트 후 복원 · 손상 백업 거부 · macOS 실기)
+### `QA-55` 3-OS 설치기 엣지 케이스 (Steam 업데이트 · 손상 백업 · 외부 백업/수정 보호 · `hybrid16/17` 업그레이드 · macOS 실기, `D11`)
 - [ ] **PASS** / **FAIL**
-- **사전 조건**: Windows / Linux(Steam Deck) / 실제 macOS 환경.
+- **사전 조건**: Windows / Linux(Steam Deck) / 실제 macOS 환경. **주의(`D11`)**: 아래 1~4번 하위 사례는 이전 제거의 잔여 상태가 다음 사례를 가리지 않도록 **반드시 매 사례마다 깨끗이 설치 완료된 독립 게임 사본(`Managed/Assembly-CSharp.dll` = 모딩 DLL, `EasyHKMP-install-manifest.tsv`에 `MAIN` 행 존재)에서 시작**하고, 실행 전후 대상 파일의 SHA-256 해시와 프로세스 종료 코드를 기록합니다.
 - **조작 순서**:
-  1. **Steam 업데이트 시뮬레이션**: 설치 후 게임 DLL(메인 또는 형제 DLL)이 새 순정 DLL로 갱신된 상태에서 `[2] 완전 순정 복원` 실행 → 매니페스트(`EasyHKMP-install-manifest.tsv`) 해시 비교로 새 순정 DLL이 옛 백업으로 덮어쓰이지 않고 그대로 유지되며 부분 복원 시 종료 코드 `2`와 Steam 무결성 안내가 출력되는지 확인.
-  2. **손상/위조 백업 & 외부 파일 보호**: `Assembly-CSharp.dll.vanilla.bak`을 0바이트 또는 `MZ`+0 패딩 1 MiB 파일로 바꾸고 외부 `Other.dll`/`Other.dll.vanilla.bak`/`Mods/HKMP/whitelist.json`을 둔 상태에서 `--uninstall` 실행 → 현재 DLL·외부 DLL·사용자 파일이 전혀 파괴/삭제되지 않고 안전 종료되는지 확인.
-  3. **macOS 실기**: 브라우저로 다운로드한 `EasyHKMP-Installer.command` 실행(Finder 우클릭 실패 시 `bash EasyHKMP-Installer.command` 및 `EasyHKMP.zip` 경로 검증) 후 결과를 `D-20`에 기록.
-- **합격 기준**: 어떤 엣지 케이스에서도 게임 DLL 파괴·세이브/백업 삭제가 발생하지 않으며, macOS 실기 결과로 `D-20` 최종 확정 가능.
+  1. **사례 1 — Steam 업데이트 / 외부 모딩 DLL 교체 후 복원**: 독립 설치 사본의 `Assembly-CSharp.dll`(또는 `SIBLING` DLL)을 다른 순정/외부 모딩 DLL로 교체한 뒤 `--uninstall` 실행 → 종료 코드 **`2`**, 거부/Steam 무결성 안내 출력, 교체해 둔 `Assembly-CSharp.dll`의 전후 SHA-256 불변, 소유 백업(`EasyHKMP-backups/`) 및 매니페스트 보존 확인.
+  2. **사례 2 — 손상/위조 백업 거부 (`D11`)**: **새 독립 설치 사본**(`Assembly-CSharp.dll`이 모딩 DLL이고 `MAIN` 행이 있는 상태)에서 `Managed/EasyHKMP-backups/Assembly-CSharp.dll.vanilla.bak`을 0바이트 또는 `MZ`+0 패딩 1 MiB 파일로 교체하고, 외부 `Other.dll`·`Assembly-CSharp.dll.vanilla.bak`(제3자 백업)·`Mods/HKMP/whitelist.json`을 함께 둔 뒤 `--uninstall` 실행 → 종료 코드 **`2`**, 백업 검증 실패 로그 출력, 현재 `Assembly-CSharp.dll`·외부 DLL·제3자 `.vanilla.bak`·`whitelist.json`의 전후 SHA-256 100% 불변 확인.
+  3. **사례 3 — 외부 교체 `HKMP.dll` 및 `hybrid16/17` 업그레이드→복원**: (a) 독립 설치 사본의 `Mods/HKMP/HKMP.dll`을 다른 버전으로 바꾼 뒤 `--uninstall` → 교체한 `HKMP.dll` 보존 + 종료 코드 **`2`**, (b) 매니페스트 없이 `Managed/Assembly-CSharp.dll.vanilla.bak` + `Mods/HKMP/HKMP.dll`만 있던 구버전(`hybrid16/17`) 사본에 `hybrid19` 설치기로 업그레이드 후 `--uninstall` → 순정 복원 성공(종료 코드 **`0`**) 및 기존 `.vanilla.bak` 원본 무손상 확인.
+  4. **사례 4 — macOS 실기**: 브라우저로 다운로드한 `EasyHKMP-Installer.command` 실행(Finder 우클릭 실패 시 `bash EasyHKMP-Installer.command` 및 `EasyHKMP.zip` 경로 검증) 후 결과를 `D-20`에 기록.
+- **합격 기준**: 어떤 엣지 케이스에서도 게임 DLL 파괴·세이브/백업/제3자 파일 삭제가 발생하지 않으며, 각 거부 사례에서 정확히 종료 코드 `2`와 안내가 반환되고 macOS 실기 결과로 `D-20` 최종 확정 가능.
 
 ---
 
