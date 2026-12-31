@@ -35,8 +35,10 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
     private Renderer _refBody;
     private bool _isLocal;
     private Action<BossAttackSlot, Vector2, float> _onLocalAction;
-    private Action<int, uint, float> _onRemoteHitReceived;
+    private Action<int, uint, bool, float> _onRemoteHitReceived;
     private Action<int, Vector2> _onRemoteAttackHitLocal;
+    private Func<bool> _isRoarLocked;
+    private Action<BossAttackSlot> _onLocalActionEnd;
 
     private GameObject _visualRoot;
     private GameObject _overlayGo;
@@ -71,8 +73,11 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
         Renderer refBody,
         bool isLocal,
         Action<BossAttackSlot, Vector2, float> onLocalAction,
-        Action<int, uint, float> onRemoteHitReceived,
-        Action<int, Vector2> onRemoteAttackHitLocal) {
+        Action<int, uint, bool, float> onRemoteHitReceived,
+        Action<int, Vector2> onRemoteAttackHitLocal,
+        Func<bool> isRoarLocked = null,
+        Action<BossAttackSlot> onLocalActionEnd = null,
+        Action<Vector2> onLocalApexOrbs = null) {
         End(false);
         if (!host) return;
 
@@ -83,6 +88,8 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
         _onLocalAction = onLocalAction;
         _onRemoteHitReceived = onRemoteHitReceived;
         _onRemoteAttackHitLocal = onRemoteAttackHitLocal;
+        _isRoarLocked = isRoarLocked;
+        _onLocalActionEnd = onLocalActionEnd;
         _facing = host.localScale.x < 0f ? 1f : -1f;
         _hitFlash = 0.9f;
         _lungeCd = _throwCd = _stormCd = _backstepCd = 0f;
@@ -103,14 +110,14 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
         if (!_isLocal) {
             _remoteHitbox = BrawlBossCommon.CreateBossHurtbox(
                 _host, new Vector2(1.45f, 2.25f), Vector2.zero, 1.0f,
-                isInvulnerable: null,
-                onHit: (dmg, burstId, sentAt) => {
+                isInvulnerable: () => _isRoarLocked != null && _isRoarLocked(),
+                onHit: (dmg, burstId, isSpell, sentAt) => {
                     _hitFlash = 1f;
-                    _onRemoteHitReceived?.Invoke(dmg, burstId, sentAt);
+                    _onRemoteHitReceived?.Invoke(dmg, burstId, isSpell, sentAt);
                 });
         }
 
-        PlayAnim("Flourish", "Taunt", "Sphere Antic", "Roar", "Idle");
+        PlayAnim("Flourish", "Taunt", "Sphere Antic A", "Roar", "Idle");
         NativeFx.SpawnFocusBurst(_host.position, 1.35f, 1.4f);
         PlayHornetRoarSfx();
         try {
@@ -133,8 +140,11 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
         if (_isLocal) {
             TickLocalControl(dt, roarLocked);
         } else {
-            float sx = _host.localScale.x;
-            if (Abs(sx) > 0.01f) _facing = sx < 0f ? 1f : -1f;
+            // B08: Only track host scale facing when not locked in a remote attack animation.
+            if (Time.time >= _remoteActionLockUntil) {
+                float sx = _host.localScale.x;
+                if (Abs(sx) > 0.01f) _facing = sx < 0f ? 1f : -1f;
+            }
             Vector3 curPos = _host.position;
             if (!roarLocked && Time.time >= _remoteActionLockUntil && dt > 0.0001f) {
                 float vx = Abs(curPos.x - _remotePrevPos.x) / dt;
@@ -155,8 +165,16 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
         UpdateVisualOrientation();
         UpdateExpiryBlink(remainingSeconds);
         _overlayFlare?.DrawBossArmorOverlay(Vector3.zero, Time.time, armorRatio, _hitFlash, roarElapsed,
-            isFallbackSilhouette: _bossSprite == null, fallbackKind: BrawlBossKind.Hornet);
+            isFallbackSilhouette: _bossSprite == null, fallbackKind: BrawlBossKind.Hornet, remainingSeconds: remainingSeconds);
     }
+
+    public void OnRemoteActionEnd(BossAttackSlot slot) {
+        if (!IsActive || _isLocal) return;
+        RemoteBossStrikeZone.EndSlot(slot);
+        _remoteActionLockUntil = Min(_remoteActionLockUntil, Time.time);
+    }
+
+    public void OnRemoteApexOrbs(Vector2 apexPos) { }
 
     public void PlayRemoteAction(BossAttackSlot slot, Vector2 pos, float facing) {
         if (!IsActive || !_host) return;
@@ -169,7 +187,7 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
                 PlayAnim("G Dash", "G Dash Antic", "Dash", "Idle");
                 NativeFx.PlaySfx(NativeFx.TryGetDashClip(), 0.65f, 1.18f);
                 // Follow Hornet's moving Transform and match local 0.14s windup before damage activates.
-                SpawnRemoteStrikeZone(_host, new Vector2(_facing * 0.75f, 0.1f), new Vector2(2.6f, 1.5f), 0.36f, 0.14f, 1, false);
+                SpawnRemoteStrikeZone(_host, new Vector2(_facing * 0.75f, 0.1f), new Vector2(2.6f, 1.5f), 0.36f, 0.14f, 1, false, BossAttackSlot.GroundAttack);
                 break;
 
             case BossAttackSlot.AirAttack:
@@ -177,7 +195,7 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
                 PlayAnim("A Dash", "A Dash Antic", "Dash", "Idle");
                 NativeFx.PlaySfx(NativeFx.TryGetDashClip(), 0.65f, 1.28f);
                 // Match local 0.12s dive anticipation before damage activates.
-                SpawnRemoteStrikeZone(_host, new Vector2(_facing * 0.6f, -0.45f), new Vector2(2.4f, 2.2f), 0.40f, 0.12f, 1, false);
+                SpawnRemoteStrikeZone(_host, new Vector2(_facing * 0.6f, -0.45f), new Vector2(2.4f, 2.2f), 0.40f, 0.12f, 1, false, BossAttackSlot.AirAttack);
                 break;
 
             case BossAttackSlot.GroundSpell:
@@ -190,10 +208,10 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
 
             case BossAttackSlot.AirSpell:
                 _remoteActionLockUntil = Time.time + 0.70f;
-                PlayAnim("Sphere Antic", "Sphere Attack", "Sphere", "Idle");
+                PlayAnim("Sphere Antic A", "Sphere Attack", "Sphere", "Idle");
                 NativeFx.PlayChargeCue(NativeFx.TryGetFocusChargeClip(), 0.45f, 1.18f);
                 // 0.18s visual telegraph before Gossamer Storm damage activates (total 0.70s).
-                SpawnRemoteStrikeZone(_host, Vector2.zero, new Vector2(5.6f, 5.6f), 0.70f, 0.18f, 2, true);
+                SpawnRemoteStrikeZone(_host, Vector2.zero, new Vector2(5.7f, 5.7f), 0.70f, 0.18f, 2, true, BossAttackSlot.AirSpell);
                 break;
 
             case BossAttackSlot.Backstep:
@@ -238,8 +256,7 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
 
     private void TickLocalControl(float dt, bool roarLocked) {
         var hero = HeroController.SilentInstance;
-        var input = GameManager.UnsafeInstance?.inputHandler?.inputActions;
-        if (!hero || input == null || BrawlBossCommon.IsBossLocalInputBlocked()) return;
+        if (!hero) return;
 
         var body = hero.GetComponent<Rigidbody2D>();
         if (roarLocked) {
@@ -247,9 +264,10 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
             return;
         }
 
-        // Update ongoing boss move (lunge / dive / gossamer storm / backstep).
+        // B07: Always advance ongoing boss actions (and restore gravity on AirSpell) even while pause/chat blocks input.
         if (_activeAction != 0) {
             _actionTimer += dt;
+            bool endedEarly = false;
             if (body) {
                 if (_activeAction == BossAttackSlot.GroundAttack) {
                     float vx = _actionTimer < 0.14f ? 0f : _actionFacing * 21.5f;
@@ -257,7 +275,10 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
                 } else if (_activeAction == BossAttackSlot.AirAttack) {
                     Vector2 v = _actionTimer < 0.12f ? Vector2.zero : new Vector2(_actionFacing * 17.5f, -16.5f);
                     SetVelocity(body, v);
-                    if (hero.cState.onGround && _actionTimer > 0.16f) _actionTimer = _actionDuration;
+                    if (hero.cState.onGround && _actionTimer > 0.16f) {
+                        endedEarly = _actionTimer < _actionDuration - 0.04f;
+                        _actionTimer = _actionDuration;
+                    }
                 } else if (_activeAction == BossAttackSlot.AirSpell) {
                     SetVelocity(body, Vector2.zero);
                     if (!_stormBurstFired && _actionTimer >= 0.18f) {
@@ -273,7 +294,8 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
             }
 
             if (_actionTimer >= _actionDuration) {
-                if (_activeAction == BossAttackSlot.AirSpell) {
+                var finished = _activeAction;
+                if (finished == BossAttackSlot.AirSpell) {
                     RestoreLocalGravity();
                     if (_localStormFx) {
                         UnityEngine.Object.Destroy(_localStormFx);
@@ -282,8 +304,16 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
                 }
                 _activeAction = 0;
                 _stormBurstFired = false;
+                if (endedEarly) _onLocalActionEnd?.Invoke(finished);
                 UpdateLocomotionAnim(hero, body, 0f);
             }
+            return;
+        }
+
+        var input = GameManager.UnsafeInstance?.inputHandler?.inputActions;
+        if (input == null || BrawlBossCommon.IsBossLocalInputBlocked()) {
+            if (body) SetVelocity(body, new Vector2(0f, GetVelocity(body).y));
+            UpdateLocomotionAnim(hero, body, 0f);
             return;
         }
 
@@ -336,7 +366,7 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
                 _actionFacing = _facing;
                 _stormBurstFired = false;
                 FreezeLocalGravity(body);
-                PlayAnim("Sphere Antic", "Sphere Attack", "Sphere", "Idle");
+                PlayAnim("Sphere Antic A", "Sphere Attack", "Sphere", "Idle");
                 NativeFx.PlayChargeCue(NativeFx.TryGetFocusChargeClip(), 0.45f, 1.18f);
                 _onLocalAction?.Invoke(BossAttackSlot.AirSpell, origin, _facing);
                 return;
@@ -479,11 +509,11 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
     }
 
     private void SpawnRemoteStrikeZone(Transform followTarget, Vector2 localOffset, Vector2 size,
-        float duration, float windupDelay, int damage, bool silkSphere) {
+        float duration, float windupDelay, int damage, bool silkSphere, BossAttackSlot slot = 0) {
         var go = new GameObject("TrialOfRivals BossStrikeZone");
         go.transform.position = followTarget ? followTarget.position + (Vector3)localOffset : Vector3.zero;
         var zone = go.AddComponent<RemoteBossStrikeZone>();
-        zone.Initialize(followTarget, localOffset, size, duration, windupDelay, silkSphere, _refBody,
+        zone.Initialize(followTarget, localOffset, size, duration, windupDelay, silkSphere, slot, _refBody,
             p => _onRemoteAttackHitLocal?.Invoke(damage, p));
     }
 
@@ -592,6 +622,7 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
         private bool _hitOnce;
         private bool _silkSphere;
         private bool _stormBurstFired;
+        private BossAttackSlot _slot;
         private Action<Vector2> _onHitHero;
         private SoulFlare _flare;
 
@@ -602,8 +633,16 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
             Active.Clear();
         }
 
+        internal static void EndSlot(BossAttackSlot slot) {
+            for (int i = Active.Count - 1; i >= 0; i--) {
+                if (Active[i] && Active[i]._slot == slot) {
+                    UnityEngine.Object.Destroy(Active[i].gameObject);
+                }
+            }
+        }
+
         internal void Initialize(Transform followTarget, Vector2 localOffset, Vector2 size, float duration,
-            float windupDelay, bool silkSphere, Renderer refBody, Action<Vector2> onHitHero) {
+            float windupDelay, bool silkSphere, BossAttackSlot slot, Renderer refBody, Action<Vector2> onHitHero) {
             Active.Add(this);
             _followTarget = followTarget;
             _localOffset = localOffset;
@@ -611,6 +650,7 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
             _activeAt = Time.time + Max(0f, windupDelay);
             _endAt = Time.time + duration;
             _silkSphere = silkSphere;
+            _slot = slot;
             _onHitHero = onHitHero;
             if (silkSphere && refBody) _flare = new SoulFlare(gameObject, refBody);
         }
@@ -637,7 +677,11 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
             var hero = HeroController.SilentInstance;
             if (!hero) return;
             Vector2 delta = (Vector2)hero.transform.position - (Vector2)transform.position;
-            if (Abs(delta.x) <= _size.x * 0.5f && Abs(delta.y) <= _size.y * 0.5f) {
+            // B03: Circular Gossamer Storm hitbox matches SoulFlare visual radius (2.85u) instead of inflated corners.
+            bool inside = _silkSphere
+                ? delta.sqrMagnitude <= 2.85f * 2.85f
+                : (Abs(delta.x) <= _size.x * 0.5f && Abs(delta.y) <= _size.y * 0.5f);
+            if (inside) {
                 _hitOnce = true;
                 _onHitHero?.Invoke(transform.position);
             }

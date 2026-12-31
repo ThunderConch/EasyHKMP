@@ -28,6 +28,7 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
     private Action _onReadyToggle;
     private Action _onExitStrike;
     private Action _onPrepInterrupted;
+    private Action _onCharmsChanged;
     private Func<bool> _onOpenSkinPicker;
     private Func<bool> _isSkinPickerOpen;
     private Func<bool, Transform> _resolvePlayerTransform;
@@ -35,6 +36,11 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
 
     private TrialMatchConfig _config;
     private TrialSeriesState _series;
+    private byte _lastSyncedStocks;
+    private byte _lastSyncedJarTier;
+    private byte _lastSyncedWinsTarget;
+    private ulong _lastSyncedBossMask;
+    private bool _hasSyncedConfigSnapshot;
     private TrialPrepLayout _layout;
     private bool _localReady;
     private bool _remoteReady;
@@ -90,6 +96,7 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
         Action onReadyToggle,
         Action onExitStrike,
         Action onPrepInterrupted,
+        Action onCharmsChanged,
         Func<bool> onOpenSkinPicker,
         Func<bool> isSkinPickerOpen,
         Func<bool, Transform> resolvePlayerTransform,
@@ -108,10 +115,18 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
         room._onReadyToggle = onReadyToggle;
         room._onExitStrike = onExitStrike;
         room._onPrepInterrupted = onPrepInterrupted;
+        room._onCharmsChanged = onCharmsChanged;
         room._onOpenSkinPicker = onOpenSkinPicker;
         room._isSkinPickerOpen = isSkinPickerOpen;
         room._resolvePlayerTransform = resolvePlayerTransform;
         room._onChampionCheer = onChampionCheer;
+        if (initialConfig != null) {
+            room._lastSyncedStocks = initialConfig.MaxStocks;
+            room._lastSyncedJarTier = initialConfig.JarFrequencyTier;
+            room._lastSyncedWinsTarget = initialConfig.WinsTarget;
+            room._lastSyncedBossMask = initialConfig.EnabledBossMask;
+            room._hasSyncedConfigSnapshot = true;
+        }
         room.BuildNodes();
         NativeFx.SpawnVoidBurst(arenaCenterFloor, 1.15f, 0.8f);
         NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.42f, 0.82f);
@@ -141,6 +156,28 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
     }
 
     internal void SyncConfig(TrialMatchConfig config, TrialSeriesState series, bool playClack) {
+        // PR-05: Flash the exact tablet(s) whose state changed so remote toggles visibly illuminate on both screens.
+        if (_hasSyncedConfigSnapshot && config != null) {
+            if (config.MaxStocks != _lastSyncedStocks && _stocksTablet != null) _stocksTablet.HitFlash = 1f;
+            if (config.JarFrequencyTier != _lastSyncedJarTier && _jarTablet != null) _jarTablet.HitFlash = 1f;
+            if (config.WinsTarget != _lastSyncedWinsTarget && _seriesTablet != null) _seriesTablet.HitFlash = 1f;
+            ulong diffMask = config.EnabledBossMask ^ _lastSyncedBossMask;
+            if (diffMask != 0UL) {
+                for (int i = 0; i < _bossSlots.Count; i++) {
+                    var entry = _bossSlots[i].Entry;
+                    if (entry != null && (diffMask & TrialMatchConfig.BitFor(entry.Kind)) != 0UL) {
+                        _bossSlots[i].Tablet.HitFlash = 1f;
+                    }
+                }
+            }
+        }
+        if (config != null) {
+            _lastSyncedStocks = config.MaxStocks;
+            _lastSyncedJarTier = config.JarFrequencyTier;
+            _lastSyncedWinsTarget = config.WinsTarget;
+            _lastSyncedBossMask = config.EnabledBossMask;
+            _hasSyncedConfigSnapshot = true;
+        }
         _config = config;
         _series = series;
         if (playClack) {
@@ -184,7 +221,8 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
             EventRegister.SendEvent("UPDATE BLUE HEALTH");
             int afterHash = ComputeCharmHash();
             if (afterHash != _benchCharmHash) {
-                _onPrepInterrupted?.Invoke();
+                // PR-02: Notify both sides to reset Ready when charms actually changed on the bench.
+                _onCharmsChanged?.Invoke();
             }
         }
     }

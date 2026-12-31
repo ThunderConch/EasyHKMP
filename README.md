@@ -40,8 +40,8 @@
 - **Linux / Steam Deck**: `EasyHKMP-Installer.sh` 다운로드 후 터미널에서 `chmod +x EasyHKMP-Installer.sh && ./EasyHKMP-Installer.sh` *(또는 파일 관리자에서 실행 권한 부여 후 더블클릭)*
 
 ### 원클릭 완전 순정 복원 / 제거 (Uninstall & Restore Vanilla)
-- 설치 파일(`EasyHKMP-Installer.exe` / `.command` / `.sh`)을 다시 실행해 **`[2] 완전 순정 복원 (Uninstall & Restore Vanilla)`** 을 선택하거나 터미널에서 `--uninstall` 플래그로 실행하면 **백업된 순정 `Assembly-CSharp.dll` 원복 + `Managed/Mods/HKMP` 삭제 + Lumafly 커스텀 항목 정리**까지 한 번에 완료됩니다.
-- **플레이어 세이브 파일과 `Documents/Hollow Knight Backup` 폴더는 절대 삭제·수정하지 않습니다.**
+- 설치 파일(`EasyHKMP-Installer.exe` / `.command` / `.sh`)을 다시 실행해 **`[2] 완전 순정 복원 (Uninstall & Restore Vanilla)`** 을 선택하거나 터미널에서 `--uninstall` 플래그로 실행하면 설치 매니페스트(`Managed/EasyHKMP-install-manifest.tsv`) SHA-256 검증을 거쳐 **EasyHKMP가 직접 설치·백업한 순정 `Assembly-CSharp.dll` 원복 + 설치된 `Managed/Mods/HKMP` 파일 정리 + EasyHKMP Lumafly 항목 정리**까지 안전하게 완료됩니다.
+- **플레이어 세이브 파일(`user*.dat` · `HybridCoop/`), `Documents/Hollow Knight Backup`, `HybridCoop/EasyHKMP Backups`, 사용자 설정(`whitelist.json` 등), 그리고 외부 모드/백업 파일은 절대 삭제·덮어쓰지 않습니다.** (복원이 부분적으로만 완료된 경우 종료 코드 `2`와 Steam 무결성 검사 안내를 반환합니다.)
 - 수동으로 모드만 비활성화하려면 Hollow Knight 설치 폴더의 `hollow_knight_Data/Managed/Mods/HKMP` 폴더를 삭제하세요.
 
 ---
@@ -56,7 +56,7 @@
 | **감정 표현 휠** | `G` 길게(`0.22초+`) | 왼쪽 스틱 클릭 |
 | **합류·투표 거절** | `N` | `↓ + 빠른 지도(LB/L1)` |
 | **파트너 벤치 워프** | `V` (`1.2초` 홀드) | `↓ + 빠른 지도(LB/L1)` 홀드 |
-| **결투 표지판 / 준비 벤치 / 스킨 거울 / 초대 수락** | `↑` / `F` | `↑` (준비실 레버는 대못 전용) |
+| **결투 표지판 / 준비 벤치 / 스킨 거울 / 초대 수락** | `↑` / `F` | `↑` / `↑ + 빠른 지도(LB/L1)` (준비실 레버는 대못 전용) |
 | **채팅** | `T` | 설정에서 지정 가능 |
 
 ---
@@ -72,9 +72,10 @@
 - **인게임 통합 QA 가이드 (`QA-01`~`QA-55`)**: [docs/qa/in-game-qa-guide.md](docs/qa/in-game-qa-guide.md) · [로컬 2인 회귀 기록](docs/qa/local-duo-regression.md) · [결투 연출 & 2인 음향 검증](docs/qa/trial-feel.md)
 - **HKMP 명령어 · 서버 설정 · 커스텀 스킨 · 개발 빌드 가이드**: [docs/HKMP.md](docs/HKMP.md) · [FORK_CHANGES.md](FORK_CHANGES.md)
 - **개인정보 / 텔레메트리**: 이 포크(`ThunderConch/EasyHKMP`)는 플레이어 수 집계 텔레메트리를 비활성화했으며, 게임 시작 시 GitHub 최신 릴리스 버전 확인만 수행합니다(`설정 > HKMP`에서 끌 수 있습니다).
-- **1-Click 패키징 명령** *(사전 요구사항: .NET 9 SDK + Python 3 + Hollow Knight `1.5.12620` `Managed` 참조 경로; 깨끗한 저장소에서는 최초 1회 NuGet 복원 후 빌드)*:
+- **1-Click 패키징 명령** *(사전 요구사항: .NET 9 SDK + Python 3 + Hollow Knight `1.5.12620` `Managed` 참조 경로; `HKMP.csproj`·`HKMPServer.csproj`·`OneClickInstaller` 모두 깨끗한 클론에서 최초 1회 실행으로 빌드/패키징 가능)*:
   ```bash
   dotnet restore HKMP/HKMP.csproj
+  dotnet restore HKMPServer/HKMPServer.csproj
   dotnet restore installer/OneClickInstaller/OneClickInstaller.csproj
   python installer/package.py REFERENCES_1.5.12620
   ```

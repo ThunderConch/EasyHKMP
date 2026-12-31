@@ -65,6 +65,7 @@ namespace EasyHKMP.HybridCoop.Core
             Config = config;
             CoopInput.UseTapReleaseForCarryKey = true;
             CoopInput.TextInputActiveProvider = IsUiTextInputOrPaused;
+            CoopInput.ExclusivePromptActiveProvider = () => NpcVoteUI?.IsVisible == true;
             On.HeroController.CanQuickMap += OnCanQuickMap;
             Router = new HybridPacketRouter(transport);
             Effects = gameObject.AddComponent<CoopEffects>();
@@ -148,6 +149,7 @@ namespace EasyHKMP.HybridCoop.Core
         {
             On.HeroController.CanQuickMap -= OnCanQuickMap;
             CoopInput.TextInputActiveProvider = null;
+            CoopInput.ExclusivePromptActiveProvider = null;
             if (Transport != null)
                 Transport.OnPartnerDisconnected -= OnPartnerDisconnected;
 

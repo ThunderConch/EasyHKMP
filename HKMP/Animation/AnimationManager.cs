@@ -526,13 +526,15 @@ internal class AnimationManager {
             }
 
             // Check if the animation effect is a DamageAnimationEffect and if so,
-            // set whether it should deal damage based on player teams
+            // set whether it should deal damage based on player teams (always allow PvP during Trial of Rivals).
             if (animationEffect is DamageAnimationEffect damageAnimationEffect) {
                 var localPlayerTeam = _playerManager.LocalPlayerTeam;
                 var otherPlayerTeam = _playerManager.GetPlayerTeam(id);
+                bool inTrialMatch = EasyHKMP.HybridCoop.Core.HybridCoopManager.Instance?.TrialOfRivals?.IsMatchActive == true;
 
                 damageAnimationEffect.SetShouldDoDamage(
-                    otherPlayerTeam != localPlayerTeam
+                    inTrialMatch
+                    || otherPlayerTeam != localPlayerTeam
                     || otherPlayerTeam.Equals(Team.None)
                     || localPlayerTeam.Equals(Team.None)
                 );

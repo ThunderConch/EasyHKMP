@@ -67,11 +67,27 @@ internal sealed class TrialSignpost : MonoBehaviour {
                     "Waiting for a partner to join the room before starting Trial of Rivals.",
                     "동료가 방에 참가하면 결투의 시련을 시작할 수 있습니다."));
             } else {
-                // Solo play: safely persist the current solo save once before opening the in-game
-                // Trial-Only multiplayer overlay HUD (without returning to Main Menu or touching co-op slots).
-                try { GameManager.UnsafeInstance?.SaveGame(); } catch { }
-                NativeFx.PlayBeaconChime(true);
-                Hkmp.Ui.UiManager.Instance?.OpenSoloConnectOverlay();
+                // Solo play (TE-05): persist the current solo save and wait for save confirmation
+                // before opening the in-game Trial-Only multiplayer overlay HUD.
+                var gm = GameManager.UnsafeInstance;
+                if (gm) {
+                    try {
+                        gm.SaveGame(gm.profileID, saved => {
+                            if (saved) {
+                                NativeFx.PlayBeaconChime(true);
+                                Hkmp.Ui.UiManager.Instance?.OpenSoloConnectOverlay();
+                            } else {
+                                _activeSignpost?.ShowNotice(Hkmp.Ui.CoopText.Pick(
+                                    "Could not save your solo game — please try again.",
+                                    "솔로 세이브 저장에 실패했습니다. 다시 시도해 주세요."));
+                            }
+                        });
+                    } catch {
+                        _activeSignpost?.ShowNotice(Hkmp.Ui.CoopText.Pick(
+                            "Could not save your solo game — please try again.",
+                            "솔로 세이브 저장에 실패했습니다. 다시 시도해 주세요."));
+                    }
+                }
             }
         });
     }

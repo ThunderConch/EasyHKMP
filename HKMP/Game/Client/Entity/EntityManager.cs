@@ -656,6 +656,9 @@ internal class EntityManager {
         }
     }
 
+    private bool _deferredHybridScan;
+    private readonly List<Scene> _deferredSubScenes = new();
+
     /// <summary>
     /// Callback method for when the scene changes. Will clear existing entities and start checking for
     /// new entities.
@@ -666,17 +669,41 @@ internal class EntityManager {
         Logger.Info("Scene changed, clearing registered entities");
             
         ClearEntities();
-        OwnBosses.LatchRoomSetting(newScene.name);
+        _deferredSubScenes.Clear();
         ResetSceneHost(newScene.name);
 
         if (!_netClient.IsConnected) {
+            _deferredHybridScan = false;
             return;
         }
 
+        // In HybridCoop rooms, defer entity registration until ClientPlayerAlreadyInScene delivers the
+        // server-authoritative per-room ShareFieldEnemies flag so both peers register identical entity sets/IDs.
+        if (OwnBosses.IsHybrid) {
+            _deferredHybridScan = true;
+            return;
+        }
+
+        _deferredHybridScan = false;
+        OwnBosses.LatchRoomSetting(newScene.name);
         FindEntitiesInScene(newScene, false);
         
         // Since we have tried finding entities in the scene, we also check whether there are un-applied updates for
         // those entities
+        CheckReceivedUpdates();
+    }
+
+    internal void CompleteDeferredHybridScan(bool shareFieldEnemies) {
+        OwnBosses.SetRoomShareFieldEnemies(shareFieldEnemies);
+        if (!_deferredHybridScan) return;
+        _deferredHybridScan = false;
+        FindEntitiesInScene(UnityEngine.SceneManagement.SceneManager.GetActiveScene(), false);
+        foreach (var sub in _deferredSubScenes) {
+            if (sub.IsValid() && sub.isLoaded) {
+                FindEntitiesInScene(sub, true);
+            }
+        }
+        _deferredSubScenes.Clear();
         CheckReceivedUpdates();
     }
 
@@ -718,6 +745,11 @@ internal class EntityManager {
         }
 
         Logger.Info($"Additional scene loaded ({scene.name}), looking for entities");
+
+        if (_deferredHybridScan) {
+            _deferredSubScenes.Add(scene);
+            return;
+        }
 
         FindEntitiesInScene(scene, true);
 

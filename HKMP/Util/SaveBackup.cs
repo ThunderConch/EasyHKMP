@@ -84,12 +84,9 @@ internal static class SaveBackup {
             ))
             .OrderBy(copy => copy.Name, StringComparer.Ordinal)
             .ToList();
-        var newest = copies.Count == 0 ? null : new FileInfo(Path.Combine(copies.Last().FullName, main.Name));
-        // Copying does not keep the exact time on every system
-        if (newest is { Exists: true } && (content != null
-                ? newest.Length == content.Length && File.ReadAllBytes(newest.FullName).SequenceEqual(content)
-                : newest.Length == main.Length &&
-                  (newest.LastWriteTimeUtc - main.LastWriteTimeUtc).Duration() < TimeSpan.FromSeconds(1))) {
+        var newestDir = copies.Count == 0 ? null : copies.Last();
+        var trackedNames = new[] { main.Name, $"user{slot}.modded.json", $"hybrid_coop_slot{slot}.json" };
+        if (newestDir != null && AllSlotFilesMatch(saves, newestDir.FullName, main.Name, content, trackedNames)) {
             return;
         }
 
@@ -98,7 +95,7 @@ internal static class SaveBackup {
             File.WriteAllBytes(Path.Combine(folder.FullName, main.Name), content);
         }
 
-        foreach (var name in new[] { main.Name, $"user{slot}.modded.json", $"hybrid_coop_slot{slot}.json" }) {
+        foreach (var name in trackedNames) {
             var file = Path.Combine(saves, name);
             if (File.Exists(file) && (content == null || name != main.Name)) {
                 File.Copy(file, Path.Combine(folder.FullName, name), true);
@@ -111,5 +108,26 @@ internal static class SaveBackup {
         }
 
         Logger.Info($"Made a copy of save slot {slot}");
+    }
+
+    private static bool AllSlotFilesMatch(string saves, string backupDir, string mainName, byte[] mainContent, string[] names) {
+        foreach (var name in names) {
+            var bak = new FileInfo(Path.Combine(backupDir, name));
+            if (mainContent != null && name == mainName) {
+                if (!bak.Exists || bak.Length != mainContent.Length || !File.ReadAllBytes(bak.FullName).SequenceEqual(mainContent)) {
+                    return false;
+                }
+                continue;
+            }
+            var cur = new FileInfo(Path.Combine(saves, name));
+            if (cur.Exists != bak.Exists) return false;
+            if (!cur.Exists) continue;
+            if (cur.Length != bak.Length) return false;
+            if ((bak.LastWriteTimeUtc - cur.LastWriteTimeUtc).Duration() >= TimeSpan.FromSeconds(1) ||
+                !File.ReadAllBytes(cur.FullName).SequenceEqual(File.ReadAllBytes(bak.FullName))) {
+                return false;
+            }
+        }
+        return true;
     }
 }

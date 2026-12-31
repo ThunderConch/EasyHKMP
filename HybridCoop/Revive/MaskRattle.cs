@@ -30,6 +30,11 @@ internal sealed class MaskRattle : MonoBehaviour {
             NativeFx.PlaySfx(NativeFx.TryGetNailArtChimeClip(), 0.26f, 1.05f);
             return;
         }
+        var chime = NativeFx.TryGetNailArtChimeClip() ?? NativeFx.TryGetFocusChargeClip();
+        if (chime) {
+            NativeFx.PlaySfx(chime, 0.65f, 1.02f);
+            return;
+        }
         _fallbackBurst ??= Soul(true);
         NativeFx.PlaySfx(_fallbackBurst, 0.82f, 1f);
     }

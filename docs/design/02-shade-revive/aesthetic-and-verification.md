@@ -23,6 +23,7 @@
 외부 MP3/WAV를 덧붙이지 않고, **할로우 나이트 본편에 이미 로드된 SFX 클립(Focus Heal, Dash, Shadow Dash, Take Hit, Impact Tap, Wall Jump 등)**의 볼륨과 피치를 조합해 새로운 효과음을 만듭니다.
 - 예: 가면 착지 잔바운스 = `ImpactTap` 피치 상승(`1.28` → `1.46`) 2연타 (`딸그랑… 톡!`, 보스 유리병 폴백은 `1.68` → `1.85`)
 - 예: 스톡 순차 리필 = `NailArtChime` (`0.14f`, 미존재 시 `FocusHeal` 폴백) 피치를 `0.92 → 1.44`로 칸마다 상승 (`탁-탁-탁-탁!`)
+- 예: 빈사 껍질 부활 폭발(`MaskRattle.Release`) = 본편 네이티브 차임/집중음(`NailArtChime` / `FocusHeal`)을 최우선으로 재생하고, 클립이 없을 때만 합성 폴백 클립 사용
 
 ---
 
@@ -43,10 +44,11 @@
 
 ### 4.1 `HybridSmoke` (유니티 없는 초고속 결정론 단위 테스트)
 - 경로: `tests/HybridSmoke/Program.cs`
-- 의도: 게임 실행 없이 `dotnet run` 1초 만에 핵심 상태 머신과 프로토콜을 검증.
-- 커버 범위:
-  - Co-op 코어 (`feat/shade-revive` + `feat/trial-of-rivals`): `BenchVisit`(연속 착석·벤치 구분), `HybridReadyLobby`(준비 합의·재접속), `CarryController`(동행·공중 하차·보스방 자동 해제), `BossSummonManager`(입구 소환·게스트 시작 데드락 방지), `BossAggroEvaluator`(4단계 어그로·캡 `25`·피로도 `-8/s`·`1→2` 리셋), `VfxMath`(브러시·소환기둥·각성 비네트 알파 회귀)
-  - 결투의 시련 (`feat/trial-of-rivals`): `HybridPacketRouter`(패킷 `208` 필터 통합 검증), `TrialArmorBucket`(40% 리키 버킷), `TrialJarState`(4타 호스트 권위·개인 쿨다운), `TrialStockState`, `TrialMatchConfig`(64비트 마스크·석판/레버 설정), `TrialDiamondMask`(스톡 다이아몬드 알파 회귀)
+- 의도: 게임 실행 없이 `dotnet run` 1초 만에 순수 C# 상태 머신과 정책 계약을 결정론적으로 검증.
+- **자동 테스트 범위**:
+  - Co-op 코어 (`feat/shade-revive` + `easy-hkmp`): `BenchVisit`, `HybridReadyLobby`, `CarryController` 상태 전이, `BossSummonManager` 상태 전이, `BossAggroEvaluator`(4단계 어그로·캡 `25`·피로도 `-8/s`), `VfxMath`, `AudioRevivePolicies`(`FallenMaskPolicy`, `HitHeadroomState`, `CollectorGlassPolicy`), `HybridCoopPolicies`(`HybridTransportRelay`, `GrimmBanishPolicy`, `PickupRewardResolver`, `RoyalCharmPolicy`, `GivenAwayItemPolicy`, `MonotonicSequenceGate`, `ShadeEpisodeTracker`), `CoopInput`(채팅 차단·배타적 프롬프트·G 탭 캐시)
+  - 결투의 시련 (`easy-hkmp` / `feat/trial-of-rivals`): `HybridPacketRouter`(패킷 `208` 필터), `TrialArmorBucket`(지터 방어 40% 캡 & 동일 프레임 대못 허용), `TrialJarState`(4타 호스트 권위·바운드 드리프트), `TrialStockState`, `TrialMatchConfig`(64비트 마스크·리비전 단조성), `TrialSeriesState`(`VoidMatch` 멱등성), `TrialPrepLayout`(무겹침 배치), `TrialDiamondMask`, `TrialCleanupGuard`(UI 예외 격리)
+- **실기 QA 필수 경계**: Unity MonoBehaviour 훅(`HeroController`, `PlayMakerFSM`, `Physics2D` 레이캐스트, `ScreenCapture`/렌더링 정렬, 실제 Steam P2P 네트워크 중계)은 `HybridSmoke` 범위 밖이며, [인게임 통합 QA 가이드](../../qa/in-game-qa-guide.md) (`QA-01`~`QA-55`)에서 실기 검증합니다.
 
 ### 4.2 `VisualShowcase` (`Ctrl + Shift + F11`, 개발 전용)
 - 경로: `HybridCoop/Testing/VisualShowcase.cs`

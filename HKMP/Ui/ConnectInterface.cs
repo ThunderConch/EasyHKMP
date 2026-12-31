@@ -621,7 +621,7 @@ internal class ConnectInterface {
             _busy = false;
 
             if (installed) {
-                SetFeedbackText(Color.green, CoopText.Pick("Updated! Close the game and start it again to use the new version.", "업데이트 완료. 게임을 다시 시작하세요."), false);
+                SetFeedbackText(PanelStyle.PositiveColor, CoopText.Pick("Updated! Close the game and start it again to use the new version.", "업데이트 완료. 게임을 다시 시작하세요."), false);
                 _updateButton.SetText(CoopText.Pick("Close the game", "게임 종료"));
                 _updateButton.SetOnPress(Application.Quit);
             } else {
@@ -1010,6 +1010,13 @@ internal class ConnectInterface {
     /// Host a game that people can join without Steam, by asking the router to pass on a port to us.
     /// </summary>
     private void HostOverInternet() {
+        // TE-06: Reject non-Hybrid Internet hosting BEFORE router port-forwarding when launching Trial of Rivals.
+        if (_inTrialMenuFlow || EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.PendingMenuLaunch) {
+            SetFeedbackText(ErrorColor, CoopText.Pick(
+                "Trial of Rivals requires HybridCoop hosting (Steam friends or invite).",
+                "결투의 시련은 HybridCoop(Steam 친구 또는 초대 전용) 방에서만 시작할 수 있습니다."));
+            return;
+        }
         if (!CanStart(out var username)) {
             return;
         }
@@ -1083,6 +1090,12 @@ internal class ConnectInterface {
     }
 
     private void OnHostPortPressed() {
+        if (_inTrialMenuFlow || EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.PendingMenuLaunch) {
+            SetFeedbackText(ErrorColor, CoopText.Pick(
+                "Trial of Rivals requires HybridCoop hosting (Steam friends or invite).",
+                "결투의 시련은 HybridCoop(Steam 친구 또는 초대 전용) 방에서만 시작할 수 있습니다."));
+            return;
+        }
         if (!TryGetPortInput(out var port) || !CanStart(out var username)) {
             return;
         }
@@ -1162,6 +1175,12 @@ internal class ConnectInterface {
     }
 
     private void OnJoinAddressPressed() {
+        if (_inTrialMenuFlow || EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.PendingMenuLaunch) {
+            SetFeedbackText(ErrorColor, CoopText.Pick(
+                "Trial of Rivals requires joining a HybridCoop room via Steam or join code.",
+                "결투의 시련은 Steam 친구 또는 참가 코드로 HybridCoop 방에 합류해야 합니다."));
+            return;
+        }
         var address = _addressInput.GetInput()?.Trim();
         if (string.IsNullOrEmpty(address)) {
             SetFeedbackText(ErrorColor, CoopText.Pick("Enter the IP address of the host.", "호스트의 IP 주소를 입력하세요."));

@@ -27,6 +27,7 @@ internal sealed class TrialLoadoutSnapshot {
     private int _charmSlots;
     private int _charmSlotsFilled;
     private int _royalCharmState;
+    private int _charmCost36;
     private int _grimmChildLevel;
     private int _fireballLevel;
     private int _quakeLevel;
@@ -67,6 +68,7 @@ internal sealed class TrialLoadoutSnapshot {
         _charmSlots = data.charmSlots;
         _charmSlotsFilled = data.charmSlotsFilled;
         _royalCharmState = data.royalCharmState;
+        _charmCost36 = data.charmCost_36;
         _grimmChildLevel = data.grimmChildLevel;
         _fireballLevel = data.fireballLevel;
         _quakeLevel = data.quakeLevel;
@@ -95,46 +97,66 @@ internal sealed class TrialLoadoutSnapshot {
         }
         _equippedCharms = data.equippedCharms != null ? new List<int>(data.equippedCharms) : new List<int>();
 
-        // Apply standardized Trial of Rivals loadout without triggering ModHooks.SetPlayerBoolHook.
-        data.maxHealthBase = 9;
-        data.maxHealth = 9;
-        data.nailDamage = 21;
-        data.nailSmithUpgrades = 4;
-        data.charmSlots = 11;
-        data.maxMP = 99;
-        data.MPReserveMax = 99;
-        data.fireballLevel = 2;
-        data.quakeLevel = 2;
-        data.screamLevel = 2;
+        try {
+            // Apply standardized Trial of Rivals loadout without triggering ModHooks.SetPlayerBoolHook.
+            data.maxHealthBase = 9;
+            data.maxHealth = 9;
+            data.nailDamage = 21;
+            data.nailSmithUpgrades = 4;
+            data.charmSlots = 11;
+            data.maxMP = 99;
+            data.MPReserveMax = 99;
+            data.fireballLevel = 2;
+            data.quakeLevel = 2;
+            data.screamLevel = 2;
 
-        data.hasCharm = true;
-        data.hasSpell = true;
-        data.royalCharmState = Mathf.Max(data.royalCharmState, 4); // Void Heart so slot 36 is complete in early saves.
-        data.grimmChildLevel = Mathf.Max(data.grimmChildLevel, 4); // Mature Grimmchild so slot 40 is usable in early saves.
-        data.brokenCharm_23 = false;
-        data.brokenCharm_24 = false;
-        data.brokenCharm_25 = false;
+            data.hasCharm = true;
+            data.hasSpell = true;
+            data.royalCharmState = Mathf.Max(data.royalCharmState, 4); // Void Heart so slot 36 is complete in early saves.
+            data.charmCost_36 = 0; // TE-08: Match Void Heart state (cost 0) so Kingsoul cost 5 never eats 5 notches.
+            data.grimmChildLevel = Mathf.Max(data.grimmChildLevel, 4); // Mature Grimmchild so slot 40 is usable in early saves.
+            data.brokenCharm_23 = false;
+            data.brokenCharm_24 = false;
+            data.brokenCharm_25 = false;
 
-        data.hasDash = data.canDash = true;
-        data.hasShadowDash = data.canShadowDash = true;
-        data.hasWalljump = data.canWallJump = true;
-        data.hasDoubleJump = true;
-        data.hasSuperDash = data.canSuperDash = true;
-        data.hasNailArt = data.hasCyclone = data.hasDashSlash = data.hasUpwardSlash = true;
-        data.hasDreamNail = true;
+            data.hasDash = data.canDash = true;
+            data.hasShadowDash = data.canShadowDash = true;
+            data.hasWalljump = data.canWallJump = true;
+            data.hasDoubleJump = true;
+            data.hasSuperDash = data.canSuperDash = true;
+            data.hasNailArt = data.hasCyclone = data.hasDashSlash = data.hasUpwardSlash = true;
+            data.hasDreamNail = true;
 
-        for (int i = 1; i <= 40; i++) {
-            data.SetBoolInternal($"gotCharm_{i}", true);
+            for (int i = 1; i <= 40; i++) {
+                data.SetBoolInternal($"gotCharm_{i}", true);
+            }
+
+            // TE-09: Clear initial overcharm on arena entry by trimming tail charms down to <= 11 notches
+            // (players may still intentionally overcharm at the Prep Bench per GDD).
+            data.CalculateNotchesUsed();
+            while (data.charmSlotsFilled > data.charmSlots && data.equippedCharms != null && data.equippedCharms.Count > 0) {
+                int removeIdx = data.equippedCharms.Count - 1;
+                int cid = data.equippedCharms[removeIdx];
+                if (cid == 36 && data.equippedCharms.Count > 1) {
+                    removeIdx = data.equippedCharms.Count - 2;
+                    cid = data.equippedCharms[removeIdx];
+                }
+                data.equippedCharms.RemoveAt(removeIdx);
+                data.SetBoolInternal($"equippedCharm_{cid}", false);
+                data.CalculateNotchesUsed();
+            }
+            data.overcharmed = data.charmSlotsFilled > data.charmSlots;
+
+            hero.CharmUpdate();
+            RefreshMaskSlots();
+            PlayMakerFSM.BroadcastEvent("CHARM EQUIP CHECK");
+            EventRegister.SendEvent("UPDATE BLUE HEALTH");
+            PlayMakerFSM.BroadcastEvent("UPDATE NAIL DAMAGE");
+        } catch (System.Exception ex) {
+            Modding.Logger.LogError($"[TrialOfRivals] Failed applying standardized loadout; rolling back: {ex}");
+            Restore();
+            throw;
         }
-        // Recalculate notch fill honestly so entering with >11 notches keeps the vanilla 2x Overcharmed penalty.
-        data.CalculateNotchesUsed();
-        data.overcharmed = data.charmSlotsFilled > data.charmSlots;
-
-        hero.CharmUpdate();
-        RefreshMaskSlots();
-        PlayMakerFSM.BroadcastEvent("CHARM EQUIP CHECK");
-        EventRegister.SendEvent("UPDATE BLUE HEALTH");
-        PlayMakerFSM.BroadcastEvent("UPDATE NAIL DAMAGE");
     }
 
     private static void RefreshMaskSlots() {
@@ -175,6 +197,7 @@ internal sealed class TrialLoadoutSnapshot {
         data.nailSmithUpgrades = _nailSmithUpgrades;
         data.charmSlots = _charmSlots;
         data.royalCharmState = _royalCharmState;
+        data.charmCost_36 = _charmCost36;
         data.grimmChildLevel = _grimmChildLevel;
         data.maxMP = _maxMp > 0 ? _maxMp : 99;
         data.MPReserveMax = _mpReserveMax;

@@ -207,7 +207,19 @@ internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
         if (toHero.magnitude < 2.15f && !hero.cState.dead && !hero.cState.invulnerable &&
             HybridCoopManager.Instance?.Downed?.IsDowned != true) {
             CollisionSide side = toHero.x >= 0f ? CollisionSide.left : CollisionSide.right;
-            hero.TakeDamage(gameObject, side, 1, 1);
+            DealOneMaskIgnoringGodhomeLevel(hero, gameObject, side);
+        }
+    }
+
+    internal static void DealOneMaskIgnoringGodhomeLevel(HeroController hero, GameObject source, CollisionSide side) {
+        var bsc = BossSceneController.Instance;
+        if (bsc != null && bsc.BossLevel >= 1) {
+            int saved = bsc.BossLevel;
+            bsc.BossLevel = 0;
+            try { hero.TakeDamage(source, side, 1, 1); }
+            finally { bsc.BossLevel = saved; }
+        } else {
+            hero.TakeDamage(source, side, 1, 1);
         }
     }
 
@@ -240,6 +252,9 @@ internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
             _velocity = away * 7.8f + Vector2.up * 1.4f;
         }
 
+        if (damage >= coop.Downed.PartnerRemainingHits) {
+            coop.Downed.NotePendingRescueBlow(_episode);
+        }
         var packet = new ReviveStatePacket {
             TargetPlayerId = _partnerId,
             EventType = ReviveEventType.ReviveHit,
@@ -251,6 +266,20 @@ internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
             ShadeY = transform.position.y
         };
         _router.SendReliable(HybridPacketId.ReviveState, packet.Serialize());
+    }
+
+    private void OnTriggerEnter2D(Collider2D other) {
+        if (!other) return;
+        var fluke = other.GetComponent<SpellFluke>();
+        if (!fluke || other.GetComponentInParent<Hkmp.Animation.RemoteNail>() != null) return;
+        int flukeDmg = PlayerData.instance?.equippedCharm_19 == true ? 5 : 4;
+        Hit(new HitInstance {
+            Source = other.gameObject,
+            AttackType = AttackTypes.Spell,
+            DamageDealt = flukeDmg,
+            Multiplier = 1f
+        });
+        other.gameObject.Recycle();
     }
 
     private void OnDestroy() {
@@ -290,7 +319,7 @@ internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
             if (hero && !hero.cState.dead && !hero.cState.invulnerable &&
                 ((Vector2)(hero.transform.position - transform.position)).sqrMagnitude < 0.72f) {
                 CollisionSide side = _vel.x >= 0f ? CollisionSide.left : CollisionSide.right;
-                hero.TakeDamage(gameObject, side, 1, 1);
+                DealOneMaskIgnoringGodhomeLevel(hero, gameObject, side);
                 NativeFx.SpawnVoidBurst(transform.position, 0.55f, 0.6f);
                 Destroy(gameObject);
             }

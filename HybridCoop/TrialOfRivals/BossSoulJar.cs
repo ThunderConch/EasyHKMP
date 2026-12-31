@@ -88,15 +88,16 @@ internal sealed class BossSoulJar : MonoBehaviour, IHitResponder {
     }
 
     internal void ApplyHitsRemaining(int remaining) {
-        if (remaining < _hitsRemaining) {
-            _hitFlash = 1f;
-            _wobble = 1f;
-            int cracks = TrialJarState.MaxHits - remaining;
-            if (!CollectorGlass.Contact(0.36f + cracks * 0.09f, 0.82f + cracks * 0.12f)) {
-                NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.36f + cracks * 0.08f, 1.55f + cracks * 0.12f);
-            }
+        int clamped = Max(0, remaining);
+        // TC-05: Monotonic guard — stale out-of-order updates can never increase remaining jar hits.
+        if (clamped >= _hitsRemaining) return;
+        _hitFlash = 1f;
+        _wobble = 1f;
+        int cracks = TrialJarState.MaxHits - clamped;
+        if (!CollectorGlass.Contact(0.36f + cracks * 0.09f, 0.82f + cracks * 0.12f)) {
+            NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.36f + cracks * 0.08f, 1.55f + cracks * 0.12f);
         }
-        _hitsRemaining = Max(0, remaining);
+        _hitsRemaining = clamped;
     }
 
     internal void Shatter(Transform winner) {

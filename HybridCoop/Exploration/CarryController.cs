@@ -71,6 +71,7 @@ internal sealed class CarryController : MonoBehaviour {
         if (_state == State.Riding) {
             // G / Up+Map queues a safe dismount on landing; Jump / Dash lets the rider hop off immediately, even mid-air.
             if (CoopInput.CarryPressed()) {
+                CoopInput.ConsumeCarry();
                 _learnedRelease = true;
                 _dropRequested = true;
                 Send(Event.RequestDrop);
@@ -82,6 +83,7 @@ internal sealed class CarryController : MonoBehaviour {
         } else if (CoopInput.CarryPressed() && game.inputHandler?.acceptingInput == true) {
             switch (_state) {
                 case State.Idle when CanMount(hero):
+                    CoopInput.ConsumeCarry();
                     _id = ++_nextId;
                     _scene = scene;
                     _state = State.Offering;
@@ -89,11 +91,13 @@ internal sealed class CarryController : MonoBehaviour {
                     Send(Event.Offer);
                     break;
                 case State.Offered when CanMount(hero):
+                    CoopInput.ConsumeCarry();
                     _learnedCarry = true;
                     _state = State.Accepting;
                     Send(Event.Accept);
                     break;
                 case State.Carrying:
+                    CoopInput.ConsumeCarry();
                     _learnedRelease = true;
                     _dropRequested = true;
                     break;
@@ -108,11 +112,22 @@ internal sealed class CarryController : MonoBehaviour {
             _coop.Effects.Pressure(_nextDamage - _carrySeconds, _state == State.Carrying);
     }
 
+    private static bool IsCarryBlockedInCurrentRoom() {
+        if (BossArenaDetector.IsReviveRuleScene()) return true;
+        var active = UnitySceneManager.GetActiveScene();
+        return !string.IsNullOrEmpty(active.name) && BossArenaDetector.IsBossCandidateScene(active) &&
+            BossArenaDetector.HasUnbeatenRegularBoss(active);
+    }
+
     private bool UpdateConnection(GameManager game, HeroController hero, string scene) {
         if (_destination != null) {
             if (scene == _destination && CanPlay(game, hero) && Partner?.IsInLocalScene == true) {
                 _scene = scene;
                 _destination = null;
+                if (IsCarryBlockedInCurrentRoom()) {
+                    Cancel();
+                    return false;
+                }
                 if (_state == State.Riding && !LockRider(hero)) {
                     Cancel();
                     return false;
@@ -126,7 +141,7 @@ internal sealed class CarryController : MonoBehaviour {
         }
 
         if (scene != _scene || hero.cState.dead || _coop.Downed.IsDowned || _coop.Downed.IsPartnerDowned ||
-            (_state is State.Carrying or State.Riding && BossArenaDetector.IsReviveRuleScene()) ||
+            (_state is State.Carrying or State.Riding && IsCarryBlockedInCurrentRoom()) ||
             _state is State.Offering or State.Offered or State.Accepting && Time.unscaledTime > _deadline) {
             Cancel();
             return false;
@@ -151,7 +166,7 @@ internal sealed class CarryController : MonoBehaviour {
         var partner = Partner;
         return hero.cState.onGround && !hero.controlReqlinquished && !hero.cState.hazardDeath &&
             !hero.cState.hazardRespawning && PlayerData.instance?.atBench == false &&
-            !_coop.Downed.IsPartnerDowned && !BossArenaDetector.IsReviveRuleScene() &&
+            !_coop.Downed.IsPartnerDowned && !IsCarryBlockedInCurrentRoom() &&
             partner?.IsInLocalScene == true && partner.PlayerObject &&
             ((Vector2)(partner.PlayerObject.transform.position - hero.transform.position)).sqrMagnitude <= MountRange * MountRange;
     }

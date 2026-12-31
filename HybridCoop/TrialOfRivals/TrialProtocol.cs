@@ -24,7 +24,11 @@ public enum TrialEvent : byte {
     ConfigToggleRequest = 18,
     ConfigSync = 19,
     MatchAbort = 20,
-    GroggyBonusConfirm = 21
+    GroggyBonusConfirm = 21,
+    DeclineEntry = 22,
+    CharmsChanged = 23,
+    BossActionEnd = 24,
+    BossApexOrbs = 25
 }
 
 public enum TrialConfigTarget : byte {
@@ -79,7 +83,11 @@ public sealed class TrialMatchConfig {
         Revision++;
     }
 
-    public void ApplySync(byte maxStocks, byte jarFrequencyTier, ulong enabledBossMask, byte winsTarget = 0, uint? revision = null) {
+    public bool ApplySync(byte maxStocks, byte jarFrequencyTier, ulong enabledBossMask, byte winsTarget = 0, uint? revision = null) {
+        // PR-06: Reject stale out-of-order ConfigSync packets whose revision is older than our current revision.
+        if (revision.HasValue && revision.Value != 0 && revision.Value < Revision) {
+            return false;
+        }
         byte nextStocks = maxStocks >= 5 ? (byte)5 : (byte)3;
         byte nextTier = (byte)(jarFrequencyTier % 3);
         byte nextWins = NormalizeWinsTarget(winsTarget);
@@ -89,8 +97,9 @@ public sealed class TrialMatchConfig {
         JarFrequencyTier = nextTier;
         EnabledBossMask = enabledBossMask;
         WinsTarget = nextWins;
-        if (revision.HasValue) Revision = revision.Value;
+        if (revision.HasValue && revision.Value != 0) Revision = revision.Value;
         else if (changed) Revision++;
+        return true;
     }
 
     public bool IsBossEnabled(BrawlBossKind kind) {
@@ -190,6 +199,7 @@ public sealed class TrialArmorBucket {
     public int CurrentHp { get; private set; }
     private float _recentBurst;
     private float _lastHitAt = float.NegativeInfinity;
+    private float _lastNailSenderAt = float.NegativeInfinity;
     private readonly Dictionary<uint, int> _castDamageByBurstId = new();
     private readonly Queue<uint> _castOrder = new();
 
@@ -201,11 +211,12 @@ public sealed class TrialArmorBucket {
         CurrentHp = MaxHp;
         _recentBurst = 0f;
         _lastHitAt = float.NegativeInfinity;
+        _lastNailSenderAt = float.NegativeInfinity;
         _castDamageByBurstId.Clear();
         _castOrder.Clear();
     }
 
-    public int ApplyDamage(int rawDamage, float now, uint burstId = 0) {
+    public int ApplyDamage(int rawDamage, float now, uint burstId = 0, bool isSpell = true, float? senderNow = null) {
         if (rawDamage <= 0 || CurrentHp <= 0) return 0;
 
         float cap = Math.Max(1f, MaxHp * BurstCapFraction);
@@ -219,7 +230,22 @@ public sealed class TrialArmorBucket {
             if (castRemaining <= 0) return 0;
         }
 
-        // 2) Time-based leaky bucket (defends untagged/rapid overlapping attacks while preserving Quick Slash).
+        // TC-03: Distinct nail swings with valid sender spacing (>= 0.14s) are never clipped by network
+        // arrival bunching, while still respecting the per-swing 40% cap.
+        if (!isSpell && burstId != 0) {
+            if (senderNow.HasValue && !float.IsNegativeInfinity(_lastNailSenderAt) &&
+                senderNow.Value - _lastNailSenderAt < 0.14f) {
+                return 0;
+            }
+            int nailApplied = Math.Min(Math.Min(rawDamage, castRemaining), CurrentHp);
+            if (nailApplied <= 0) return 0;
+            if (senderNow.HasValue) _lastNailSenderAt = senderNow.Value;
+            CurrentHp -= nailApplied;
+            RecordBurstDamage(burstId, nailApplied);
+            return nailApplied;
+        }
+
+        // 2) Time-based leaky bucket for spells and untagged bursts (defends multi-hit spells while preserving Quick Slash).
         if (float.IsNegativeInfinity(_lastHitAt)) {
             _recentBurst = 0f;
         } else {
@@ -239,17 +265,19 @@ public sealed class TrialArmorBucket {
         _recentBurst += applied;
         CurrentHp -= applied;
 
-        if (burstId != 0) {
-            if (!_castDamageByBurstId.ContainsKey(burstId)) {
-                _castOrder.Enqueue(burstId);
-                while (_castOrder.Count > 16) {
-                    _castDamageByBurstId.Remove(_castOrder.Dequeue());
-                }
-            }
-            _castDamageByBurstId.TryGetValue(burstId, out int prev);
-            _castDamageByBurstId[burstId] = prev + applied;
-        }
+        if (burstId != 0) RecordBurstDamage(burstId, applied);
         return applied;
+    }
+
+    private void RecordBurstDamage(uint burstId, int applied) {
+        if (!_castDamageByBurstId.ContainsKey(burstId)) {
+            _castOrder.Enqueue(burstId);
+            while (_castOrder.Count > 16) {
+                _castDamageByBurstId.Remove(_castOrder.Dequeue());
+            }
+        }
+        _castDamageByBurstId.TryGetValue(burstId, out int prev);
+        _castDamageByBurstId[burstId] = prev + applied;
     }
 }
 
@@ -271,12 +299,14 @@ public sealed class TrialJarState {
     public float SpawnX { get; private set; }
     private readonly Dictionary<ushort, float> _lastHitByPlayer = new();
     private readonly Dictionary<ushort, float> _lastSenderClockByPlayer = new();
+    private readonly Dictionary<ushort, (float hostStart, float senderStart)> _clockAnchorByPlayer = new();
 
     public void ScheduleNext(float now, float offsetSeconds) {
         Active = false;
         HitsRemaining = 0;
         _lastHitByPlayer.Clear();
         _lastSenderClockByPlayer.Clear();
+        _clockAnchorByPlayer.Clear();
         NextSpawnAt = now + Math.Max(1f, offsetSeconds);
     }
 
@@ -288,6 +318,7 @@ public sealed class TrialJarState {
         SpawnedAt = now;
         _lastHitByPlayer.Clear();
         _lastSenderClockByPlayer.Clear();
+        _clockAnchorByPlayer.Clear();
         SpawnX = spawnX;
         return true;
     }
@@ -299,8 +330,8 @@ public sealed class TrialJarState {
     }
 
     // Returns true if this hit broke the jar (caller becomes the single authoritative boss winner).
-    // Optional senderNow prevents network arrival bunching from falsely rejecting valid >= 0.25s hits
-    // while still clamping against host elapsed time to prevent speed/clock spoofing.
+    // TC-09: Allows legitimate >= 0.25s sender hits even when bunched into <80ms host arrival gaps,
+    // while bounding cumulative sender clock drift to 0.35s against spoofed speed hacks.
     public bool TryRegisterHit(int jarId, ushort playerId, float now, out bool accepted, float? senderNow = null) {
         accepted = false;
         if (!Active || jarId != JarId || HitsRemaining <= 0) return false;
@@ -309,12 +340,14 @@ public sealed class TrialJarState {
 
         bool hasPrevHost = _lastHitByPlayer.TryGetValue(playerId, out float lastHostAt);
         if (senderNow.HasValue) {
-            bool hasPrevSender = _lastSenderClockByPlayer.TryGetValue(playerId, out float lastSenderAt);
-            if (hasPrevSender) {
+            if (_lastSenderClockByPlayer.TryGetValue(playerId, out float lastSenderAt)) {
                 float senderDelta = senderNow.Value - lastSenderAt;
-                float hostDelta = hasPrevHost ? now - lastHostAt : HitCooldown;
-                // Require senderDelta >= HitCooldown AND guard against spoofed jumps (hostDelta must be >= 0.08s).
-                if (senderDelta < HitCooldown || hostDelta < 0.08f) return false;
+                if (senderDelta < HitCooldown) return false;
+            }
+            if (_clockAnchorByPlayer.TryGetValue(playerId, out var anchor)) {
+                float senderElapsed = senderNow.Value - anchor.senderStart;
+                float hostElapsed = now - anchor.hostStart;
+                if (senderElapsed > hostElapsed + 0.35f) return false;
             }
         } else if (hasPrevHost && now - lastHostAt < HitCooldown) {
             return false;
@@ -322,7 +355,12 @@ public sealed class TrialJarState {
 
         accepted = true;
         _lastHitByPlayer[playerId] = now;
-        if (senderNow.HasValue) _lastSenderClockByPlayer[playerId] = senderNow.Value;
+        if (senderNow.HasValue) {
+            _lastSenderClockByPlayer[playerId] = senderNow.Value;
+            if (!_clockAnchorByPlayer.ContainsKey(playerId)) {
+                _clockAnchorByPlayer[playerId] = (now, senderNow.Value);
+            }
+        }
         HitsRemaining--;
         if (HitsRemaining == 0) {
             Active = false;
@@ -425,24 +463,24 @@ public sealed class TrialSeriesState {
     }
 
     // Records a round victory. Returns true when this win completes the series.
-    // Guarded by matchGen so a single round can NEVER be scored twice and voided/aborted matches never score.
+    // Guarded by matchGen so a single round can NEVER be scored twice and repeated VoidMatch calls are idempotent.
     private uint _lastScoredMatchGen;
-    private uint _voidedMatchGen;
+    private readonly HashSet<uint> _voidedMatchGens = new();
 
     public void VoidMatch(uint matchGen) {
-        if (matchGen == 0) return;
-        _voidedMatchGen = matchGen;
+        if (matchGen == 0 || !_voidedMatchGens.Add(matchGen)) return;
         if (_lastScoredMatchGen == matchGen) {
-            // Roll back tentative host win if the match was mutually aborted before returning to prep.
+            // Roll back tentative host win once if the match was aborted/timed out.
             if (LastWinnerIsHost && HostWins > 0) HostWins--;
             else if (!LastWinnerIsHost && GuestWins > 0) GuestWins--;
+            _lastScoredMatchGen = 0;
             PendingAwardAnimation = false;
             HasLastWinner = false;
         }
     }
 
     public bool RecordRoundWin(bool hostWon, uint matchGen = 0) {
-        if (matchGen != 0 && (matchGen == _voidedMatchGen || matchGen == _lastScoredMatchGen)) {
+        if (matchGen != 0 && (_voidedMatchGens.Contains(matchGen) || matchGen == _lastScoredMatchGen)) {
             return false;
         }
         if (matchGen != 0) _lastScoredMatchGen = matchGen;
@@ -465,7 +503,7 @@ public sealed class TrialSeriesState {
 
     public void ResetMatchGuards() {
         _lastScoredMatchGen = 0;
-        _voidedMatchGen = 0;
+        _voidedMatchGens.Clear();
     }
 
     public void ConsumeAwardAnimation() => PendingAwardAnimation = false;
@@ -597,5 +635,37 @@ public sealed class TrialPrepLayout {
         list.Add(ReadyX);
         list.Add(ExitX);
         return list.ToArray();
+    }
+}
+
+// TE-07: Failure-isolated cleanup runner guaranteeing that UI/VFX disposal exceptions
+// can NEVER skip critical core state restoration (TimeScale, Gravity, PvP, Loadout, SaveLock).
+public static class TrialCleanupGuard {
+    public static int Run(Action[] uiSteps, Action[] coreSteps, Action<string, Exception> onError = null) {
+        int errors = 0;
+        try {
+            if (uiSteps != null) {
+                for (int i = 0; i < uiSteps.Length; i++) {
+                    try {
+                        uiSteps[i]?.Invoke();
+                    } catch (Exception ex) {
+                        errors++;
+                        onError?.Invoke($"ui[{i}]", ex);
+                    }
+                }
+            }
+        } finally {
+            if (coreSteps != null) {
+                for (int i = 0; i < coreSteps.Length; i++) {
+                    try {
+                        coreSteps[i]?.Invoke();
+                    } catch (Exception ex) {
+                        errors++;
+                        onError?.Invoke($"core[{i}]", ex);
+                    }
+                }
+            }
+        }
+        return errors;
     }
 }

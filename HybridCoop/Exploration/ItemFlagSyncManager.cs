@@ -260,6 +260,7 @@ namespace EasyHKMP.HybridCoop.Exploration
             if (kind == SyncPayloadKind.RequestSnapshot)
             {
                 ResendProgress();
+                HybridCoopManager.Instance?.NpcVote?.BroadcastDecisions();
                 return;
             }
 
@@ -298,8 +299,15 @@ namespace EasyHKMP.HybridCoop.Exploration
                         if (CollectedUniquePickups.Add(key))
                         {
                             _pickupRewards[key] = value;
+                            bool alreadyInNativeSave = SceneData.instance?.FindMyState(new PersistentBoolData
+                            {
+                                sceneName = pickup.SceneName,
+                                id = pickup.Id
+                            })?.activated == true;
                             ApplySceneFlag(pickup, true);
-                            AddCounter(CountedPickups[value]);
+                            // Guard against duplicate +1 grant when a prior .dat save succeeded while JSON metadata failed/reset.
+                            if (!alreadyInNativeSave)
+                                AddCounter(CountedPickups[value]);
                         }
                         break;
                 }
@@ -435,8 +443,21 @@ namespace EasyHKMP.HybridCoop.Exploration
         {
             SharedBoolFlags.Add(name);
             var data = PlayerData.instance;
-            if (data == null || data.GetBoolInternal(name))
+            if (data == null)
                 return;
+
+            // Never re-grant charms or keys that were already permanently given away (e.g. Fragile charms at Divine, Sly's key).
+            if (GivenAwayItemPolicy.ShouldSkipRegrant(name, SharedItemTable.GivenAway, data.GetBoolInternal))
+                return;
+
+            bool alreadyTrue = data.GetBoolInternal(name);
+            if (alreadyTrue)
+            {
+                // Still reconcile legacy slots where fragment bools were set without updating royalCharmState / gotCharm_36.
+                if (name is "gotQueenFragment" or "gotKingFragment")
+                    ReconcileRoyalCharm(data);
+                return;
+            }
 
             data.SetBool(name, true);
             if (DerivedData.AllowedNames.TryGetValue(name, out string allowed))
@@ -450,18 +471,7 @@ namespace EasyHKMP.HybridCoop.Exploration
             }
             else if (name is "gotQueenFragment" or "gotKingFragment")
             {
-                if (data.royalCharmState < 3)
-                {
-                    data.royalCharmState = data.gotQueenFragment && data.gotKingFragment ? 3
-                        : data.gotQueenFragment ? 1 : 2;
-                    if (data.royalCharmState == 3)
-                        data.charmCost_36 = 5;
-                }
-                data.SetBoolInternal("gotCharm_36", true);
-                data.SetBoolInternal("newCharm_36", true);
-                data.hasCharm = true;
-                data.CountCharms();
-                DerivedData.UpdateVoidHeart();
+                ReconcileRoyalCharm(data);
             }
             else if (name is "hasCyclone" or "hasDashSlash" or "hasUpwardSlash")
             {
@@ -512,10 +522,32 @@ namespace EasyHKMP.HybridCoop.Exploration
                 data.hasSpell = true;
             if (name == "royalCharmState")
             {
-                data.gotCharm_36 = true;
-                data.charmCost_36 = 0;
-                DerivedData.UpdateVoidHeart();
+                ReconcileRoyalCharm(data);
             }
+        }
+
+        private static void ReconcileRoyalCharm(PlayerData data)
+        {
+            int state = data.royalCharmState;
+            bool got36 = data.gotCharm_36;
+            int cost36 = data.charmCost_36;
+            int slotsFilled = data.charmSlotsFilled;
+            RoyalCharmPolicy.Reconcile(data.gotQueenFragment, data.gotKingFragment,
+                ref state, ref got36, ref cost36, data.equippedCharm_36, ref slotsFilled);
+            data.royalCharmState = state;
+            data.charmCost_36 = cost36;
+            data.charmSlotsFilled = slotsFilled;
+            if (got36)
+            {
+                bool wasNew = !data.gotCharm_36;
+                data.SetBoolInternal("gotCharm_36", true);
+                if (wasNew) data.SetBoolInternal("newCharm_36", true);
+                data.hasCharm = true;
+                data.CountCharms();
+            }
+            data.CalculateNotchesUsed();
+            DerivedData.UpdateVoidHeart();
+            PlayMakerFSM.BroadcastEvent("CHARM INDICATOR CHECK");
         }
 
         private void ApplySceneFlag(PersistentItemKey key, bool hidePickup)

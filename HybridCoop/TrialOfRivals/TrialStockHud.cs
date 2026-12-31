@@ -19,6 +19,7 @@ internal sealed class TrialStockHud : MonoBehaviour {
     private float _shatterTimer;
     private string _prepPrompt;
     private float _promptShownAt;
+    private float _promptExpireAt;
 
     internal bool Active { get; set; }
     internal int MaxStocks { get; set; } = 3;
@@ -32,8 +33,15 @@ internal sealed class TrialStockHud : MonoBehaviour {
             if (_prepPrompt != value) {
                 _prepPrompt = value;
                 _promptShownAt = Time.unscaledTime;
+                _promptExpireAt = 0f;
             }
         }
+    }
+
+    internal void ShowTransientPrompt(string text, float durationSeconds = 3.5f) {
+        _prepPrompt = text;
+        _promptShownAt = Time.unscaledTime;
+        _promptExpireAt = Time.unscaledTime + Max(1f, durationSeconds);
     }
 
     internal void ResetTracker(int stocks) {
@@ -85,7 +93,12 @@ internal sealed class TrialStockHud : MonoBehaviour {
 
         // Optional non-combat offer whisper using Hollow Knight's serif CoopHud.DelayedWhisper (zero black boxes).
         if (!string.IsNullOrEmpty(_prepPrompt)) {
-            CoopHud.DelayedWhisper(_prepPrompt, Time.unscaledTime - _promptShownAt, delay: 0.25f);
+            if (_promptExpireAt > 0f && Time.unscaledTime >= _promptExpireAt) {
+                _prepPrompt = null;
+                _promptExpireAt = 0f;
+            } else {
+                CoopHud.DelayedWhisper(_prepPrompt, Time.unscaledTime - _promptShownAt, delay: 0.25f);
+            }
         }
 
         float hudOpacity = HudVisibility.GetOpacity();

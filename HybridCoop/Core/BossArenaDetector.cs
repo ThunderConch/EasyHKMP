@@ -93,17 +93,26 @@ namespace EasyHKMP.HybridCoop.Core
         }
 
         // Detects both active and dormant/waiting regular bosses (e.g. Mantis Lords seated on thrones,
-        // Watcher Knights before waking, Collector before dropping) without lighting up defeated rooms.
+        // Watcher Knights before waking, Collector before dropping) without lighting up defeated rooms
+        // or Grimm's tent before the ritual battle is actually available.
         internal static bool HasUnbeatenRegularBoss(Scene scene)
         {
             if (HasLiveRegularBoss(scene)) return true;
             if (!scene.IsValid() || string.IsNullOrEmpty(scene.name)) return false;
-            if (DormantBossDefeatedFlag.TryGetValue(scene.name, out string defeatedBool))
-            {
-                var data = PlayerData.instance;
-                if (data != null && !data.GetBoolInternal(defeatedBool)) return true;
-            }
-            return false;
+            return IsRegularBossSceneUnbeaten(scene.name);
+        }
+
+        internal static bool IsRegularBossSceneUnbeaten(string sceneName)
+        {
+            if (string.IsNullOrEmpty(sceneName)) return false;
+            if (!DormantBossDefeatedFlag.TryGetValue(sceneName, out string defeatedBool)) return true;
+            var data = PlayerData.instance;
+            if (data == null) return true;
+            if (data.GetBoolInternal(defeatedBool)) return false;
+            // Grimm Troupe tent only has Troupe Master Grimm ready once the troupe is in town and flames are collected.
+            if (sceneName == "Grimm_Main_Tent" && (!data.troupeInTown || data.grimmChildLevel < 2))
+                return false;
+            return true;
         }
 
         private static readonly Dictionary<string, string> DormantBossDefeatedFlag = new(StringComparer.Ordinal)
