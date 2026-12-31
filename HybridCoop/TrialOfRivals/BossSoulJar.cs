@@ -32,10 +32,12 @@ internal sealed class BossSoulJar : MonoBehaviour, IHitResponder {
     private SpriteRenderer _glass;
     private ParticleSystem _trail;
     private Transform _soul;
+    private BrawlBossKind _bossKind = BrawlBossKind.Hornet;
 
     internal int JarId => _jarId;
 
-    internal static BossSoulJar Spawn(int jarId, Vector3 groundPos, Renderer refBody, Action<int> onLocalHit) {
+    internal static BossSoulJar Spawn(int jarId, Vector3 groundPos, Renderer refBody,
+        BrawlBossKind bossKind, Action<int> onLocalHit) {
         if (!refBody) return null;
         var go = new GameObject("TrialOfRivals BossSoulJar");
         go.transform.position = groundPos + Vector3.up * DropHeight;
@@ -45,6 +47,7 @@ internal sealed class BossSoulJar : MonoBehaviour, IHitResponder {
         jar._jarId = jarId;
         jar._groundPos = groundPos;
         jar._spawnTime = Time.unscaledTime;
+        jar._bossKind = bossKind;
         jar._onLocalHit = onLocalHit;
 
         var col = go.AddComponent<BoxCollider2D>();
@@ -58,20 +61,25 @@ internal sealed class BossSoulJar : MonoBehaviour, IHitResponder {
             jar._glass.transform.localPosition = Vector3.up * 1.04f;
             jar._trail = CollectorGlass.Emit(CollectorGlass.Source.dustTrail, jar._glass.transform.position);
             if (jar._trail) jar._trail.transform.SetParent(go.transform, true);
+            var entry = BrawlBossRegistry.Get(bossKind);
             var assets = Hkmp.HkmpMod.PreloadedObjects;
-            if (assets != null && assets.TryGetValue("GG_Hornet_1", out var scene) &&
-                scene.TryGetValue("Boss Holder/Hornet Boss 1", out var boss) && boss &&
-                boss.TryGetComponent<tk2dSprite>(out var src) && src.Collection) {
-                var soul = new GameObject("Bound soul");
-                jar._soul = soul.transform;
-                soul.transform.SetParent(go.transform, false);
-                soul.transform.localScale = Vector3.one * 0.32f;
-                var sprite = tk2dSprite.AddComponent(soul, src.Collection, src.spriteId);
-                NativeFx.DisableSpriteColliders(sprite);
-                sprite.color = new Color(1, 1, 1, 0.82f);
-                var r = soul.GetComponent<Renderer>();
-                r.sortingLayerID = refBody.sortingLayerID;
-                r.sortingOrder = refBody.sortingOrder + 2;
+            if (entry != null && assets != null && assets.TryGetValue(entry.PreloadScene, out var scene) &&
+                scene != null && scene.TryGetValue(entry.PreloadPath, out var boss) && boss) {
+                var src = boss.GetComponent<tk2dSprite>() ?? boss.GetComponentInChildren<tk2dSprite>(true);
+                if (src && src.Collection) {
+                    var soul = new GameObject("Bound soul");
+                    jar._soul = soul.transform;
+                    soul.transform.SetParent(go.transform, false);
+                    soul.transform.localScale = Vector3.one * entry.JarScale;
+                    var sprite = tk2dSprite.AddComponent(soul, src.Collection, src.spriteId);
+                    NativeFx.DisableSpriteColliders(sprite);
+                    sprite.color = bossKind == BrawlBossKind.Grimm
+                        ? new Color(1f, 0.86f, 0.84f, 0.88f)
+                        : new Color(1f, 1f, 1f, 0.84f);
+                    var r = soul.GetComponent<Renderer>();
+                    r.sortingLayerID = refBody.sortingLayerID;
+                    r.sortingOrder = refBody.sortingOrder + 2;
+                }
             }
         } else {
             NativeFx.PlaySfx(NativeFx.TryGetShadowDashClip(), 0.25f, 1.35f);
@@ -161,8 +169,9 @@ internal sealed class BossSoulJar : MonoBehaviour, IHitResponder {
         int cracks = Clamp(TrialJarState.MaxHits - _hitsRemaining, 0, 3);
         float wobbleWave = _wobble * Sin(Time.time * 48f);
         if (_glass) _glass.transform.localRotation = Quaternion.Euler(0,0,-5f*wobbleWave);
-        if (_soul) _soul.localPosition = Vector3.up * (1.04f + 0.08f*Sin(Time.time*4f));
-        _flare.DrawBossJar(Vector3.zero, Time.time, cracks, _hitFlash, wobbleWave, hasGlass: _glass != null);
+        if (_soul) _soul.localPosition = Vector3.up * (1.04f + 0.08f * Sin(Time.time * 4f));
+        _flare.DrawBossJar(Vector3.zero, Time.time, cracks, _hitFlash, wobbleWave,
+            hasGlass: _glass != null, bossKind: _bossKind, hasBossSprite: _soul != null);
     }
 
     public void Hit(HitInstance hit) {

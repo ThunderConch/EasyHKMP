@@ -87,7 +87,8 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
 
         BuildVisual();
 
-        if (_refBody && _refBody.enabled) {
+        // Safety: only hide host renderer if Hornet's tk2dSprite actually preloaded.
+        if (_bossSprite != null && _refBody && _refBody.enabled) {
             _refBody.enabled = false;
             _hidHostRenderer = true;
         }
@@ -136,7 +137,8 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
 
         UpdateVisualOrientation();
         UpdateExpiryBlink(remainingSeconds);
-        _overlayFlare?.DrawBossArmorOverlay(Vector3.zero, Time.time, armorRatio, _hitFlash, roarElapsed);
+        _overlayFlare?.DrawBossArmorOverlay(Vector3.zero, Time.time, armorRatio, _hitFlash, roarElapsed,
+            isFallbackSilhouette: _bossSprite == null, fallbackKind: BrawlBossKind.Hornet);
     }
 
     public void PlayRemoteAction(BossAttackSlot slot, Vector2 pos, float facing) {

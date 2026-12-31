@@ -1,6 +1,6 @@
 # 03. 원클릭 설치기 (1-Click Single-File Installer)
 
-> **대상 브랜치**: `feat/shade-revive` (커밋 `ae5ef9c`)  
+> **대상 브랜치**: `easy-hkmp` (통합 기본 브랜치)<br>
 > **관련 모듈**: `installer/OneClickInstaller/`, `installer/package.py`, `installer/install*.{ps1,sh}`
 
 ---
@@ -9,7 +9,7 @@
 
 할로우 나이트 멀티플레이의 가장 큰 진입 장벽은 코드가 아니라 **설치 과정**입니다.
 - 기존 방식: Lumafly 설치 → Modding API 패치 → HKMP 수동 압축 해제 → `Managed/Mods` 폴더 찾기 → Steam 1.5.78 vs 1.5.12620 버전 불일치로 크래시.
-- **목표**: 친구에게 **파일 딱 1개**만 보내주면, 압축 해제도 터미널 명령어도 없이 **더블클릭 한 번으로 자동 설치 완료**.
+- **목표**: 친구에게 **파일 딱 1개**만 보내주면, 압축 해제도 터미널 명령어도 없이 **더블클릭 한 번으로 자동 설치 및 완전 순정 복원 완료**.
 
 ---
 
@@ -19,16 +19,16 @@
 
 | 플랫폼 | 배포 파일 | 동작 방식 |
 |---|---|---|
-| **Windows** | `EasyHKMP-Installer.exe` | .NET 단일 파일 실행기(`OneClickInstaller.csproj`). 내부에 임베드된 `EasyHKMP.payload.zip`을 임시 폴더에 풀고 `install.ps1`을 `-ExecutionPolicy Bypass`로 자동 실행 후 임시 파일 정리. |
-| **macOS** | `EasyHKMP-Installer.command` | 페이로드가 자체 포함된(Self-extracting) `.command` 번들. Finder에서 더블클릭하면 터미널이 자동 실행되며 App Management 권한 안내까지 처리. |
-| **Linux / Steam Deck** | `EasyHKMP-Installer.sh` + `.desktop` | Steam Deck 데스크톱 모드에서 바로 실행 가능한 단일 쉘 번들. Native Linux 및 Proton(Compatdata) 경로 모두 지원. |
+| **Windows** | `EasyHKMP-Installer.exe` | .NET 단일 파일 실행기(`OneClickInstaller.csproj`). 내부에 임베드된 `EasyHKMP.payload.zip`을 임시 폴더에 풀고 `install.ps1`을 `-ExecutionPolicy Bypass`로 자동 실행 후 임시 파일 정리(`--uninstall` 인자 전달 지원). |
+| **macOS** | `EasyHKMP-Installer.command` | 페이로드가 자체 포함된(Self-extracting) `.command` 번들. Finder에서 실행하면 터미널이 자동 실행되며 App Management 권한 안내 및 `--uninstall` 플래그까지 처리. |
+| **Linux / Steam Deck** | `EasyHKMP-Installer.sh` + `.desktop` | Steam Deck 데스크톱 모드에서 바로 실행 가능한 단일 쉘 번들. Native Linux 및 Proton(Compatdata) 경로와 `--uninstall` 플래그 모두 지원. |
 
 ---
 
 ## 3. 자동 판별 & 안전장치
 
 1. **Steam / 게임 폴더 자동 탐색**: 기본 Steam 라이브러리·보조 드라이브·SD 카드(Steam Deck)·Microsoft Store 경로를 자동 탐색하고, 못 찾으면 폴더 선택 프롬프트 제공.
-2. **할로우 나이트 버전 자동 판별**: `1.5.78.11833` vs `1.5.12620` 버전을 자동 감지해 일치하는 Modding API와 모드 어셈블리를 설치(버전 불일치로 인한 크래시 방지).
+2. **할로우 나이트 버전 자동 판별 (`1.5.12620` 단독 지원)**: Steam 최신판 `1.5.12620`을 자동 검증하고 일치하는 Modding API와 모드 어셈블리를 설치(구버전 감지 시 `'None' (1.5.12620)` 전환 안내).
 3. **세이브 자동 백업**: 설치 직전 기존 세이브 폴더를 자동 백업(`Documents/Hollow Knight Backup` 및 게임 내 최대 10개 롤링 백업).
 4. **Lumafly 공존**: Lumafly를 쓰는 유저의 설정 파일에 EasyHKMP를 커스텀 모드로 등록해 *"Update All"* 시 기존 HKMP로 덮어씌워지는 사고 방지. 중복 HKMP 사본은 `Mods/Disabled`로 안전 이동.
-5. **삭제 범위 (v1 / v2)**: 1차 출시(v1)에서는 `Managed/Mods/HKMP` 폴더만 삭제하는 안내로 간편 제거를 지원하며, Modding API 및 Lumafly 설정까지 일괄 원복하는 "완전 순정 복원" 옵션은 설치기 v2 과제로 분리.
+5. **원클릭 완전 순정 복원 (Uninstall)**: 설치기 실행 시 **`[1] 설치 / 업데이트`** · **`[2] 완전 순정 복원 (제거)`** 선택지(및 `--uninstall` CLI 플래그)를 제공. 순정 복원 선택 시 백업된 순정 `Assembly-CSharp.dll` 원복(Modding API 제거, 백업 미존재 시 Steam 무결성 검사 안내), `Mods/HKMP` 삭제, `Mods/Disabled` 격리 사본 안내, Lumafly 커스텀 항목 정리까지 한 번에 처리하며 **플레이어 세이브 파일과 백업 폴더는 절대 삭제·수정하지 않습니다.**

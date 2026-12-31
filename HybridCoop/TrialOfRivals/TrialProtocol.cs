@@ -30,7 +30,8 @@ public enum TrialEvent : byte {
 public enum TrialConfigTarget : byte {
     Stocks = 1,
     JarFrequency = 2,
-    BossBit = 3
+    BossBit = 3,
+    WinsTarget = 4
 }
 
 public enum BrawlBossKind : byte {
@@ -54,22 +55,33 @@ public sealed class TrialMatchConfig {
     public byte MaxStocks { get; private set; } = 3;
     public byte JarFrequencyTier { get; private set; } = 1; // 0: Rare (35-40s), 1: Default (20-25s), 2: Mayhem (10-12s)
     public ulong EnabledBossMask { get; private set; }
+    public byte WinsTarget { get; private set; } // 0: Infinite free rematch, 2: First-to-2 (Bo3), 3: First-to-3 (Bo5)
 
     public bool IsPureKnightMode => EnabledBossMask == 0UL;
 
     public static ulong BitFor(BrawlBossKind kind) =>
         kind == BrawlBossKind.None || (int)kind >= 64 ? 0UL : (1UL << (int)kind);
 
+    public static byte NormalizeWinsTarget(byte raw) => raw == 2 ? (byte)2 : (raw >= 3 ? (byte)3 : (byte)0);
+
+    public static byte CycleWinsTarget(byte current) => current switch {
+        0 => 2,
+        2 => 3,
+        _ => 0
+    };
+
     public void Reset(ulong registeredBossMask) {
         MaxStocks = 3;
         JarFrequencyTier = 1;
         EnabledBossMask = registeredBossMask;
+        WinsTarget = 0;
     }
 
-    public void ApplySync(byte maxStocks, byte jarFrequencyTier, ulong enabledBossMask) {
+    public void ApplySync(byte maxStocks, byte jarFrequencyTier, ulong enabledBossMask, byte winsTarget = 0) {
         MaxStocks = maxStocks >= 5 ? (byte)5 : (byte)3;
         JarFrequencyTier = (byte)(jarFrequencyTier % 3);
         EnabledBossMask = enabledBossMask;
+        WinsTarget = NormalizeWinsTarget(winsTarget);
     }
 
     public bool IsBossEnabled(BrawlBossKind kind) {
@@ -95,6 +107,10 @@ public sealed class TrialMatchConfig {
                 }
                 break;
             }
+
+            case TrialConfigTarget.WinsTarget:
+                WinsTarget = CycleWinsTarget(WinsTarget);
+                break;
         }
     }
 
@@ -274,5 +290,202 @@ public static class TrialDiamondMask {
             return 1f - SmoothEdge(0.78f, 0.95f, d);
         }
         return (1f - SmoothEdge(0.82f, 0.95f, d)) * SmoothEdge(0.56f, 0.68f, d);
+    }
+}
+
+// Host-authoritative "Filling Soul Vessel" series state machine (∞ free rematch / First-to-2 / First-to-3).
+public sealed class TrialSeriesState {
+    public byte WinsTarget { get; private set; }
+    public byte HostWins { get; private set; }
+    public byte GuestWins { get; private set; }
+    public bool HasLastWinner { get; private set; }
+    public bool LastWinnerIsHost { get; private set; }
+    public bool PendingAwardAnimation { get; private set; }
+
+    public bool IsSeriesComplete => WinsTarget > 0 && (HostWins >= WinsTarget || GuestWins >= WinsTarget);
+    public bool IsHostMatchPoint => WinsTarget > 0 && !IsSeriesComplete && HostWins == WinsTarget - 1;
+    public bool IsGuestMatchPoint => WinsTarget > 0 && !IsSeriesComplete && GuestWins == WinsTarget - 1;
+    public bool IsHostChampion => IsSeriesComplete && HostWins >= WinsTarget;
+    public bool IsGuestChampion => IsSeriesComplete && GuestWins >= WinsTarget;
+
+    public void SetTarget(byte winsTarget) {
+        WinsTarget = TrialMatchConfig.NormalizeWinsTarget(winsTarget);
+        ResetScores();
+    }
+
+    public void ResetScores() {
+        HostWins = 0;
+        GuestWins = 0;
+        HasLastWinner = false;
+        LastWinnerIsHost = false;
+        PendingAwardAnimation = false;
+    }
+
+    public void SyncFromHost(byte winsTarget, byte hostWins, byte guestWins,
+        bool hasLastWinner, bool lastWinnerIsHost, bool pendingAward) {
+        WinsTarget = TrialMatchConfig.NormalizeWinsTarget(winsTarget);
+        if (WinsTarget == 0) {
+            HostWins = 0;
+            GuestWins = 0;
+            HasLastWinner = hasLastWinner;
+            LastWinnerIsHost = lastWinnerIsHost;
+            PendingAwardAnimation = false;
+            return;
+        }
+        HostWins = Math.Min(hostWins, WinsTarget);
+        GuestWins = Math.Min(guestWins, WinsTarget);
+        HasLastWinner = hasLastWinner;
+        LastWinnerIsHost = lastWinnerIsHost;
+        PendingAwardAnimation = pendingAward && hasLastWinner && (lastWinnerIsHost ? HostWins > 0 : GuestWins > 0);
+    }
+
+    // Records a round victory. Returns true when this win completes the series.
+    public bool RecordRoundWin(bool hostWon) {
+        if (WinsTarget == 0) {
+            HasLastWinner = true;
+            LastWinnerIsHost = hostWon;
+            PendingAwardAnimation = false;
+            return false;
+        }
+        if (IsSeriesComplete) {
+            ResetScores();
+        }
+        if (hostWon) HostWins = (byte)Math.Min(WinsTarget, HostWins + 1);
+        else GuestWins = (byte)Math.Min(WinsTarget, GuestWins + 1);
+        HasLastWinner = true;
+        LastWinnerIsHost = hostWon;
+        PendingAwardAnimation = true;
+        return IsSeriesComplete;
+    }
+
+    public void ConsumeAwardAnimation() => PendingAwardAnimation = false;
+
+    // Called when both rivals Ready up for the next round: clears completed series sockets for a fresh set.
+    public bool ResetIfCompletedForNewMatch() {
+        if (!IsSeriesComplete) return false;
+        ResetScores();
+        return true;
+    }
+}
+
+// Pure C# boss spec table shared between gameplay and HybridSmoke unit tests.
+public static class BrawlBossSpecs {
+    public const float HornetArmorMultiplier = 6.5f;
+    public const float FalseKnightArmorMultiplier = 9.5f;
+    public const float GrimmArmorMultiplier = 7.0f;
+
+    public static float GetArmorMultiplier(BrawlBossKind kind) => kind switch {
+        BrawlBossKind.FalseKnight => FalseKnightArmorMultiplier,
+        BrawlBossKind.Grimm => GrimmArmorMultiplier,
+        _ => HornetArmorMultiplier
+    };
+
+    // Uses banker's rounding (MidpointRounding.ToEven) matching Unity Mathf.RoundToInt:
+    // Pure Nail 21 -> Hornet 136 (cap 54), False Knight 200 (cap 80), Grimm 147 (cap 58).
+    public static int ComputeArmorHp(BrawlBossKind kind, int nailDamage) {
+        int nail = Math.Max(5, nailDamage);
+        return Math.Max(1, (int)Math.Round(nail * (double)GetArmorMultiplier(kind), MidpointRounding.ToEven));
+    }
+}
+
+// Deterministic horizontal layout for the Colosseum Prep Room ensuring zero hitbox/interact overlap
+// for any registered boss count (1, 3, 6, 7+ rotating stone dial).
+public sealed class TrialPrepLayout {
+    public const int SlotsPerPage = 6;
+    public const float TabletColliderWidth = 1.12f;
+
+    public float HostPillarX { get; }
+    public float GuestPillarX { get; }
+    public float MirrorX { get; }
+    public float BenchX { get; }
+    public float StocksX { get; }
+    public float JarX { get; }
+    public float SeriesX { get; }
+    public bool UseDial { get; }
+    public float PrevLeverX { get; }
+    public float NextLeverX { get; }
+    public float DotsCenterX { get; }
+    public float[] BossSlotXs { get; }
+    public float ReadyX { get; }
+    public float ExitX { get; }
+
+    private TrialPrepLayout(
+        float hostPillarX, float guestPillarX, float mirrorX, float benchX,
+        float stocksX, float jarX, float seriesX,
+        bool useDial, float prevLeverX, float nextLeverX, float dotsCenterX,
+        float[] bossSlotXs, float readyX, float exitX) {
+        HostPillarX = hostPillarX;
+        GuestPillarX = guestPillarX;
+        MirrorX = mirrorX;
+        BenchX = benchX;
+        StocksX = stocksX;
+        JarX = jarX;
+        SeriesX = seriesX;
+        UseDial = useDial;
+        PrevLeverX = prevLeverX;
+        NextLeverX = nextLeverX;
+        DotsCenterX = dotsCenterX;
+        BossSlotXs = bossSlotXs;
+        ReadyX = readyX;
+        ExitX = exitX;
+    }
+
+    public static TrialPrepLayout Compute(int registeredBossCount) {
+        int visibleSlots = Math.Max(1, Math.Min(SlotsPerPage, registeredBossCount));
+        bool useDial = registeredBossCount > SlotsPerPage;
+        var slots = new float[visibleSlots];
+
+        if (!useDial) {
+            float mirrorX = -10.2f;
+            float benchX = -8.0f;
+            float stocksX = -5.9f;
+            float jarX = -4.3f;
+            float seriesX = -2.7f;
+
+            float slotSpacing = visibleSlots <= 3 ? 1.65f : 1.48f;
+            float startX = visibleSlots <= 3 ? -0.3f : -0.9f;
+            for (int i = 0; i < visibleSlots; i++) {
+                slots[i] = startX + i * slotSpacing;
+            }
+            float lastBossX = slots[visibleSlots - 1];
+            float readyX = Math.Max(5.6f, lastBossX + 2.0f);
+            float exitX = readyX + 2.0f;
+            float dotsCenter = (slots[0] + lastBossX) * 0.5f;
+            return new TrialPrepLayout(
+                mirrorX - 1.5f, exitX + 1.5f, mirrorX, benchX,
+                stocksX, jarX, seriesX,
+                false, 0f, 0f, dotsCenter, slots, readyX, exitX);
+        } else {
+            float mirrorX = -11.4f;
+            float benchX = -9.4f;
+            float stocksX = -7.5f;
+            float jarX = -6.0f;
+            float seriesX = -4.5f;
+            float prevX = -2.8f;
+            float slotSpacing = 1.42f;
+            float startX = -1.35f;
+            for (int i = 0; i < visibleSlots; i++) {
+                slots[i] = startX + i * slotSpacing;
+            }
+            float lastBossX = slots[visibleSlots - 1];
+            float nextX = lastBossX + 1.45f;
+            float readyX = nextX + 1.65f;
+            float exitX = readyX + 1.60f;
+            float dotsCenter = (slots[0] + lastBossX) * 0.5f;
+            return new TrialPrepLayout(
+                mirrorX - 1.4f, exitX + 1.4f, mirrorX, benchX,
+                stocksX, jarX, seriesX,
+                true, prevX, nextX, dotsCenter, slots, readyX, exitX);
+        }
+    }
+
+    public float[] GetOrderedInteractiveXs() {
+        var list = new List<float>(16) { MirrorX, BenchX, StocksX, JarX, SeriesX };
+        if (UseDial) list.Add(PrevLeverX);
+        for (int i = 0; i < BossSlotXs.Length; i++) list.Add(BossSlotXs[i]);
+        if (UseDial) list.Add(NextLeverX);
+        list.Add(ReadyX);
+        list.Add(ExitX);
+        return list.ToArray();
     }
 }

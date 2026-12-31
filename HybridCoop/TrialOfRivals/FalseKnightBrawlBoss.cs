@@ -1,0 +1,661 @@
+using System;
+using System.Collections.Generic;
+using EasyHKMP.HybridCoop.Core;
+using UnityEngine;
+using static UnityEngine.Mathf;
+
+namespace EasyHKMP.HybridCoop.TrialOfRivals;
+
+// Phase 2 Tank playable boss: False Knight.
+// Heavy slow stride + towering leap, massive 9.5x Armor HP (200 HP on Pure Nail 21, 80 HP burst cap):
+//   - Attack (ground): Mace Slam (1.7s cd, forward arc, 2 masks)
+//   - Attack (air):    Leap Slam (2.0s cd, fast plunge + landing shockwave, 2 masks)
+//   - Spell (ground):  Ground Shockwave projectile (2.6s cd, jumpable floor wave, 2 masks)
+//   - Spell (air):     Falling Rocks Tantrum (3.2s cd, 4 ceiling-telegraphed boulders, 1 mask)
+//   - Dash:            Heavy Step (1.1s cd)
+internal sealed class FalseKnightBrawlBoss : IBrawlBoss {
+    internal const string PreloadScene = "GG_False_Knight";
+    internal const string PreloadPath = "Battle Scene/False Knight New";
+
+    private const float WalkSpeed = 6.2f;
+    private const float MaceSlamCd = 1.7f;
+    private const float LeapSlamCd = 2.0f;
+    private const float ShockwaveCd = 2.6f;
+    private const float FallingRocksCd = 3.2f;
+    private const float HeavyStepCd = 1.1f;
+
+    public BrawlBossKind Kind => BrawlBossKind.FalseKnight;
+    public float ArmorMultiplier => BrawlBossSpecs.FalseKnightArmorMultiplier; // 9.5x -> 200 HP
+    public float MaxDuration => 15f;
+    public bool IsActive { get; private set; }
+
+    private Transform _host;
+    private Renderer _refBody;
+    private bool _isLocal;
+    private Action<BossAttackSlot, Vector2, float> _onLocalAction;
+    private Action<int> _onRemoteHitReceived;
+    private Action<int, Vector2> _onRemoteAttackHitLocal;
+
+    private GameObject _visualRoot;
+    private GameObject _overlayGo;
+    private tk2dSprite _bossSprite;
+    private tk2dSpriteAnimator _bossAnim;
+    private SoulFlare _overlayFlare;
+    private GameObject _remoteHitbox;
+
+    private bool _hidHostRenderer;
+    private bool _wasGrounded = true;
+    private float _facing = 1f;
+    private float _hitFlash;
+    private float _maceCd;
+    private float _leapCd;
+    private float _waveCd;
+    private float _rocksCd;
+    private float _stepCd;
+    private string _currentAnim;
+
+    private BossAttackSlot _activeAction;
+    private float _actionTimer;
+    private float _actionDuration;
+    private float _actionFacing = 1f;
+    private bool _actionImpactFired;
+
+    private static AudioClip _cachedRoarClip;
+    private static AudioClip _cachedSlamClip;
+
+    public void Begin(
+        Transform host,
+        Renderer refBody,
+        bool isLocal,
+        Action<BossAttackSlot, Vector2, float> onLocalAction,
+        Action<int> onRemoteHitReceived,
+        Action<int, Vector2> onRemoteAttackHitLocal) {
+        End(false);
+        if (!host) return;
+
+        IsActive = true;
+        _host = host;
+        _refBody = refBody;
+        _isLocal = isLocal;
+        _onLocalAction = onLocalAction;
+        _onRemoteHitReceived = onRemoteHitReceived;
+        _onRemoteAttackHitLocal = onRemoteAttackHitLocal;
+        _facing = host.localScale.x < 0f ? 1f : -1f;
+        _hitFlash = 0.9f;
+        _maceCd = _leapCd = _waveCd = _rocksCd = _stepCd = 0f;
+        _activeAction = 0;
+        _currentAnim = null;
+        _wasGrounded = true;
+
+        bool hasSprite = BrawlBossCommon.TryAttachPreloadVisual(
+            PreloadScene, PreloadPath, _host, _refBody, new Vector3(0f, 1.05f, 0f),
+            out _visualRoot, out _overlayGo, out _bossSprite, out _bossAnim, out _overlayFlare);
+
+        // Safety: NEVER hide the host Knight renderer if False Knight's sprite failed to preload.
+        if (hasSprite && _refBody && _refBody.enabled) {
+            _refBody.enabled = false;
+            _hidHostRenderer = true;
+        }
+
+        if (!_isLocal) {
+            _remoteHitbox = BrawlBossCommon.CreateBossHurtbox(
+                _host, new Vector2(2.35f, 2.85f), new Vector2(0f, 0.45f), 0.78f,
+                isInvulnerable: null,
+                onHit: dmg => {
+                    _hitFlash = 1f;
+                    _onRemoteHitReceived?.Invoke(dmg);
+                });
+        }
+
+        PlayAnim("Roar", "Attack Antic", "Idle");
+        NativeFx.SpawnVoidBurst(_host.position, 1.35f, 1.1f);
+        NativeFx.SpawnFocusBurst(_host.position, 1.25f, 1.2f);
+        PlayRoarSfx();
+        BrawlBossCommon.ShakeCamera("BigShake");
+    }
+
+    public void Tick(float dt, float remainingSeconds, float armorRatio, float roarElapsed) {
+        if (!IsActive || !_host) return;
+        bool roarLocked = roarElapsed >= 0f && roarElapsed < 0.70f;
+
+        _hitFlash = Max(0f, _hitFlash - dt * 4.5f);
+        _maceCd = Max(0f, _maceCd - dt);
+        _leapCd = Max(0f, _leapCd - dt);
+        _waveCd = Max(0f, _waveCd - dt);
+        _rocksCd = Max(0f, _rocksCd - dt);
+        _stepCd = Max(0f, _stepCd - dt);
+
+        if (_isLocal) {
+            TickLocalControl(dt, roarLocked);
+        } else {
+            float sx = _host.localScale.x;
+            if (Abs(sx) > 0.01f) _facing = sx < 0f ? 1f : -1f;
+        }
+
+        UpdateVisualOrientation();
+        BrawlBossCommon.UpdateExpiryBlink(_bossSprite, remainingSeconds);
+        _overlayFlare?.DrawBossArmorOverlay(Vector3.zero, Time.time, armorRatio, _hitFlash, roarElapsed,
+            isFallbackSilhouette: _bossSprite == null, fallbackKind: BrawlBossKind.FalseKnight);
+    }
+
+    public void PlayRemoteAction(BossAttackSlot slot, Vector2 pos, float facing) {
+        if (!IsActive || !_host) return;
+        _facing = facing >= 0f ? 1f : -1f;
+        UpdateVisualOrientation();
+
+        switch (slot) {
+            case BossAttackSlot.GroundAttack:
+                PlayAnim("Attack Antic", "Attack", "Slam", "Idle");
+                MaceSlamArcFx.Spawn(pos + new Vector2(_facing * 1.9f, 0.2f), _facing, 0.24f, _refBody, PlaySlamSfx, shakeCamera: true);
+                BrawlBossCommon.SharedRemoteStrikeZone.Spawn(
+                    _host, new Vector2(_facing * 1.9f, 0.2f), new Vector2(3.6f, 2.6f),
+                    duration: 0.46f, windupDelay: 0.24f,
+                    onHitHero: p => _onRemoteAttackHitLocal?.Invoke(2, p));
+                break;
+
+            case BossAttackSlot.AirAttack:
+                PlayAnim("Jump Attack Hit 1", "Fall", "Slam", "Idle");
+                float landY = BrawlBossCommon.SampleFloorY(pos.x, pos.y);
+                MaceSlamArcFx.Spawn(new Vector2(pos.x + _facing * 0.8f, landY + 0.3f), _facing, 0.26f, _refBody, PlaySlamSfx, shakeCamera: true);
+                BrawlBossCommon.SharedRemoteStrikeZone.Spawn(
+                    _host, new Vector2(0f, -0.25f), new Vector2(4.8f, 2.1f),
+                    duration: 0.56f, windupDelay: 0.22f,
+                    onHitHero: p => _onRemoteAttackHitLocal?.Invoke(2, p));
+                break;
+
+            case BossAttackSlot.GroundSpell:
+                PlayAnim("Attack Antic", "Slam", "Idle");
+                float waveY = BrawlBossCommon.SampleFloorY(pos.x, pos.y);
+                FalseKnightShockwaveProjectile.Spawn(
+                    new Vector2(pos.x + _facing * 1.4f, waveY), _facing, delay: 0.20f, _refBody,
+                    harmLocalHero: true,
+                    onLaunch: () => {
+                        if (!IsActive) return;
+                        PlayAnim("Attack", "Slam", "Idle");
+                        PlaySlamSfx();
+                        BrawlBossCommon.ShakeCamera("AverageShake");
+                    },
+                    onHitHero: p => _onRemoteAttackHitLocal?.Invoke(2, p));
+                break;
+
+            case BossAttackSlot.AirSpell:
+                PlayAnim("Slam", "Attack", "Roar", "Idle");
+                PlaySlamSfx();
+                BrawlBossCommon.ShakeCamera("BigShake");
+                SpawnFallingRocksVolley(pos, _facing, harmLocalHero: true);
+                break;
+
+            case BossAttackSlot.Backstep:
+                PlayAnim("Run", "Jump", "Idle");
+                NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.42f, 0.72f);
+                break;
+        }
+    }
+
+    public void TriggerHitFlash() => _hitFlash = 1f;
+
+    public void End(bool broken) {
+        if (!IsActive) return;
+        IsActive = false;
+
+        BrawlBossCommon.SharedRemoteStrikeZone.ClearAll();
+        FalseKnightShockwaveProjectile.ClearAll();
+        FalseKnightFallingRock.ClearAll();
+        MaceSlamArcFx.ClearAll();
+
+        if (_hidHostRenderer && _refBody) {
+            _refBody.enabled = true;
+            _hidHostRenderer = false;
+        }
+        if (_remoteHitbox) UnityEngine.Object.Destroy(_remoteHitbox);
+        _remoteHitbox = null;
+
+        _overlayFlare?.Dispose();
+        _overlayFlare = null;
+        if (_overlayGo) UnityEngine.Object.Destroy(_overlayGo);
+        _overlayGo = null;
+
+        if (_visualRoot) UnityEngine.Object.Destroy(_visualRoot);
+        _visualRoot = null;
+        _bossSprite = null;
+        _bossAnim = null;
+        _host = null;
+    }
+
+    private void TickLocalControl(float dt, bool roarLocked) {
+        var hero = HeroController.SilentInstance;
+        var input = GameManager.UnsafeInstance?.inputHandler?.inputActions;
+        if (!hero || input == null) return;
+
+        var body = hero.GetComponent<Rigidbody2D>();
+        if (roarLocked) {
+            if (body) BrawlBossCommon.SetVelocity(body, new Vector2(0f, Min(BrawlBossCommon.GetVelocity(body).y, 0f)));
+            return;
+        }
+
+        if (_activeAction != 0) {
+            _actionTimer += dt;
+            if (body) {
+                if (_activeAction == BossAttackSlot.GroundAttack) {
+                    BrawlBossCommon.SetVelocity(body, new Vector2(0f, BrawlBossCommon.GetVelocity(body).y));
+                    if (!_actionImpactFired && _actionTimer >= 0.24f) {
+                        _actionImpactFired = true;
+                        PlayAnim("Attack", "Slam", "Idle");
+                        PlaySlamSfx();
+                        BrawlBossCommon.ShakeCamera("AverageShake");
+                        NativeFx.SpawnVoidBurst(_host.position + new Vector3(_actionFacing * 1.9f, -0.3f, 0f), 1.05f, 0.7f);
+                    }
+                } else if (_activeAction == BossAttackSlot.AirAttack) {
+                    if (_actionTimer < 0.14f) {
+                        BrawlBossCommon.SetVelocity(body, Vector2.zero);
+                    } else if (_actionImpactFired) {
+                        BrawlBossCommon.SetVelocity(body, new Vector2(0f, Min(0f, BrawlBossCommon.GetVelocity(body).y)));
+                    } else {
+                        BrawlBossCommon.SetVelocity(body, new Vector2(_actionFacing * 6.5f, -24.0f));
+                        if (hero.cState.onGround || _actionTimer >= 0.42f) {
+                            _actionImpactFired = true;
+                            PlayAnim("Land", "Slam", "Idle");
+                            PlaySlamSfx();
+                            BrawlBossCommon.ShakeCamera("BigShake");
+                            NativeFx.SpawnVoidBurst(_host.position + Vector3.down * 0.4f, 1.35f, 0.9f);
+                            _actionTimer = Max(_actionTimer, _actionDuration - 0.16f);
+                        }
+                    }
+                } else if (_activeAction == BossAttackSlot.GroundSpell) {
+                    BrawlBossCommon.SetVelocity(body, new Vector2(0f, BrawlBossCommon.GetVelocity(body).y));
+                    if (!_actionImpactFired && _actionTimer >= 0.20f) {
+                        _actionImpactFired = true;
+                        PlayAnim("Attack", "Slam", "Idle");
+                        PlaySlamSfx();
+                        BrawlBossCommon.ShakeCamera("AverageShake");
+                        float waveY = BrawlBossCommon.SampleFloorY(_host.position.x, _host.position.y);
+                        FalseKnightShockwaveProjectile.Spawn(
+                            new Vector2(_host.position.x + _actionFacing * 1.4f, waveY), _actionFacing, delay: 0f, _refBody,
+                            harmLocalHero: false, onLaunch: null, onHitHero: null);
+                    }
+                } else if (_activeAction == BossAttackSlot.Backstep) {
+                    BrawlBossCommon.SetVelocity(body, new Vector2(_actionFacing * 11.5f, BrawlBossCommon.GetVelocity(body).y));
+                }
+            }
+
+            if (_actionTimer >= _actionDuration) {
+                _activeAction = 0;
+                _actionImpactFired = false;
+                UpdateLocomotionAnim(hero, body, 0f);
+            }
+            return;
+        }
+
+        // Heavy stride + high heavy leap feel.
+        float moveX = 0f;
+        if (input.left.IsPressed) moveX -= 1f;
+        if (input.right.IsPressed) moveX += 1f;
+        if (Abs(moveX) > 0.1f) _facing = moveX > 0f ? 1f : -1f;
+        bool grounded = hero.cState.onGround;
+        if (body) {
+            float vy = BrawlBossCommon.GetVelocity(body).y;
+            if (_wasGrounded && !grounded && vy > 2f) {
+                vy = Max(vy, 19.2f); // Towering False Knight leap
+                NativeFx.PlaySfx(NativeFx.TryGetWallJumpClip(), 0.48f, 0.68f);
+            }
+            BrawlBossCommon.SetVelocity(body, new Vector2(moveX * WalkSpeed, vy));
+        }
+        _wasGrounded = grounded;
+        UpdateLocomotionAnim(hero, body, moveX);
+
+        Vector2 origin = _host.position;
+
+        // 1) Attack -> Mace Slam (ground, 2 masks) / Leap Slam (air, 2 masks)
+        if (input.attack.WasPressed) {
+            if (grounded && _maceCd <= 0f) {
+                _maceCd = MaceSlamCd;
+                _activeAction = BossAttackSlot.GroundAttack;
+                _actionTimer = 0f;
+                _actionDuration = 0.56f;
+                _actionFacing = _facing;
+                _actionImpactFired = false;
+                PlayAnim("Attack Antic", "Idle");
+                MaceSlamArcFx.Spawn(origin + new Vector2(_facing * 1.9f, 0.2f), _facing, 0.24f, _refBody, null, shakeCamera: false);
+                _onLocalAction?.Invoke(BossAttackSlot.GroundAttack, origin, _facing);
+                return;
+            }
+            if (!grounded && _leapCd <= 0f) {
+                _leapCd = LeapSlamCd;
+                _activeAction = BossAttackSlot.AirAttack;
+                _actionTimer = 0f;
+                _actionDuration = 0.64f;
+                _actionFacing = _facing;
+                _actionImpactFired = false;
+                PlayAnim("Jump Attack Up", "Jump Attack Hit 1", "Fall", "Idle");
+                float landY = BrawlBossCommon.SampleFloorY(origin.x, origin.y);
+                MaceSlamArcFx.Spawn(new Vector2(origin.x + _facing * 0.8f, landY + 0.3f), _facing, 0.26f, _refBody, null, shakeCamera: false);
+                _onLocalAction?.Invoke(BossAttackSlot.AirAttack, origin, _facing);
+                return;
+            }
+        }
+
+        // 2) Spell -> Ground Shockwave (ground, 2 masks) / Falling Rocks Tantrum (air, 1 mask x4)
+        if (input.cast.WasPressed || input.quickCast.WasPressed) {
+            if (grounded && _waveCd <= 0f) {
+                _waveCd = ShockwaveCd;
+                _activeAction = BossAttackSlot.GroundSpell;
+                _actionTimer = 0f;
+                _actionDuration = 0.48f;
+                _actionFacing = _facing;
+                _actionImpactFired = false;
+                PlayAnim("Attack Antic", "Slam", "Idle");
+                _onLocalAction?.Invoke(BossAttackSlot.GroundSpell, origin, _facing);
+                return;
+            }
+            if (!grounded && _rocksCd <= 0f) {
+                _rocksCd = FallingRocksCd;
+                _activeAction = BossAttackSlot.AirSpell;
+                _actionTimer = 0f;
+                _actionDuration = 0.42f;
+                _actionFacing = _facing;
+                _actionImpactFired = true;
+                PlayAnim("Slam", "Roar", "Idle");
+                PlaySlamSfx();
+                BrawlBossCommon.ShakeCamera("BigShake");
+                SpawnFallingRocksVolley(origin, _facing, harmLocalHero: false);
+                _onLocalAction?.Invoke(BossAttackSlot.AirSpell, origin, _facing);
+                return;
+            }
+        }
+
+        // 3) Dash -> Short Heavy Step
+        if (input.dash.WasPressed && _stepCd <= 0f) {
+            _stepCd = HeavyStepCd;
+            _activeAction = BossAttackSlot.Backstep;
+            _actionTimer = 0f;
+            _actionDuration = 0.22f;
+            _actionFacing = Abs(moveX) > 0.1f ? (moveX > 0f ? 1f : -1f) : _facing;
+            _actionImpactFired = true;
+            PlayAnim("Run", "Jump", "Idle");
+            NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.45f, 0.72f);
+            _onLocalAction?.Invoke(BossAttackSlot.Backstep, origin, _actionFacing);
+        }
+    }
+
+    private void SpawnFallingRocksVolley(Vector2 origin, float facing, bool harmLocalHero) {
+        float floorY = BrawlBossCommon.SampleFloorY(origin.x, origin.y);
+        float[] offsets = { -3.2f, -0.6f, 2.0f, 4.4f };
+        for (int i = 0; i < offsets.Length; i++) {
+            float rawX = origin.x + facing * offsets[i];
+            float clampedX = BrawlBossCommon.ClampArenaX(new Vector2(origin.x, floorY + 1.0f), rawX, 1.1f);
+            float rockFloorY = BrawlBossCommon.SampleFloorY(clampedX, floorY);
+            FalseKnightFallingRock.Spawn(
+                clampedX, rockFloorY, delay: i * 0.18f, _refBody, harmLocalHero,
+                harmLocalHero ? p => _onRemoteAttackHitLocal?.Invoke(1, p) : null);
+        }
+    }
+
+    private void UpdateLocomotionAnim(HeroController hero, Rigidbody2D body, float moveX) {
+        if (!hero.cState.onGround) {
+            float vy = body ? BrawlBossCommon.GetVelocity(body).y : 0f;
+            if (vy > 0.5f) PlayAnimIfChanged("Jump", "Jump Antic", "Idle");
+            else PlayAnimIfChanged("Fall", "Jump", "Idle");
+        } else if (Abs(moveX) > 0.1f) {
+            PlayAnimIfChanged("Run", "Run Antic", "Idle");
+        } else {
+            PlayAnimIfChanged("Idle");
+        }
+    }
+
+    private void PlayAnimIfChanged(params string[] names) {
+        if (!_bossAnim) return;
+        foreach (string n in names) {
+            if (_currentAnim == n) return;
+            var clip = _bossAnim.GetClipByName(n);
+            if (clip != null) {
+                _currentAnim = n;
+                _bossAnim.Play(clip);
+                return;
+            }
+        }
+    }
+
+    private void PlayAnim(params string[] names) {
+        if (!_bossAnim) return;
+        foreach (string n in names) {
+            var clip = _bossAnim.GetClipByName(n);
+            if (clip != null) {
+                _currentAnim = n;
+                _bossAnim.Play(clip);
+                return;
+            }
+        }
+    }
+
+    private void UpdateVisualOrientation() {
+        if (!_visualRoot) return;
+        float hostSign = _host && _host.localScale.x < 0f ? -1f : 1f;
+        float desired = -_facing * hostSign;
+        _visualRoot.transform.localScale = new Vector3(desired * 0.56f, 0.56f, 1f);
+    }
+
+    private static void PlayRoarSfx() {
+        if (!_cachedRoarClip) {
+            _cachedRoarClip = BrawlBossCommon.FindPrefabSfxClip(PreloadScene, PreloadPath, "roar", "yell", "shout", "voice");
+        }
+        if (_cachedRoarClip) {
+            NativeFx.PlaySfx(_cachedRoarClip, 0.78f, 0.94f);
+        } else {
+            NativeFx.PlaySfx(NativeFx.TryGetTakeHitClip(), 0.52f, 0.62f);
+            NativeFx.PlaySfx(NativeFx.TryGetShadowDashClip(), 0.48f, 0.68f);
+        }
+    }
+
+    private static void PlaySlamSfx() {
+        if (!_cachedSlamClip) {
+            _cachedSlamClip = BrawlBossCommon.FindPrefabSfxClip(PreloadScene, PreloadPath, "slam", "smash", "land", "quake");
+        }
+        if (_cachedSlamClip) {
+            NativeFx.PlaySfx(_cachedSlamClip, 0.74f, 0.96f);
+        } else {
+            NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.62f, 0.65f);
+            NativeFx.PlaySfx(NativeFx.TryGetTakeHitClip(), 0.42f, 0.74f);
+        }
+    }
+
+    private sealed class MaceSlamArcFx : MonoBehaviour {
+        private static readonly List<MaceSlamArcFx> Active = new();
+        private SoulFlare _flare;
+        private float _facing;
+        private float _triggerAt;
+        private float _endAt;
+        private bool _triggered;
+        private bool _shakeCamera;
+        private Action _onTrigger;
+
+        internal static void ClearAll() {
+            for (int i = Active.Count - 1; i >= 0; i--) {
+                if (Active[i]) UnityEngine.Object.Destroy(Active[i].gameObject);
+            }
+            Active.Clear();
+        }
+
+        internal static void Spawn(Vector2 pos, float facing, float delay, Renderer refBody, Action onTrigger, bool shakeCamera) {
+            var go = new GameObject("TrialOfRivals MaceSlamFx");
+            go.transform.position = new Vector3(pos.x, pos.y, 0f);
+            var fx = go.AddComponent<MaceSlamArcFx>();
+            Active.Add(fx);
+            fx._facing = facing;
+            fx._triggerAt = Time.time + Max(0f, delay);
+            fx._endAt = fx._triggerAt + 0.34f;
+            fx._onTrigger = onTrigger;
+            fx._shakeCamera = shakeCamera;
+            if (refBody) fx._flare = new SoulFlare(go, refBody);
+        }
+
+        private void Update() {
+            float now = Time.time;
+            if (now >= _endAt) {
+                Destroy(gameObject);
+                return;
+            }
+            if (now < _triggerAt) return;
+            if (!_triggered) {
+                _triggered = true;
+                _onTrigger?.Invoke();
+                if (_shakeCamera) BrawlBossCommon.ShakeCamera("AverageShake");
+            }
+            float t = Clamp01((now - _triggerAt) / 0.34f);
+            _flare?.DrawMaceSlamArc(Vector3.zero, _facing, t);
+        }
+
+        private void OnDestroy() {
+            Active.Remove(this);
+            _flare?.Dispose();
+        }
+    }
+
+    private sealed class FalseKnightShockwaveProjectile : MonoBehaviour {
+        private static readonly List<FalseKnightShockwaveProjectile> Active = new();
+        private const float Speed = 13.5f;
+        private const float Lifetime = 1.30f;
+
+        private float _facing;
+        private float _startAt;
+        private bool _launched;
+        private bool _harmLocalHero;
+        private bool _hitOnce;
+        private Action _onLaunch;
+        private Action<Vector2> _onHitHero;
+        private SoulFlare _flare;
+
+        internal static void ClearAll() {
+            for (int i = Active.Count - 1; i >= 0; i--) {
+                if (Active[i]) UnityEngine.Object.Destroy(Active[i].gameObject);
+            }
+            Active.Clear();
+        }
+
+        internal static void Spawn(Vector2 floorPos, float facing, float delay, Renderer refBody,
+            bool harmLocalHero, Action onLaunch, Action<Vector2> onHitHero) {
+            var go = new GameObject("TrialOfRivals FalseKnightShockwave");
+            go.transform.position = new Vector3(floorPos.x, floorPos.y, 0f);
+            var proj = go.AddComponent<FalseKnightShockwaveProjectile>();
+            Active.Add(proj);
+            proj._facing = facing >= 0f ? 1f : -1f;
+            proj._startAt = Time.time + Max(0f, delay);
+            proj._harmLocalHero = harmLocalHero;
+            proj._onLaunch = onLaunch;
+            proj._onHitHero = onHitHero;
+            if (refBody) proj._flare = new SoulFlare(go, refBody);
+        }
+
+        private void Update() {
+            float now = Time.time;
+            if (now < _startAt) return;
+            if (!_launched) {
+                _launched = true;
+                _onLaunch?.Invoke();
+            }
+            float dt = Time.deltaTime;
+            if (now - _startAt >= Lifetime) {
+                Destroy(gameObject);
+                return;
+            }
+            float step = Speed * dt;
+            var hit = Physics2D.Raycast((Vector2)transform.position + Vector2.up * 0.6f,
+                _facing >= 0f ? Vector2.right : Vector2.left, step + 0.55f, BrawlBossCommon.TerrainMask);
+            if (hit.collider) {
+                NativeFx.SpawnVoidBurst(transform.position + Vector3.up * 0.5f, 0.7f, 0.5f);
+                Destroy(gameObject);
+                return;
+            }
+            transform.position += new Vector3(_facing * step, 0f, 0f);
+            _flare?.DrawFalseKnightShockwave(Vector3.zero, _facing, Time.time);
+
+            if (_harmLocalHero && !_hitOnce) {
+                var hero = HeroController.SilentInstance;
+                if (hero) {
+                    Vector2 d = (Vector2)hero.transform.position - (Vector2)transform.position;
+                    // Jumpable low floor wave (height 1.45 units).
+                    if (Abs(d.x) <= 0.95f && d.y >= -0.4f && d.y <= 1.35f) {
+                        _hitOnce = true;
+                        _onHitHero?.Invoke(transform.position);
+                    }
+                }
+            }
+        }
+
+        private void OnDestroy() {
+            Active.Remove(this);
+            _flare?.Dispose();
+        }
+    }
+
+    private sealed class FalseKnightFallingRock : MonoBehaviour {
+        private static readonly List<FalseKnightFallingRock> Active = new();
+        private const float CeilingHeight = 9.4f;
+        private const float TelegraphDuration = 0.38f;
+        private const float DropSpeed = 22.0f;
+
+        private float _x;
+        private float _floorY;
+        private float _startAt;
+        private bool _harmLocalHero;
+        private bool _hitOnce;
+        private Action<Vector2> _onHitHero;
+        private SoulFlare _flare;
+
+        internal static void ClearAll() {
+            for (int i = Active.Count - 1; i >= 0; i--) {
+                if (Active[i]) UnityEngine.Object.Destroy(Active[i].gameObject);
+            }
+            Active.Clear();
+        }
+
+        internal static void Spawn(float x, float floorY, float delay, Renderer refBody,
+            bool harmLocalHero, Action<Vector2> onHitHero) {
+            var go = new GameObject("TrialOfRivals FallingRock");
+            go.transform.position = new Vector3(x, floorY + CeilingHeight, 0f);
+            var rock = go.AddComponent<FalseKnightFallingRock>();
+            Active.Add(rock);
+            rock._x = x;
+            rock._floorY = floorY;
+            rock._startAt = Time.time + Max(0f, delay);
+            rock._harmLocalHero = harmLocalHero;
+            rock._onHitHero = onHitHero;
+            if (refBody) rock._flare = new SoulFlare(go, refBody);
+        }
+
+        private void Update() {
+            float now = Time.time;
+            if (now < _startAt) return;
+            float elapsed = now - _startAt;
+            if (elapsed < TelegraphDuration) {
+                transform.position = new Vector3(_x, _floorY + CeilingHeight, 0f);
+                _flare?.DrawFallingRock(Vector3.zero, now, telegraph: true, elapsed / TelegraphDuration);
+                return;
+            }
+
+            float dropAge = elapsed - TelegraphDuration;
+            float y = _floorY + CeilingHeight - dropAge * DropSpeed;
+            if (y <= _floorY + 0.3f) {
+                NativeFx.SpawnVoidBurst(new Vector3(_x, _floorY + 0.25f, 0f), 0.65f, 0.55f);
+                NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.28f, 0.85f);
+                Destroy(gameObject);
+                return;
+            }
+
+            transform.position = new Vector3(_x, y, 0f);
+            _flare?.DrawFallingRock(Vector3.zero, now, telegraph: false, 1f);
+
+            if (_harmLocalHero && !_hitOnce) {
+                var hero = HeroController.SilentInstance;
+                if (hero && Vector2.Distance(hero.transform.position, transform.position) <= 1.05f) {
+                    _hitOnce = true;
+                    _onHitHero?.Invoke(transform.position);
+                }
+            }
+        }
+
+        private void OnDestroy() {
+            Active.Remove(this);
+            _flare?.Dispose();
+        }
+    }
+}

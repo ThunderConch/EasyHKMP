@@ -19,7 +19,7 @@ namespace EasyHKMP.HybridCoop;
 
 internal sealed class EasyHKMPTransportAdapter : IHybridTransport {
     private const string AddonName = "HybridCoop";
-    private const string ProtocolVersion = "trial-8";
+    private const string ProtocolVersion = "trial-9";
     private const int MaxPayloadLength = 2048;
 
     private readonly HybridClientAddon _addon;

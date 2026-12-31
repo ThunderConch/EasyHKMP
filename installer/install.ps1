@@ -5,6 +5,10 @@
 param(
     # For testing: use this game folder, without looking for one
     [string] $GamePath,
+    # Non-interactive install / update mode
+    [switch] $Install,
+    # Non-interactive complete uninstall & vanilla restore mode (--uninstall)
+    [switch] $Uninstall,
     # Where Steam is, or nothing if this PC does not have it
     [string] $SteamPath = (Get-ItemProperty 'HKCU:\Software\Valve\Steam' -ErrorAction SilentlyContinue).SteamPath,
     # Where to look for the game from the Microsoft Store or the Xbox app, and for its saves
@@ -204,6 +208,63 @@ function Get-NormalPath([string] $Path) { [IO.Path]::GetFullPath(($Path -replace
 
 function Get-AssemblyName([string] $Path) { try { [Reflection.AssemblyName]::GetAssemblyName($Path).Name } catch { } }
 
+function Test-IsModdedGameDll([string] $GameDll) {
+    if (-not (Test-Path -LiteralPath $GameDll)) { return $false }
+    try {
+        $hash = Get-Sha256 $GameDll
+        foreach ($v in $Versions) {
+            if ($hash -eq $v.ApiGameHash) { return $true }
+        }
+        $bytes = [IO.File]::ReadAllBytes($GameDll)
+        $text = [Text.Encoding]::ASCII.GetString($bytes)
+        return $text.IndexOf('ModHooks', [StringComparison]::Ordinal) -ge 0
+    } catch {
+        return $false
+    }
+}
+
+function Backup-VanillaGameDll([string] $Managed, [string] $GameDll) {
+    $vanillaBak = Join-Path $Managed 'Assembly-CSharp.dll.vanilla.bak'
+    if (Test-Path -LiteralPath $vanillaBak) { return }
+    if (Test-IsModdedGameDll $GameDll) { return }
+    try {
+        Copy-Item -LiteralPath $GameDll -Destination $vanillaBak -Force
+    } catch {
+        Write-Host "Note: could not save vanilla Assembly-CSharp.dll backup ($($_.Exception.Message))." -ForegroundColor Yellow
+    }
+}
+
+function Unregister-FromLumafly([string] $Managed) {
+    $list = Join-Path $LumaflyPath 'InstalledMods.json'
+    $settings = Join-Path $LumaflyPath 'HKInstallerSettings.json'
+    if (-not (Test-Path -LiteralPath $list) -or -not (Test-Path -LiteralPath $settings)) { return }
+    $read = { param($Path) Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json }
+    try {
+        $folder = (& $read $settings).ManagedFolder
+        if (-not $folder -or (Get-NormalPath $folder) -ne (Get-NormalPath $Managed)) { return }
+        $mods = & $read $list
+        if ($null -eq $mods.NotInModlinksMods -or $null -eq $mods.NotInModlinksMods.HKMP) { return }
+        if (-not [bool] $mods.NotInModlinksMods.HKMP.ModlinksMod) { return }
+
+        $isOpen = { Get-Process Lumafly -ErrorAction SilentlyContinue }
+        if (& $isOpen) {
+            Write-Step 'Please close Lumafly. This window then continues by itself.'
+            while (& $isOpen) { Start-Sleep -Seconds 1 }
+            Start-Sleep -Seconds 2
+            $mods = & $read $list
+            if ($null -eq $mods.NotInModlinksMods -or $null -eq $mods.NotInModlinksMods.HKMP) { return }
+        }
+
+        Write-Step 'Cleaning Easy HKMP entry from Lumafly'
+        $mods.NotInModlinksMods.PSObject.Properties.Remove('HKMP')
+        [IO.File]::WriteAllText("$list.new", ($mods | ConvertTo-Json -Depth 20), (New-Object Text.UTF8Encoding $false))
+        Move-Item -LiteralPath "$list.new" -Destination $list -Force
+        Write-Host 'Removed Easy HKMP custom registration from Lumafly.'
+    } catch {
+        Write-Host "Could not update Lumafly's list of mods ($($_.Exception.Message))." -ForegroundColor Yellow
+    }
+}
+
 # Moves other copies of HKMP in the Mods folder, such as the regular HKMP in a folder of its own, to Mods\Disabled. With two
 # copies, the Modding API starts neither of them. It only loads the files directly in each folder, and nothing in Disabled.
 function Move-OtherHkmp([string] $Mods) {
@@ -279,8 +340,6 @@ function Register-WithLumafly([string] $Managed, [string] $Backup) {
 }
 
 function Install-Everything {
-    Write-Host 'Easy HKMP installer' -ForegroundColor Green
-
     $hasAnyModDll = $false
     foreach ($entry in $Versions) {
         if (Test-Path -LiteralPath (Join-Path $PSScriptRoot "$($entry.Folder)\HKMP.dll")) {
@@ -429,6 +488,7 @@ function Install-Everything {
     if ((Get-Sha256 $gameDll) -eq $version.ApiGameHash) {
         Write-Host 'Already installed.'
     } else {
+        Backup-VanillaGameDll $managed $gameDll
         $temp = Join-Path ([IO.Path]::GetTempPath()) ('EasyHKMP-' + [guid]::NewGuid())
         New-Item -ItemType Directory -Path $temp | Out-Null
         try {
@@ -476,13 +536,141 @@ function Install-Everything {
     Write-Host "`nDone! Start Hollow Knight$from and choose Start Multiplayer." -ForegroundColor Green
 }
 
+function Uninstall-Everything {
+    Write-Host 'Easy HKMP — 완전 순정 복원 (Uninstall & Restore Vanilla)' -ForegroundColor Cyan
+
+    Write-Step 'Looking for Hollow Knight'
+    $isStore = $false
+    if (-not $GamePath) {
+        $manifest = Find-Manifest
+        $storeGames = @(Find-StoreGames)
+        $isStore = -not $manifest -and $storeGames
+        if ($manifest -and $storeGames) {
+            Write-Host 'You have Hollow Knight from Steam and from the Microsoft Store.'
+            do { $answer = Read-Host 'Type 1 for Steam or 2 for the Microsoft Store and press Enter' } until ($answer -in '1', '2')
+            $isStore = $answer -eq '2'
+        }
+        if ($isStore) {
+            $manifest = $null
+            $script:GamePath = $storeGames[0]
+        } elseif ($manifest) {
+            $script:GamePath = Get-InstallFolder $manifest
+        }
+        if (-not $GamePath -or ($manifest -and (Test-SteamReady $manifest) -and -not (Find-DataFolder $GamePath))) {
+            Write-Step 'I could not find Hollow Knight by myself'
+            $script:GamePath = Select-GameFolder
+            if (-not $GamePath) {
+                Write-Host "`nStopped. Nothing was changed."
+                exit 1
+            }
+        }
+    }
+    Write-Host "Found: $GamePath"
+
+    $data = Find-DataFolder $GamePath
+    if (-not $data) { $data = Join-Path $GamePath 'hollow_knight_Data' }
+    $managed = Join-Path $data 'Managed'
+    $gameDll = Join-Path $managed 'Assembly-CSharp.dll'
+
+    if (-not (Test-SteamReady $manifest)) {
+        Write-Step 'Steam is updating Hollow Knight. This window then continues by itself.'
+        $waited = 0
+        while (-not (Test-SteamReady $manifest)) {
+            Start-Sleep -Seconds 2
+            $waited += 2
+            if ($waited -eq 20) {
+                Write-Host 'Nothing happens? Open Steam > Downloads and start the update of Hollow Knight there.' -ForegroundColor Yellow
+            }
+        }
+    }
+    if (-not (Test-Path -LiteralPath $gameDll)) { throw "This does not look like the Hollow Knight folder: $GamePath" }
+
+    $exeName = (Split-Path $data -Leaf) -replace '_Data$', ''
+    $exe = Join-Path $GamePath "$exeName.exe"
+    $isRunning = { Get-Process $exeName -ErrorAction SilentlyContinue | Where-Object { -not $_.Path -or $_.Path -eq $exe } }
+    if (& $isRunning) {
+        Write-Step 'Please close Hollow Knight. This window then continues by itself.'
+        while (& $isRunning) { Start-Sleep -Seconds 1 }
+    }
+
+    Write-Step 'Restoring vanilla Assembly-CSharp.dll (Modding API removal)'
+    $restoredVanilla = $false
+    $usedOwnBak = $false
+    $candidates = @(
+        (Join-Path $managed 'Assembly-CSharp.dll.vanilla.bak'),
+        (Join-Path $managed 'Assembly-CSharp.dll.v'),
+        (Join-Path $managed 'Assembly-CSharp.dll.bak')
+    )
+    foreach ($cand in $candidates) {
+        if (-not (Test-Path -LiteralPath $cand)) { continue }
+        if (Test-IsModdedGameDll $cand) { continue }
+        $expectedHash = Get-Sha256 $cand
+        Copy-Item -LiteralPath $cand -Destination $gameDll -Force
+        if ((Get-Sha256 $gameDll) -ne $expectedHash) { throw 'Failed to verify restored Assembly-CSharp.dll.' }
+        $restoredVanilla = $true
+        $usedOwnBak = $cand -eq $candidates[0]
+        if ($usedOwnBak) { Remove-Item -LiteralPath $cand -Force -ErrorAction SilentlyContinue }
+        Write-Host "Restored vanilla Assembly-CSharp.dll from $(Split-Path $cand -Leaf)." -ForegroundColor Green
+        break
+    }
+    if (-not $restoredVanilla) {
+        if (Test-IsModdedGameDll $gameDll) {
+            Write-Host '순정 Assembly-CSharp.dll 백업 파일이 없어 Modding API는 자동 원복하지 못했습니다.' -ForegroundColor Yellow
+            Write-Host 'Steam > 할로우 나이트 속성 > 설치된 파일 > "게임 파일 무결성 검사"를 실행하면 Modding API까지 완전히 순정으로 복구됩니다.' -ForegroundColor Yellow
+            Write-Host 'No vanilla Assembly-CSharp.dll backup was found. Run Steam > Hollow Knight > Properties > Installed Files > "Verify integrity of game files" to remove the Modding API completely.' -ForegroundColor Yellow
+        } else {
+            Write-Host 'Assembly-CSharp.dll is already vanilla.'
+        }
+    }
+
+    Write-Step 'Removing Easy HKMP mod folder'
+    $hkmpDir = Join-Path $managed 'Mods\HKMP'
+    if (Test-Path -LiteralPath $hkmpDir) {
+        Remove-Item -LiteralPath $hkmpDir -Recurse -Force
+        Write-Host "Removed: $hkmpDir"
+    } else {
+        Write-Host 'Mods\HKMP was already absent.'
+    }
+
+    $disabledDir = Join-Path $managed 'Mods\Disabled'
+    if (Test-Path -LiteralPath $disabledDir) {
+        $disabledHkmp = @(Get-ChildItem -LiteralPath $disabledDir -Directory -ErrorAction SilentlyContinue | Where-Object {
+            $_.Name -like '*HKMP*' -or @(Get-ChildItem -LiteralPath $_.FullName -Filter '*.dll' -File -ErrorAction SilentlyContinue | Where-Object { (Get-AssemblyName $_.FullName) -eq 'HKMP' }).Count -gt 0
+        })
+        if ($disabledHkmp.Count -gt 0) {
+            Write-Host "`nNote: 이전 설치 시 Mods\Disabled로 이동된 기존 HKMP 사본이 있습니다(순정 유지를 위해 비활성 상태로 보존):" -ForegroundColor Yellow
+            foreach ($d in $disabledHkmp) { Write-Host "  - $($d.FullName)" }
+            Write-Host '필요 시 직접 삭제하거나 Modding API 재설치 후 복원할 수 있습니다.'
+        }
+    }
+
+    Unregister-FromLumafly $managed
+
+    Write-Host "`n플레이어 세이브 파일과 Documents 백업 폴더는 안전하게 보존되었습니다 (삭제·수정 안 함)." -ForegroundColor Green
+    Write-Host 'Player save files and backup folders were NOT modified or deleted.' -ForegroundColor Green
+    Write-Host "`n완료! 순정 복원 작업이 끝났습니다. / Done! Uninstall complete." -ForegroundColor Green
+}
+
 try {
-    Install-Everything
+    if ($Uninstall) {
+        Uninstall-Everything
+    } elseif ($Install -or [Console]::IsInputRedirected) {
+        Install-Everything
+    } else {
+        Write-Host 'Easy HKMP installer' -ForegroundColor Green
+        Write-Host '  [1] 설치 / 업데이트 (Install / Update)'
+        Write-Host '  [2] 완전 순정 복원 (Uninstall & Restore Vanilla)'
+        do {
+            $choice = (Read-Host "`n번호를 선택하세요 [1/2, 기본값 1] / Choose [1/2, default 1]").Trim()
+            if (-not $choice) { $choice = '1' }
+        } until ($choice -in '1', '2')
+        if ($choice -eq '2') { Uninstall-Everything } else { Install-Everything }
+    }
 } catch [UnauthorizedAccessException] {
     Write-Host "`nWindows did not allow changing the game folder." -ForegroundColor Red
     Write-Host 'Right-click EasyHKMP-Installer.exe (or Install.bat), choose "Run as administrator" and try again.'
     exit 1
 } catch {
-    Write-Host "`nNot installed: $($_.Exception.Message)" -ForegroundColor Red
+    Write-Host "`nFailed: $($_.Exception.Message)" -ForegroundColor Red
     exit 1
 }
