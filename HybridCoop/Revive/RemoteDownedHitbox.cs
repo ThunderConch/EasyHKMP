@@ -59,6 +59,10 @@ namespace EasyHKMP.HybridCoop.Revive
             if (now < _nextHitTime) return;
             _nextHitTime = now + HitCooldown;
 
+            if (damage >= coop.Downed.PartnerRemainingHits)
+            {
+                coop.Downed.NotePendingRescueBlow(episode);
+            }
             var packet = new ReviveStatePacket
             {
                 TargetPlayerId = RemotePlayerId,
@@ -71,6 +75,22 @@ namespace EasyHKMP.HybridCoop.Revive
                 ShadeY = transform.position.y
             };
             _router.SendReliable(HybridPacketId.ReviveState, packet.Serialize());
+        }
+
+        private void OnTriggerEnter2D(Collider2D other)
+        {
+            if (!IsActiveDownedTarget || !other) return;
+            var fluke = other.GetComponent<SpellFluke>();
+            if (!fluke || other.GetComponentInParent<Hkmp.Animation.RemoteNail>() != null) return;
+            int flukeDmg = PlayerData.instance?.equippedCharm_19 == true ? 5 : 4;
+            Hit(new HitInstance
+            {
+                Source = other.gameObject,
+                AttackType = AttackTypes.Spell,
+                DamageDealt = flukeDmg,
+                Multiplier = 1f
+            });
+            other.gameObject.Recycle();
         }
 
         // Uses real Hollow Knight attack damage (nail upgrades, Strength, Nail Arts, Elegy Beam, Spells, Flukenest).

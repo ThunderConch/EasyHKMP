@@ -204,13 +204,15 @@ internal class ServerUpdateManager : UdpUpdateManager<ClientUpdatePacket, Client
         IEnumerable<EntitySpawn> entitySpawnList = null,
         IEnumerable<EntityUpdate> entityUpdateList = null,
         IEnumerable<ReliableEntityUpdate> reliableEntityUpdateList = null,
-        bool sceneHost = false
+        bool sceneHost = false,
+        bool shareFieldEnemies = true
     ) {
         lock (Lock) {
             var alreadyInScene = new ClientPlayerAlreadyInScene {
                 Scene = scene,
                 Visit = visit,
-                SceneHost = sceneHost
+                SceneHost = sceneHost,
+                ShareFieldEnemies = shareFieldEnemies
             };
             alreadyInScene.PlayerEnterSceneList.AddRange(playerEnterSceneList);
 

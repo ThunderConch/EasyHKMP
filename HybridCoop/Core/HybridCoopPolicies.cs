@@ -25,10 +25,45 @@ public static class PickupRewardResolver {
             stored >= 0 && stored < rewardCount && isKnown(stored)) {
             return stored;
         }
+        // Only fall back on legacy saves when the scene/id uniquely identifies a single reward kind.
+        // Ambiguous multi-candidate keys (e.g. generic "Shiny Item" matching both Key and Charm Notch) return -1.
+        int match = -1;
+        int matchCount = 0;
         for (int reward = 0; reward < rewardCount; reward++) {
-            if (isKnown(reward)) return reward;
+            if (!isKnown(reward)) continue;
+            match = reward;
+            matchCount++;
         }
-        return -1;
+        return matchCount == 1 ? match : -1;
+    }
+}
+
+public static class RoyalCharmPolicy {
+    // Reconciles White Fragment / Kingsoul / Void Heart state, cost, and equipped slot count cleanly.
+    public static void Reconcile(bool gotQueen, bool gotKing, ref int royalCharmState, ref bool gotCharm36,
+        ref int charmCost36, bool equippedCharm36, ref int charmSlotsFilled) {
+        if (!gotQueen && !gotKing && royalCharmState <= 0) return;
+
+        if (royalCharmState >= 4) {
+            if (equippedCharm36 && charmCost36 > 0) {
+                charmSlotsFilled = Math.Max(0, charmSlotsFilled - charmCost36);
+            }
+            charmCost36 = 0;
+            gotCharm36 = true;
+            return;
+        }
+
+        int desired = gotQueen && gotKing ? 3 : gotQueen ? 1 : gotKing ? 2 : royalCharmState;
+        if (desired > royalCharmState) royalCharmState = desired;
+        if (royalCharmState == 3) charmCost36 = 5;
+        if (royalCharmState >= 1) gotCharm36 = true;
+    }
+}
+
+public static class GivenAwayItemPolicy {
+    public static bool ShouldSkipRegrant(string flagName, IDictionary<string, string> givenAwayMap, Func<string, bool> getBool) {
+        if (string.IsNullOrEmpty(flagName) || givenAwayMap == null || getBool == null) return false;
+        return givenAwayMap.TryGetValue(flagName, out string givenFlag) && getBool(givenFlag);
     }
 }
 

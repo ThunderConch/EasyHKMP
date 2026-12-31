@@ -185,6 +185,8 @@ namespace EasyHKMP.HybridCoop.Infra
             _sentUnvisitedWarp = _config.AllowUnvisitedBenchWarp;
             _sentFieldRevive = _config.AllowFieldRevive;
             _sentShareFieldEnemies = _config.ShareFieldEnemies;
+            if (_transport is EasyHKMPTransportAdapter adapter && _transport.IsHost)
+                adapter.SetLocalServerShareFieldEnemies(_sentShareFieldEnemies);
             unchecked { _settingsSeq++; }
             if (_settingsSeq == 0) _settingsSeq = 1;
             using var buffer = new MemoryStream();

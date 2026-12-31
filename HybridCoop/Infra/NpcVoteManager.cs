@@ -57,6 +57,11 @@ namespace EasyHKMP.HybridCoop.Infra
         private readonly Dictionary<string, int> _localPermits = new Dictionary<string, int>();
         private readonly Dictionary<string, int> _remotePermits = new Dictionary<string, int>();
         private readonly HashSet<string> _decisions = new HashSet<string>();
+        private readonly List<string> _pendingSyncedDecisions = new List<string>();
+        private bool _bypassFsmHook;
+
+        private bool CanApplyDecisions =>
+            HybridCoopManager.Instance?.SaveManager?.HasLoadedSlot == true && PlayerData.instance != null;
 
         internal IReadOnlyCollection<string> Decisions => _decisions;
 
@@ -74,6 +79,8 @@ namespace EasyHKMP.HybridCoop.Infra
 
         private void Update()
         {
+            if (_pendingSyncedDecisions.Count > 0 && CanApplyDecisions)
+                FlushPendingDecisions();
             if (_outgoing != null && Time.realtimeSinceStartup >= _outgoing.Deadline)
             {
                 Send(NpcVoteEvent.Cancel, _outgoing);
@@ -104,6 +111,11 @@ namespace EasyHKMP.HybridCoop.Infra
         private void OnFsmEvent(On.HutongGames.PlayMaker.Fsm.orig_ProcessEvent orig, Fsm fsm,
             FsmEvent fsmEvent, FsmEventData eventData)
         {
+            if (_bypassFsmHook)
+            {
+                orig(fsm, fsmEvent, eventData);
+                return;
+            }
             string branch = _transport.IsConnected && fsmEvent != null ? IdentifyBranch(fsm, fsmEvent.Name) : null;
             if (branch == null || _decisions.Contains(branch) || _localPermits.ContainsKey(branch))
             {
@@ -120,13 +132,11 @@ namespace EasyHKMP.HybridCoop.Infra
             {
                 if (owner && owner.isActiveAndEnabled && fsm.ActiveStateName == state)
                 {
-                    if (branch == GrimmRitual)
-                    {
-                        // Grimm ritual entry transitions to boss fight instead of writing defeatedNightmareGrimm immediately;
-                        // consume the permit so it cannot remain orphaned if the fight is exited.
-                        _localPermits.Remove(branch);
-                    }
-                    fsm.ProcessEvent(fsmEvent);
+                    // M2-06: Keep _localPermits[GrimmRitual] active through the NKG fight so OnFlagWritten
+                    // commits defeatedNightmareGrimm on victory, and OnSceneChanged cancels it if lost/abandoned.
+                    _bypassFsmHook = true;
+                    try { fsm.ProcessEvent(fsmEvent); }
+                    finally { _bypassFsmHook = false; }
                 }
                 else if (_localPermits.TryGetValue(branch, out int vote))
                 {
@@ -257,7 +267,12 @@ namespace EasyHKMP.HybridCoop.Infra
                         break;
                     case NpcVoteEvent.SyncDecision:
                         if (!ConflictsWithDecision(vote.Branch))
-                            ApplyDecision(vote.Branch);
+                        {
+                            if (CanApplyDecisions)
+                                ApplyDecision(vote.Branch);
+                            else if (!_pendingSyncedDecisions.Contains(vote.Branch))
+                                _pendingSyncedDecisions.Add(vote.Branch);
+                        }
                         break;
                 }
             }
@@ -318,16 +333,32 @@ namespace EasyHKMP.HybridCoop.Infra
             }
         }
 
-        internal void RestoreDecisions(IEnumerable<string> branches)
+        internal void FlushPendingDecisions()
         {
-            _decisions.Clear();
-            if (branches == null)
+            if (_pendingSyncedDecisions.Count == 0 || !CanApplyDecisions)
                 return;
-            foreach (string branch in branches)
+            var batch = new List<string>(_pendingSyncedDecisions);
+            _pendingSyncedDecisions.Clear();
+            foreach (string branch in batch)
             {
                 if (Choices.ContainsKey(branch) && !ConflictsWithDecision(branch))
                     ApplyDecision(branch);
             }
+        }
+
+        internal void RestoreDecisions(IEnumerable<string> branches, bool keepPending = false)
+        {
+            _decisions.Clear();
+            if (!keepPending) _pendingSyncedDecisions.Clear();
+            if (branches != null)
+            {
+                foreach (string branch in branches)
+                {
+                    if (Choices.ContainsKey(branch) && !ConflictsWithDecision(branch))
+                        ApplyDecision(branch);
+                }
+            }
+            if (keepPending) FlushPendingDecisions();
         }
 
         private void ApplyDecision(string branch)
@@ -370,7 +401,20 @@ namespace EasyHKMP.HybridCoop.Infra
                 Send(NpcVoteEvent.Cancel, _outgoing);
                 ClearOutgoing(false);
             }
-            _localPermits.Remove(GrimmRitual);
+            // Cancel GrimmRitual permit on BOTH sides if the ritual fight is abandoned/lost without victory.
+            if (_localPermits.TryGetValue(GrimmRitual, out int grimmVote) &&
+                next.name != "Grimm_Nightmare" && next.name != "Grimm_Main_Tent")
+            {
+                _localPermits.Remove(GrimmRitual);
+                Send(NpcVoteEvent.Cancel, new Vote { Number = grimmVote, Branch = GrimmRitual });
+            }
+            else if (_localPermits.TryGetValue(GrimmRitual, out int returningVote) &&
+                     previous.name == "Grimm_Nightmare" && next.name == "Grimm_Main_Tent" &&
+                     !_decisions.Contains(GrimmRitual))
+            {
+                _localPermits.Remove(GrimmRitual);
+                Send(NpcVoteEvent.Cancel, new Vote { Number = returningVote, Branch = GrimmRitual });
+            }
         }
 
         private void OnDestroy()

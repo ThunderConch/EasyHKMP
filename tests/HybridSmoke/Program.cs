@@ -218,8 +218,45 @@ Gameplay.Run(Check);
     // PickupRewardResolver persisted reward kind
     var storedRewards = new Dictionary<string, int> { ["Room/Item"] = 3 };
     Check(PickupRewardResolver.Resolve("Room/Item", storedRewards, 4, r => r == 0 || r == 3) == 3 &&
-          PickupRewardResolver.Resolve("Room/Legacy", storedRewards, 4, r => r == 2) == 2,
-        "pickup reward resolver: uses persisted reward kind (3) over first-match (0) and supports legacy fallback");
+          PickupRewardResolver.Resolve("Room/Legacy", storedRewards, 4, r => r == 2) == 2 &&
+          PickupRewardResolver.Resolve("Room/Ambiguous", storedRewards, 4, _ => true) == -1,
+        "pickup reward resolver: uses persisted reward kind (3), single legacy match (2), and returns -1 on ambiguous multi-match (N02)");
+
+    // RoyalCharmPolicy (N03) & GivenAwayItemPolicy (N06)
+    int rcState = 0; bool rcGot = false; int rcCost = 5; int rcFilled = 5;
+    RoyalCharmPolicy.Reconcile(true, false, ref rcState, ref rcGot, ref rcCost, false, ref rcFilled);
+    bool rcStep1 = rcState == 1 && rcGot;
+    rcState = 0; rcGot = false;
+    RoyalCharmPolicy.Reconcile(false, true, ref rcState, ref rcGot, ref rcCost, false, ref rcFilled);
+    bool rcStep2 = rcState == 2 && rcGot;
+    RoyalCharmPolicy.Reconcile(true, true, ref rcState, ref rcGot, ref rcCost, false, ref rcFilled);
+    bool rcStep3 = rcState == 3 && rcGot && rcCost == 5;
+    rcState = 4; rcCost = 5; rcFilled = 8;
+    RoyalCharmPolicy.Reconcile(true, true, ref rcState, ref rcGot, ref rcCost, true, ref rcFilled);
+    bool rcStep4 = rcState == 4 && rcCost == 0 && rcFilled == 3;
+    Check(rcStep1 && rcStep2 && rcStep3 && rcStep4,
+        "royal charm policy: promotes half/complete fragments and refunds Void Heart notch cost (N03)");
+
+    var givenAwayMap = new Dictionary<string, string> {
+        ["gotCharm_10"] = "dungDefenderCharmGiven",
+        ["hasXunFlower"] = "xunFlowerGiven"
+    };
+    Check(GivenAwayItemPolicy.ShouldSkipRegrant("gotCharm_10", givenAwayMap, b => b == "dungDefenderCharmGiven") &&
+          GivenAwayItemPolicy.ShouldSkipRegrant("hasXunFlower", givenAwayMap, b => b == "xunFlowerGiven") &&
+          !GivenAwayItemPolicy.ShouldSkipRegrant("gotCharm_10", givenAwayMap, _ => false) &&
+          !GivenAwayItemPolicy.ShouldSkipRegrant("gotCharm_1", givenAwayMap, _ => true),
+        "given away item policy: blocks regrant of Defender's Crest / Delicate Flower after turn-in (N06)");
+
+    // AudioRevivePolicies parity (FallenMaskPolicy + HitHeadroomState)
+    Check(!FallenMaskPolicy.ShouldResetPose(visible: true, targetMatches: true, down: true, arriving: true, rising: true),
+        "FallenMaskPolicy: preserves rising pose during local 0.45s SoulReturn arrival");
+    Check(FallenMaskPolicy.ShouldResetPose(visible: true, targetMatches: true, down: true, arriving: false, rising: true),
+        "FallenMaskPolicy: resets stale rising pose on fresh downed episode");
+    var hr = new HitHeadroomState();
+    Check(hr.TryAttenuate(isConnected: true, sameVoice: false, currentVolume: 1.0f, out float att) &&
+          Math.Abs(att - HitHeadroomState.Headroom) < 1e-4f &&
+          hr.TryRestore(att, out float rest) && Math.Abs(rest - 1.0f) < 1e-4f,
+        "HitHeadroomState: attenuates 0.54f while connected and restores original gain cleanly");
 
     // MonotonicSequenceGate (HostConfig / RoomNotice)
     var seqGate = new MonotonicSequenceGate();
@@ -237,7 +274,7 @@ Gameplay.Run(Check);
           shadeTracker.MatchesActiveShade("Crossroads_10", secondShadeId),
         "shade episode tracker: rejects stale clear packet after same-scene re-death");
 
-    // CoopInput chat gating, same-frame dedupe, tap-vs-hold G, Down+QuickMap suppression
+    // CoopInput chat gating, exclusive prompt arbitration, same-frame dedupe, tap-vs-hold G cache, Down+QuickMap suppression
     try {
         CoopInput.ResetForTests();
         UnityEngine.Input.key = UnityEngine.KeyCode.Y;
@@ -251,23 +288,49 @@ Gameplay.Run(Check);
         Check(!CoopInput.AcceptPressed(UnityEngine.KeyCode.Y),
             "CoopInput: same-frame ConsumeAccept prevents double firing overlapping prompts");
 
+        UnityEngine.Time.frameCount = 43;
+        var gmEx = new GameManager();
+        GameManager.instance = gmEx;
+        gmEx.inputActions.up.IsPressed = true;
+        gmEx.inputActions.quickMap.WasPressed = true;
+        CoopInput.ExclusivePromptActiveProvider = () => true;
+        Check(!CoopInput.CarryPressed(),
+            "CoopInput: Carry/BossSummon yields on gamepad Up+QuickMap while exclusive NPC vote toast is visible (5-08)");
+        Check(CoopInput.AcceptPressed(UnityEngine.KeyCode.Y),
+            "CoopInput: exclusive NPC vote still reads Accept on gamepad Up+QuickMap (5-08)");
+        CoopInput.ConsumeAccept();
+        Check(!CoopInput.AcceptPressed(UnityEngine.KeyCode.Y) && !CoopInput.CarryPressed(),
+            "CoopInput: ConsumeAccept cross-locks both Accept and Carry on the same frame (5-08)");
+        gmEx.inputActions.up.IsPressed = false;
+        gmEx.inputActions.quickMap.WasPressed = false;
+        CoopInput.ExclusivePromptActiveProvider = null;
+
         CoopInput.UseTapReleaseForCarryKey = true;
+        UnityEngine.Time.frameCount = 44;
         UnityEngine.Time.unscaledTime = 10.0f;
         UnityEngine.Input.key = UnityEngine.KeyCode.G;
         UnityEngine.Input.keyUp = UnityEngine.KeyCode.None;
         Check(!CoopInput.CarryPressed(), "CoopInput: initial G press does not immediately trigger Carry in tap mode");
+        UnityEngine.Time.frameCount = 45;
         UnityEngine.Time.unscaledTime = 10.30f;
         UnityEngine.Input.key = UnityEngine.KeyCode.None;
         UnityEngine.Input.keyUp = UnityEngine.KeyCode.G;
         Check(!CoopInput.CarryPressed(), "CoopInput: G held >= 0.22s does not trigger Carry");
+        UnityEngine.Time.frameCount = 46;
         UnityEngine.Time.unscaledTime = 11.0f;
         UnityEngine.Input.key = UnityEngine.KeyCode.G;
         UnityEngine.Input.keyUp = UnityEngine.KeyCode.None;
         CoopInput.CarryPressed();
+        UnityEngine.Time.frameCount = 47;
         UnityEngine.Time.unscaledTime = 11.10f;
         UnityEngine.Input.key = UnityEngine.KeyCode.None;
         UnityEngine.Input.keyUp = UnityEngine.KeyCode.G;
-        Check(CoopInput.CarryPressed(), "CoopInput: short G tap (<0.22s) triggers Carry cleanly");
+        bool tapFirst = CoopInput.CarryPressed();
+        bool tapSecond = CoopInput.CarryPressed();
+        CoopInput.ConsumeCarry();
+        bool tapAfterConsume = CoopInput.CarryPressed();
+        Check(tapFirst && tapSecond && !tapAfterConsume,
+            "CoopInput: short G tap (<0.22s) caches across same-frame readers and clears on ConsumeCarry (5-02)");
 
         var gm = new GameManager();
         GameManager.instance = gm;

@@ -40,10 +40,10 @@ If you have the regular HKMP in another folder in Mods, take that one out. With 
 
 5. START THE GAME
 It worked if the main menu says "Modding API" in the top left, with HKMP in the list below it, and there is a
-Start Multiplayer button. Only the Modding API and no HKMP? Then look at step 4 again. Nothing at all? Step 3.
+Multiplayer (or Start Multiplayer on Shade-only builds) button. Only the Modding API and no HKMP? Then look at step 4 again. Nothing at all? Step 3.
 
 UPDATES
-You don't have to do this again for a new version of the mod. Press Update under Start Multiplayer when it shows up.
+You don't have to do this again for a new version of the mod. Press Update under Multiplayer when it shows up.
 Only when Steam updates the game itself, the Modding API is gone. Then do steps 2 to 4 again.
 
 REMOVE IT

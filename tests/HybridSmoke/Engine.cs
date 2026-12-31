@@ -179,8 +179,10 @@ namespace EasyHKMP.HybridCoop.Core {
     public static class BossArenaDetector {
         public static bool InReviveRuleScene;
         public static bool IsReviveRuleScene()=>InReviveRuleScene;
+        public static bool IsBossCandidateScene(Scene s)=>InReviveRuleScene;
         public static bool HasLiveRegularBoss(Scene s)=>true;
         public static bool HasUnbeatenRegularBoss(Scene s)=>true;
+        public static bool IsRegularBossSceneUnbeaten(string sceneName)=>sceneName=="Crossroads_10"||sceneName=="Fungus1_04";
         public static bool IsDreamEncounter(string s)=>false;
         public static bool IsColosseumScene(string s)=>false;
     }

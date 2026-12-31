@@ -167,16 +167,33 @@ internal static class Updater {
         onFinish.Invoke(installed);
     }
 
+    private const string TempManifestName = "EasyHKMP-updater-temp.txt";
+
     /// <summary>
-    /// Delete the files of the previous version, which were still in use while updating.
+    /// Delete only temporary files created by a previous in-game update (never user *.old/*.new files).
     /// </summary>
     public static void RemoveOldFiles() {
         try {
-            foreach (var file in Directory.GetFiles(GetDirectory())) {
-                if (file.EndsWith(OldExtension) || file.EndsWith(NewExtension)) {
-                    File.Delete(file);
+            var dir = GetDirectory();
+            var manifest = Path.Combine(dir, TempManifestName);
+            if (!File.Exists(manifest)) return;
+
+            var remaining = new List<string>();
+            foreach (var raw in File.ReadAllLines(manifest)) {
+                var name = raw?.Trim();
+                if (string.IsNullOrEmpty(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) continue;
+                if (!name.EndsWith(OldExtension, StringComparison.Ordinal) &&
+                    !name.EndsWith(NewExtension, StringComparison.Ordinal)) continue;
+                var full = Path.Combine(dir, name);
+                try {
+                    if (File.Exists(full)) File.Delete(full);
+                } catch {
+                    remaining.Add(name);
                 }
             }
+
+            if (remaining.Count == 0) File.Delete(manifest);
+            else File.WriteAllLines(manifest, remaining);
         } catch (Exception e) {
             Logger.Warn($"Could not delete the files of the previous version: {e.Message}");
         }
@@ -205,8 +222,8 @@ internal static class Updater {
             files[entry.Name] = memory.ToArray();
         }
 
-        if (!files.ContainsKey("HKMP.dll")) {
-            throw new InvalidDataException("the download does not contain the mod");
+        if (!files.ContainsKey("HKMP.dll") || !files.ContainsKey("BouncyCastle.Cryptography.dll")) {
+            throw new InvalidDataException("the download is missing required mod files (HKMP.dll / BouncyCastle.Cryptography.dll)");
         }
 
         return files;
@@ -218,9 +235,21 @@ internal static class Updater {
     /// </summary>
     private static void ReplaceFiles(Dictionary<string, byte[]> files, string directory) {
         var paths = files.Keys.Select(name => Path.Combine(directory, name)).ToList();
-        foreach (var file in files) {
-            File.WriteAllBytes(Path.Combine(directory, file.Key) + NewExtension, file.Value);
+        var tempNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var manifestPath = Path.Combine(directory, TempManifestName);
+        if (File.Exists(manifestPath)) {
+            foreach (var line in File.ReadAllLines(manifestPath)) {
+                var trimmed = line?.Trim();
+                if (!string.IsNullOrEmpty(trimmed)) tempNames.Add(trimmed);
+            }
         }
+        foreach (var file in files) {
+            var newName = file.Key + NewExtension;
+            tempNames.Add(newName);
+            tempNames.Add(file.Key + OldExtension);
+            File.WriteAllBytes(Path.Combine(directory, newName), file.Value);
+        }
+        File.WriteAllLines(manifestPath, tempNames);
 
         var replaced = new List<string>();
         try {

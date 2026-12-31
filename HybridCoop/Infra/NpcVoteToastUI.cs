@@ -10,6 +10,8 @@ namespace EasyHKMP.HybridCoop.Infra
     public class NpcVoteToastUI : MonoBehaviour
     {
         private bool _visible;
+        internal bool IsVisible => _visible;
+        private int _openedFrame = -1;
         private string _description;
         private float _remainingSeconds;
         private float _timeoutSeconds;
@@ -34,6 +36,7 @@ namespace EasyHKMP.HybridCoop.Infra
             _onAccept = onAccept;
             _onDecline = onDecline;
             _visible = true;
+            _openedFrame = Time.frameCount;
             Core.NativeFx.PlayBeaconChime(urgent: false);
         }
 
@@ -58,6 +61,8 @@ namespace EasyHKMP.HybridCoop.Infra
 
             var manager = Core.HybridCoopManager.Instance;
             if (manager?.BossSummonUI?.IsVisible == true) return;
+            // Require a fresh press on a frame after the irreversible vote prompt opened.
+            if (Time.frameCount <= _openedFrame) return;
             var cfg = manager?.Config;
             KeyCode acceptKey = cfg != null ? cfg.AcceptKey : KeyCode.Y;
             KeyCode declineKey = cfg != null ? cfg.DeclineKey : KeyCode.N;

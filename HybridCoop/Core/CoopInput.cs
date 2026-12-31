@@ -15,23 +15,41 @@ internal static class CoopInput {
     // Wired by HybridCoopManager in-game to block co-op hotkeys while ChatBox, UI InputField,
     // IMGUI text focus, or Pause Menu is active. Directly stubbable in HybridSmoke tests.
     internal static Func<bool> TextInputActiveProvider;
+    // Wired to true while an irreversible NPC branch vote toast is awaiting confirmation so
+    // gamepad Up+QuickMap cannot simultaneously trigger Boss Summon / Carry and approve the vote.
+    internal static Func<bool> ExclusivePromptActiveProvider;
     internal static bool UseTapReleaseForCarryKey;
 
     private static float _gPressedAt = float.NegativeInfinity;
+    private static int _carryTapFrame = -1;
+    private static int _consumedCarryFrame = -1;
     private static int _consumedAcceptFrame = -1;
     private static int _consumedDeclineFrame = -1;
 
     private static HeroActions Actions => GameManager.UnsafeInstance?.inputHandler?.inputActions;
 
     internal static bool IsTextInputActive => TextInputActiveProvider?.Invoke() == true;
+    internal static bool IsExclusivePromptActive => ExclusivePromptActiveProvider?.Invoke() == true;
 
-    internal static void ConsumeAccept() => _consumedAcceptFrame = Time.frameCount;
+    internal static void ConsumeAccept() {
+        _consumedAcceptFrame = Time.frameCount;
+        _consumedCarryFrame = Time.frameCount;
+    }
+
+    internal static void ConsumeCarry() {
+        _consumedCarryFrame = Time.frameCount;
+        _consumedAcceptFrame = Time.frameCount;
+    }
+
     internal static void ConsumeDecline() => _consumedDeclineFrame = Time.frameCount;
 
     internal static void ResetForTests() {
         TextInputActiveProvider = null;
+        ExclusivePromptActiveProvider = null;
         UseTapReleaseForCarryKey = false;
         _gPressedAt = float.NegativeInfinity;
+        _carryTapFrame = -1;
+        _consumedCarryFrame = -1;
         _consumedAcceptFrame = -1;
         _consumedDeclineFrame = -1;
     }
@@ -43,8 +61,11 @@ internal static class CoopInput {
     }
 
     internal static bool CarryPressed() {
-        if (IsTextInputActive) {
+        if (IsTextInputActive || IsExclusivePromptActive) {
             _gPressedAt = float.NegativeInfinity;
+            return false;
+        }
+        if (_consumedCarryFrame == Time.frameCount || _consumedAcceptFrame == Time.frameCount) {
             return false;
         }
         var actions = Actions;
@@ -56,16 +77,20 @@ internal static class CoopInput {
             return Input.GetKeyDown(KeyCode.G);
         }
 
-        // Separate short G tap (<0.22s) for Carry from G hold (>=0.22s) for EmoteWheel.
+        // Separate short G tap (<0.22s) for Carry/Entrance Summon from G hold (>=0.22s) for EmoteWheel.
+        // Cache the detected tap for the entire frame so whichever handler (BossSummon vs Carry)
+        // actually acts can consume it via ConsumeCarry() regardless of Update() order.
         if (Input.GetKeyDown(KeyCode.G)) {
             _gPressedAt = Time.unscaledTime;
         }
         if (Input.GetKeyUp(KeyCode.G) && !float.IsNegativeInfinity(_gPressedAt)) {
             float held = Time.unscaledTime - _gPressedAt;
             _gPressedAt = float.NegativeInfinity;
-            return held < CarryTapMaxSeconds;
+            if (held < CarryTapMaxSeconds) {
+                _carryTapFrame = Time.frameCount;
+            }
         }
-        return false;
+        return _carryTapFrame == Time.frameCount;
     }
 
     internal static bool RiderHopOffPressed() {

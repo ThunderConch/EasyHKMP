@@ -183,22 +183,24 @@ All the files above can be found in the following directory based on your operat
 - **Linux**: `~/.local/share/Steam/steamapps/common/Hollow Knight/hollow_knight_Data/Managed`
 
 With these assemblies handy (either in their original Hollow Knight directory or moved somewhere else) 
-you should copy and rename the `HKMP/LocalBuildProperties_example.props` file to `HKMP/LocalBuildProperties.props`
-and fill the paths in it to your locally used paths.
-After this the source code can be compiled into a DLL, and you should be good to go!
+you can either pass `-p:References=<path-to-managed-folder>` directly to `dotnet build` (recommended with .NET 9 SDK),
+or copy `HKMP/LocalBuildProperties_example.props` to `HKMP/LocalBuildProperties.props` and set your local paths:
+
+```bash
+dotnet build HKMP/HKMP.csproj -c Release -p:References=/path/to/Managed
+```
+
+NuGet packages (including `BouncyCastle.Cryptography`) are restored automatically during `dotnet restore` / `dotnet build`.
 
 ### Standalone server
-The standalone server can also be built from scratch.
-There are technically two dependencies for the server:
-- The built HKMP mod DLL (`HKMP.dll`)
-- The Newtonsoft JSON library DLL (`Newtonsoft.Json.dll`)
+The standalone server can also be built from scratch using the same `References` directory (which provides `Newtonsoft.Json.dll` and the game assemblies needed to compile `HKMP.dll` first):
 
-The HKMP mod DLL is linked from the Release directory of the mod project and does not have to be manually copied.
-The Newtonsoft JSON library, however, can be found in your modded Hollow Knight installation as denoted above.
-This DLL should be placed in the `HKMPServer/Lib/` directory and will be embedded together with the HKMP DLL
-during the build process.
+```bash
+dotnet build HKMP/HKMP.csproj -c Release -p:References=/path/to/Managed
+dotnet build HKMPServer/HKMPServer.csproj -c Release -p:References=/path/to/Managed
+```
 
-Make sure to first build the HKMP mod before building the server to ensure the latest version is embedded.
+Make sure to build `HKMP/HKMP.csproj` first (or pass `-p:References=...`) so the compiled `HKMP.dll` and `Newtonsoft.Json.dll` are embedded into `HKMPServer.exe`.
 
 ## Patreon
 If you like this project and are interested in its development, consider becoming a supporter on

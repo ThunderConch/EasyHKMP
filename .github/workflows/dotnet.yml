@@ -22,16 +22,45 @@ jobs:
       - name: Run HybridSmoke regression suite
         run: dotnet run --project tests/HybridSmoke/HybridSmoke.csproj -c Release
 
-      - name: Verify Unix installer syntax and LF line endings
+      - name: Verify OneClickInstaller Release build
+        run: |
+          mkdir -p installer/OneClickInstaller/obj
+          python3 -c '
+          import pathlib, zipfile
+          z = pathlib.Path("installer/OneClickInstaller/obj/ci-dummy.zip")
+          with zipfile.ZipFile(z, "w") as zf:
+              zf.writestr("files/install.ps1", "# ci placeholder\n")
+          '
+          dotnet build installer/OneClickInstaller/OneClickInstaller.csproj -c Release -p:PayloadZip=installer/OneClickInstaller/obj/ci-dummy.zip
+
+      - name: Verify HKMP client/server Release build (when game references are provided)
+        if: ${{ env.HK_REFS_DIR != '' }}
+        run: |
+          dotnet build HKMP/HKMP.csproj -c Release --no-incremental -p:References="$HK_REFS_DIR"
+          dotnet build HKMPServer/HKMPServer.csproj -c Release --no-incremental -p:References="$HK_REFS_DIR"
+
+      - name: Verify Unix installer syntax, LF endings, and relative doc links
         run: |
           bash -n installer/install-linux.sh
           bash -n installer/install-mac.sh
           python3 -c '
-          import pathlib, sys
+          import pathlib, re, sys
           for p in ["installer/install-linux.sh", "installer/install-mac.sh", "installer/EasyHKMP-Linux.desktop"]:
               if b"\r" in pathlib.Path(p).read_bytes():
                   sys.exit(f"CRLF detected in {p}")
-          print("All Unix installer scripts have strict LF endings.")
+          md_files = [pathlib.Path("README.md")] + list(pathlib.Path("docs").rglob("*.md"))
+          broken = []
+          for mf in md_files:
+              text = mf.read_text(encoding="utf-8")
+              for m in re.finditer(r"\[[^\]]+\]\(([^)#]+)(?:#[^)]+)?\)", text):
+                  t = m.group(1).strip()
+                  if re.match(r"^(https?://|mailto:|file://|#)", t):
+                      continue
+                  if not (mf.parent / t).resolve().exists():
+                      broken.append(f"{mf} -> {t}")
+          if broken:
+              sys.exit("Broken links:\n" + "\n".join(broken))
+          print(f"Verified Unix scripts LF and {len(md_files)} markdown files with 0 broken links.")
           '
 
       - name: Verify package.py syntax

@@ -942,6 +942,18 @@ internal abstract class ServerManager : IServerManager {
             }
         }
 
+        // Lock the authoritative per-room-instance field-enemy sharing policy when the first player enters an empty room.
+        var roomShareFieldEnemies = HybridShareFieldEnemies;
+        var currentSceneName = playerData.CurrentScene;
+        if (IsHybridRoom && !string.IsNullOrEmpty(currentSceneName)) {
+            if (!alreadyPlayersInScene) {
+                _sceneShareFieldEnemies[currentSceneName] = HybridShareFieldEnemies;
+            }
+            roomShareFieldEnemies = _sceneShareFieldEnemies.TryGetValue(currentSceneName, out var lockedShare)
+                ? lockedShare
+                : HybridShareFieldEnemies;
+        }
+
         // Entities need to spawn in the order in which they were made, because they can be spawned by each other
         entitySpawnList.Sort((first, second) => first.Id.CompareTo(second.Id));
 
@@ -952,9 +964,13 @@ internal abstract class ServerManager : IServerManager {
             entitySpawnList,
             entityUpdateList,
             reliableEntityUpdateList,
-            FullSynchronisation && !alreadyPlayersInScene
+            FullSynchronisation && !alreadyPlayersInScene,
+            roomShareFieldEnemies
         );
     }
+
+    internal bool HybridShareFieldEnemies { get; set; } = true;
+    private readonly ConcurrentDictionary<string, bool> _sceneShareFieldEnemies = new();
 
     /// <summary>
     /// The clock for the times of <see cref="ServerEntityData.RecentActions"/>.
@@ -1541,6 +1557,7 @@ internal abstract class ServerManager : IServerManager {
 
         if (isSceneNowEmpty) {
             SharedGeo.OnSceneEmpty(sceneName);
+            _sceneShareFieldEnemies.TryRemove(sceneName, out _);
         }
 
         if (FullSynchronisation) {

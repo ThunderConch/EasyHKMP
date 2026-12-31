@@ -31,7 +31,7 @@ namespace EasyHKMP.HybridCoop.Revive
             gameObject.AddComponent<AwakeningOverlay>();
         }
 
-        internal void Fracture() => _rattle.Fracture();
+        internal void Fracture(bool localHit = false) => _rattle.Fracture(localHit);
         internal void Release() => _rattle.Release();
 
         internal bool Covers(Transform root) =>
@@ -64,11 +64,13 @@ namespace EasyHKMP.HybridCoop.Revive
             SyncPartnerShade(coop, downed);
 
             FallenMask.Sync(ref _local, hero ? hero.transform : null, localDown,
-                localDown ? downed.RemainingHits : 0, localDown ? downed.MaxHitsForCurrentDown : 0);
+                localDown ? downed.RemainingHits : 0, localDown ? downed.MaxHitsForCurrentDown : 0,
+                arriving: localDown && downed.IsReviveArriving);
             // When the partner's escaped Shade is active, the Shade displays the Soul pips above itself.
             FallenMask.Sync(ref _remote, _remotePartnerTransform, _partnerDowned,
                 _partnerDowned && !_partnerShade ? _partnerRemainingHits : 0,
-                _partnerDowned && !_partnerShade ? _partnerMaxHits : 0);
+                _partnerDowned && !_partnerShade ? _partnerMaxHits : 0,
+                arriving: false);
         }
 
         private void SyncPartnerShade(Core.HybridCoopManager coop, DownedController downed)
@@ -147,7 +149,7 @@ namespace EasyHKMP.HybridCoop.Revive
                 {
                     Hkmp.Ui.CoopHud.DelayedWhisper(
                         CoopText.Pick("Subdue the Shade with your nail", "대못으로 그림자를 제압하세요"),
-                        Time.unscaledTime - _partnerDownedAt, 4.5f);
+                        Time.unscaledTime - _partnerDownedAt, 5.5f);
                     return;
                 }
                 if (!_learnedRescue)

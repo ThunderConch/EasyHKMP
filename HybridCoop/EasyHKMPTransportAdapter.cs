@@ -19,14 +19,19 @@ namespace EasyHKMP.HybridCoop;
 
 internal sealed class EasyHKMPTransportAdapter : IHybridTransport {
     private const string AddonName = "HybridCoop";
-    private const string ProtocolVersion = "shade-7";
+    private const string ProtocolVersion = "shade-8";
     private const int MaxPayloadLength = 2048;
 
     private readonly HybridClientAddon _addon;
+    private readonly ServerManager _localServer;
     private ushort? _partnerId;
     internal ClientManager ClientManager { get; }
     internal bool SharesHkmpEnemies { get; private set; }
     internal event Action<ushort> OnPartnerConnected;
+
+    internal void SetLocalServerShareFieldEnemies(bool share) {
+        if (_localServer != null) _localServer.HybridShareFieldEnemies = share;
+    }
 
     internal static bool IsHybridAddon(string name, string version) => name == AddonName && version == ProtocolVersion;
 
@@ -45,6 +50,7 @@ internal sealed class EasyHKMPTransportAdapter : IHybridTransport {
 
     private EasyHKMPTransportAdapter(HkmpGameManager gameManager) {
         ClientManager = gameManager.ClientManager;
+        _localServer = gameManager.ServerManager;
         _addon = new HybridClientAddon(this);
         gameManager.NetClient.ConnectEvent += info => {
             LocalPlayerId = info.PlayerId;
@@ -235,7 +241,16 @@ internal sealed class EasyHKMPTransportAdapter : IHybridTransport {
         }
 
         private void RelayReliable(ushort senderId, ReliableMessageData message) {
-            if (!HybridTransportRelay.ShouldAcceptPacketType(message.Type) || !TryGetPair(senderId, out _, out var partner)) return;
+            if (!HybridTransportRelay.ShouldAcceptPacketType(message.Type) || !TryGetPair(senderId, out var sender, out var partner)) return;
+
+            // Keep server-authoritative HybridShareFieldEnemies synced with Host's BossSettings broadcasts
+            // (also works when hosting via standalone HKMPServer).
+            if (message.Type == (byte)HybridPacketId.BossSettings &&
+                serverManager.IsHostKey(sender.AuthKey) &&
+                message.Payload != null && message.Payload.Length >= 11 &&
+                !(message.Payload[0] == 0xFF && message.Payload[1] == 0xFE)) {
+                serverManager.HybridShareFieldEnemies = message.Payload[10] != 0;
+            }
 
             message.SenderId = senderId;
             _sender.SendCollectionData(AddonPacketId.Reliable, message, partner.Id);

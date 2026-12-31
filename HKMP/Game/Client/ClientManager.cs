@@ -1038,6 +1038,10 @@ internal class ClientManager : IClientManager {
             OnPlayerEnterScene(playerEnterScene);
         }
 
+        if (_fullSynchronisation && OwnBosses.IsHybrid) {
+            _entityManager.CompleteDeferredHybridScan(alreadyInScene.ShareFieldEnemies);
+        }
+
         _roomManager.OnEnterRoom();
 
         if (_fullSynchronisation) {

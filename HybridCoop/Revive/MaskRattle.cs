@@ -9,12 +9,14 @@ internal sealed class MaskRattle : MonoBehaviour {
     private const int Rate = 44100;
     private AudioClip _fallbackTap, _fallbackBreak, _fallbackRise, _fallbackBurst;
 
-    internal void Fracture() {
+    internal void Fracture(bool localHit) {
         var hit = NativeFx.TryGetTakeHitClip();
         var tap = NativeFx.TryGetImpactTapClip();
-        if (hit || tap) {
-            if (hit) NativeFx.PlaySfx(hit, 0.72f, 0.82f);
-            if (tap) NativeFx.PlaySfx(tap, 0.28f, 1.38f);
+        var crack = NativeFx.FindClip("crystal_break_1");
+        if ((hit && !localHit) || tap || crack) {
+            if (hit && !localHit) NativeFx.PlaySfx(hit, 0.45f, 0.82f);
+            if (tap) NativeFx.PlaySfx(tap, 0.18f, 1.38f);
+            if (crack) NativeFx.PlaySfx(crack, 0.29f, 0.92f);
             return;
         }
         _fallbackBreak ??= BreakShell();
@@ -26,6 +28,11 @@ internal sealed class MaskRattle : MonoBehaviour {
         if (heal) {
             NativeFx.PlaySfx(heal, 0.88f, 1f);
             NativeFx.PlaySfx(NativeFx.TryGetNailArtChimeClip(), 0.26f, 1.05f);
+            return;
+        }
+        var chime = NativeFx.TryGetNailArtChimeClip() ?? NativeFx.TryGetFocusChargeClip();
+        if (chime) {
+            NativeFx.PlaySfx(chime, 0.65f, 1.02f);
             return;
         }
         _fallbackBurst ??= Soul(true);
@@ -47,7 +54,7 @@ internal sealed class MaskRattle : MonoBehaviour {
         if (last) {
             var charge = NativeFx.TryGetFocusChargeClip();
             if (charge) {
-                NativeFx.PlaySfx(charge, 0.72f, 1.06f);
+                NativeFx.PlayChargeCue(charge, 0.52f, 1.06f, 0.45f);
             } else {
                 _fallbackRise ??= Soul(false);
                 NativeFx.PlaySfx(_fallbackRise, 0.76f, 1f);

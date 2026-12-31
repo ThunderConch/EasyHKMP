@@ -102,7 +102,9 @@ namespace EasyHKMP.HybridCoop.Core
             }
 
             Transport.OnPartnerDisconnected += OnPartnerDisconnected;
+            CoopInput.UseTapReleaseForCarryKey = true;
             CoopInput.TextInputActiveProvider = IsUiTextInputOrPaused;
+            CoopInput.ExclusivePromptActiveProvider = () => NpcVoteUI?.IsVisible == true;
             On.HeroController.CanQuickMap += OnCanQuickMap;
 
             Modding.Logger.Log("[HybridCoop] All 4 modules initialized successfully.");
@@ -141,6 +143,8 @@ namespace EasyHKMP.HybridCoop.Core
         {
             On.HeroController.CanQuickMap -= OnCanQuickMap;
             CoopInput.TextInputActiveProvider = null;
+            CoopInput.ExclusivePromptActiveProvider = null;
+            CoopInput.UseTapReleaseForCarryKey = false;
             if (Transport != null)
                 Transport.OnPartnerDisconnected -= OnPartnerDisconnected;
 

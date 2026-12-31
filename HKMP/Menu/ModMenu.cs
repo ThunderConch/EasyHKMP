@@ -934,7 +934,7 @@ internal class ModMenu {
                     c,
                     "CoopPreset",
                     CoopText.Pick("Use Co-op Rules", "협동 규칙 적용"),
-                    CoopText.Pick("PvP off, everyone on the map, names and health shown. The rest stays.", "대전을 끄고 지도에 모두 표시하며 이름과 체력을 표시합니다."),
+                    CoopText.Pick("PvP off, everyone on the map, names hidden and partner health allowed. The rest stays.", "대전을 끄고 지도에 모두 표시하며 이름은 숨기고 동료 체력 표시를 허용합니다."),
                     CoopText.Pick("Co-op rules are on", "협동 규칙 적용 완료"),
                     () => ChangeRules(rules => {
                         rules.IsPvpEnabled = false;
