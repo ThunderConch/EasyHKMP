@@ -571,6 +571,18 @@ function Uninstall-Everything {
     if (-not $data) { $data = Join-Path $GamePath 'hollow_knight_Data' }
     $managed = Join-Path $data 'Managed'
     $gameDll = Join-Path $managed 'Assembly-CSharp.dll'
+
+    if (-not (Test-SteamReady $manifest)) {
+        Write-Step 'Steam is updating Hollow Knight. This window then continues by itself.'
+        $waited = 0
+        while (-not (Test-SteamReady $manifest)) {
+            Start-Sleep -Seconds 2
+            $waited += 2
+            if ($waited -eq 20) {
+                Write-Host 'Nothing happens? Open Steam > Downloads and start the update of Hollow Knight there.' -ForegroundColor Yellow
+            }
+        }
+    }
     if (-not (Test-Path -LiteralPath $gameDll)) { throw "This does not look like the Hollow Knight folder: $GamePath" }
 
     $exeName = (Split-Path $data -Leaf) -replace '_Data$', ''

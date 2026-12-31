@@ -496,6 +496,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         _hud.PrepPrompt = null;
         ClosePrepSkinPickerImmediate();
         _series.ResetIfCompletedForNewMatch();
+        _series.ConsumeAwardAnimation();
 
         if (_prepRoom) {
             _prepRoom.SinkAndDestroy();

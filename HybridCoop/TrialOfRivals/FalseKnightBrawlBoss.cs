@@ -146,7 +146,7 @@ internal sealed class FalseKnightBrawlBoss : IBrawlBoss {
         switch (slot) {
             case BossAttackSlot.GroundAttack:
                 PlayAnim("Attack Antic", "Attack", "Slam", "Idle");
-                MaceSlamArcFx.Spawn(pos + new Vector2(_facing * 1.9f, 0.2f), _facing, 0.24f, _refBody, PlaySlamSfx);
+                MaceSlamArcFx.Spawn(pos + new Vector2(_facing * 1.9f, 0.2f), _facing, 0.24f, _refBody, PlaySlamSfx, shakeCamera: true);
                 BrawlBossCommon.SharedRemoteStrikeZone.Spawn(
                     _host, new Vector2(_facing * 1.9f, 0.2f), new Vector2(3.6f, 2.6f),
                     duration: 0.46f, windupDelay: 0.24f,
@@ -156,7 +156,7 @@ internal sealed class FalseKnightBrawlBoss : IBrawlBoss {
             case BossAttackSlot.AirAttack:
                 PlayAnim("Jump Attack Hit 1", "Fall", "Slam", "Idle");
                 float landY = BrawlBossCommon.SampleFloorY(pos.x, pos.y);
-                MaceSlamArcFx.Spawn(new Vector2(pos.x + _facing * 0.8f, landY + 0.3f), _facing, 0.26f, _refBody, PlaySlamSfx);
+                MaceSlamArcFx.Spawn(new Vector2(pos.x + _facing * 0.8f, landY + 0.3f), _facing, 0.26f, _refBody, PlaySlamSfx, shakeCamera: true);
                 BrawlBossCommon.SharedRemoteStrikeZone.Spawn(
                     _host, new Vector2(0f, -0.25f), new Vector2(4.8f, 2.1f),
                     duration: 0.56f, windupDelay: 0.22f,
@@ -164,13 +164,18 @@ internal sealed class FalseKnightBrawlBoss : IBrawlBoss {
                 break;
 
             case BossAttackSlot.GroundSpell:
-                PlayAnim("Attack", "Slam", "Idle");
-                PlaySlamSfx();
-                BrawlBossCommon.ShakeCamera("AverageShake");
+                PlayAnim("Attack Antic", "Slam", "Idle");
                 float waveY = BrawlBossCommon.SampleFloorY(pos.x, pos.y);
                 FalseKnightShockwaveProjectile.Spawn(
-                    new Vector2(pos.x + _facing * 1.4f, waveY), _facing, _refBody,
-                    harmLocalHero: true, onHitHero: p => _onRemoteAttackHitLocal?.Invoke(2, p));
+                    new Vector2(pos.x + _facing * 1.4f, waveY), _facing, delay: 0.20f, _refBody,
+                    harmLocalHero: true,
+                    onLaunch: () => {
+                        if (!IsActive) return;
+                        PlayAnim("Attack", "Slam", "Idle");
+                        PlaySlamSfx();
+                        BrawlBossCommon.ShakeCamera("AverageShake");
+                    },
+                    onHitHero: p => _onRemoteAttackHitLocal?.Invoke(2, p));
                 break;
 
             case BossAttackSlot.AirSpell:
@@ -243,9 +248,11 @@ internal sealed class FalseKnightBrawlBoss : IBrawlBoss {
                 } else if (_activeAction == BossAttackSlot.AirAttack) {
                     if (_actionTimer < 0.14f) {
                         BrawlBossCommon.SetVelocity(body, Vector2.zero);
+                    } else if (_actionImpactFired) {
+                        BrawlBossCommon.SetVelocity(body, new Vector2(0f, Min(0f, BrawlBossCommon.GetVelocity(body).y)));
                     } else {
                         BrawlBossCommon.SetVelocity(body, new Vector2(_actionFacing * 6.5f, -24.0f));
-                        if (!_actionImpactFired && (hero.cState.onGround || _actionTimer >= 0.42f)) {
+                        if (hero.cState.onGround || _actionTimer >= 0.42f) {
                             _actionImpactFired = true;
                             PlayAnim("Land", "Slam", "Idle");
                             PlaySlamSfx();
@@ -263,8 +270,8 @@ internal sealed class FalseKnightBrawlBoss : IBrawlBoss {
                         BrawlBossCommon.ShakeCamera("AverageShake");
                         float waveY = BrawlBossCommon.SampleFloorY(_host.position.x, _host.position.y);
                         FalseKnightShockwaveProjectile.Spawn(
-                            new Vector2(_host.position.x + _actionFacing * 1.4f, waveY), _actionFacing, _refBody,
-                            harmLocalHero: false, onHitHero: null);
+                            new Vector2(_host.position.x + _actionFacing * 1.4f, waveY), _actionFacing, delay: 0f, _refBody,
+                            harmLocalHero: false, onLaunch: null, onHitHero: null);
                     }
                 } else if (_activeAction == BossAttackSlot.Backstep) {
                     BrawlBossCommon.SetVelocity(body, new Vector2(_actionFacing * 11.5f, BrawlBossCommon.GetVelocity(body).y));
@@ -308,7 +315,7 @@ internal sealed class FalseKnightBrawlBoss : IBrawlBoss {
                 _actionFacing = _facing;
                 _actionImpactFired = false;
                 PlayAnim("Attack Antic", "Idle");
-                MaceSlamArcFx.Spawn(origin + new Vector2(_facing * 1.9f, 0.2f), _facing, 0.24f, _refBody, null);
+                MaceSlamArcFx.Spawn(origin + new Vector2(_facing * 1.9f, 0.2f), _facing, 0.24f, _refBody, null, shakeCamera: false);
                 _onLocalAction?.Invoke(BossAttackSlot.GroundAttack, origin, _facing);
                 return;
             }
@@ -321,7 +328,7 @@ internal sealed class FalseKnightBrawlBoss : IBrawlBoss {
                 _actionImpactFired = false;
                 PlayAnim("Jump Attack Up", "Jump Attack Hit 1", "Fall", "Idle");
                 float landY = BrawlBossCommon.SampleFloorY(origin.x, origin.y);
-                MaceSlamArcFx.Spawn(new Vector2(origin.x + _facing * 0.8f, landY + 0.3f), _facing, 0.26f, _refBody, null);
+                MaceSlamArcFx.Spawn(new Vector2(origin.x + _facing * 0.8f, landY + 0.3f), _facing, 0.26f, _refBody, null, shakeCamera: false);
                 _onLocalAction?.Invoke(BossAttackSlot.AirAttack, origin, _facing);
                 return;
             }
@@ -458,6 +465,7 @@ internal sealed class FalseKnightBrawlBoss : IBrawlBoss {
         private float _triggerAt;
         private float _endAt;
         private bool _triggered;
+        private bool _shakeCamera;
         private Action _onTrigger;
 
         internal static void ClearAll() {
@@ -467,7 +475,7 @@ internal sealed class FalseKnightBrawlBoss : IBrawlBoss {
             Active.Clear();
         }
 
-        internal static void Spawn(Vector2 pos, float facing, float delay, Renderer refBody, Action onTrigger) {
+        internal static void Spawn(Vector2 pos, float facing, float delay, Renderer refBody, Action onTrigger, bool shakeCamera) {
             var go = new GameObject("TrialOfRivals MaceSlamFx");
             go.transform.position = new Vector3(pos.x, pos.y, 0f);
             var fx = go.AddComponent<MaceSlamArcFx>();
@@ -476,6 +484,7 @@ internal sealed class FalseKnightBrawlBoss : IBrawlBoss {
             fx._triggerAt = Time.time + Max(0f, delay);
             fx._endAt = fx._triggerAt + 0.34f;
             fx._onTrigger = onTrigger;
+            fx._shakeCamera = shakeCamera;
             if (refBody) fx._flare = new SoulFlare(go, refBody);
         }
 
@@ -489,7 +498,7 @@ internal sealed class FalseKnightBrawlBoss : IBrawlBoss {
             if (!_triggered) {
                 _triggered = true;
                 _onTrigger?.Invoke();
-                BrawlBossCommon.ShakeCamera("AverageShake");
+                if (_shakeCamera) BrawlBossCommon.ShakeCamera("AverageShake");
             }
             float t = Clamp01((now - _triggerAt) / 0.34f);
             _flare?.DrawMaceSlamArc(Vector3.zero, _facing, t);
@@ -507,9 +516,11 @@ internal sealed class FalseKnightBrawlBoss : IBrawlBoss {
         private const float Lifetime = 1.30f;
 
         private float _facing;
-        private float _spawnTime;
+        private float _startAt;
+        private bool _launched;
         private bool _harmLocalHero;
         private bool _hitOnce;
+        private Action _onLaunch;
         private Action<Vector2> _onHitHero;
         private SoulFlare _flare;
 
@@ -520,22 +531,29 @@ internal sealed class FalseKnightBrawlBoss : IBrawlBoss {
             Active.Clear();
         }
 
-        internal static void Spawn(Vector2 floorPos, float facing, Renderer refBody,
-            bool harmLocalHero, Action<Vector2> onHitHero) {
+        internal static void Spawn(Vector2 floorPos, float facing, float delay, Renderer refBody,
+            bool harmLocalHero, Action onLaunch, Action<Vector2> onHitHero) {
             var go = new GameObject("TrialOfRivals FalseKnightShockwave");
             go.transform.position = new Vector3(floorPos.x, floorPos.y, 0f);
             var proj = go.AddComponent<FalseKnightShockwaveProjectile>();
             Active.Add(proj);
             proj._facing = facing >= 0f ? 1f : -1f;
-            proj._spawnTime = Time.time;
+            proj._startAt = Time.time + Max(0f, delay);
             proj._harmLocalHero = harmLocalHero;
+            proj._onLaunch = onLaunch;
             proj._onHitHero = onHitHero;
             if (refBody) proj._flare = new SoulFlare(go, refBody);
         }
 
         private void Update() {
+            float now = Time.time;
+            if (now < _startAt) return;
+            if (!_launched) {
+                _launched = true;
+                _onLaunch?.Invoke();
+            }
             float dt = Time.deltaTime;
-            if (Time.time - _spawnTime >= Lifetime) {
+            if (now - _startAt >= Lifetime) {
                 Destroy(gameObject);
                 return;
             }

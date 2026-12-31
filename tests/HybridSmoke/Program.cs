@@ -440,6 +440,16 @@ Gameplay.Run(Check);
     series.SetTarget(2);
     Check(series.WinsTarget == 2 && series.HostWins == 0 && series.GuestWins == 0 && !series.IsSeriesComplete,
         "series state: toggling WinsTarget immediately resets current series scores");
+    // P1-1 regression checks: mid-animation 2->3 toggle clears PendingAwardAnimation; fast Ready consumes award
+    series.RecordRoundWin(hostWon: true);
+    Check(series.PendingAwardAnimation, "series state: 1-0 arms PendingAwardAnimation");
+    series.SetTarget(3);
+    Check(series.WinsTarget == 3 && !series.PendingAwardAnimation && series.HostWins == 0,
+        "series state: mid-animation 2->3 toggle clears PendingAwardAnimation and prevents ghost ignition");
+    series.RecordRoundWin(hostWon: false);
+    series.ConsumeAwardAnimation();
+    Check(!series.PendingAwardAnimation && series.GuestWins == 1,
+        "series state: fast Ready ConsumeAwardAnimation prevents stale replay on MatchAbort");
 
     // ---- Phase 2: 3-Boss Roster Bitmask Pick & 40% Leaky Bucket Specs (136 / 200 / 147) ----
     Check(seriesCfg.PickRandomEnabledBoss(0) == EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind.Hornet &&

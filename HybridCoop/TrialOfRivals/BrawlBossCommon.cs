@@ -148,7 +148,9 @@ internal static class BrawlBossCommon {
     }
 
     internal static float SampleFloorY(float x, float fallbackY) {
-        var hit = Physics2D.Raycast(new Vector2(x, fallbackY + 4.5f), Vector2.down, 18f, TerrainMask);
+        // Use a modest +0.8f start offset so high jumps (False Knight leap / Grimm double jump) never
+        // start inside or above the Colosseum pit ceiling collider, with 22u downward reach to the pit floor.
+        var hit = Physics2D.Raycast(new Vector2(x, fallbackY + 0.8f), Vector2.down, 22f, TerrainMask);
         return hit.collider ? hit.point.y : fallbackY;
     }
 
@@ -156,8 +158,9 @@ internal static class BrawlBossCommon {
         float dist = Abs(deltaX);
         if (dist < 0.05f) return origin;
         Vector2 dir = deltaX >= 0f ? Vector2.right : Vector2.left;
-        var hit = Physics2D.Raycast(origin + Vector2.up * 0.2f, dir, dist + margin, TerrainMask);
-        float allowed = hit.collider ? Max(0f, hit.distance - margin) : dist;
+        float boxWidth = Max(0.75f, margin);
+        var hit = Physics2D.BoxCast(origin, new Vector2(boxWidth, 1.25f), 0f, dir, dist + 0.15f, TerrainMask);
+        float allowed = hit.collider ? Max(0f, hit.distance - 0.15f) : dist;
         return new Vector2(origin.x + dir.x * allowed, origin.y);
     }
 

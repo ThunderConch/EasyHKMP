@@ -150,6 +150,9 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
         if (_series == null || !_series.IsSeriesComplete) {
             ClearChampionHalo();
         }
+        if (_awardAnimating && (_series == null || _series.WinsTarget == 0 || !_series.PendingAwardAnimation)) {
+            StopAwardAnimation();
+        }
         if (_series != null && _series.PendingAwardAnimation && _series.WinsTarget > 0 && !_awardAnimating) {
             StartSeriesAwardAnimation();
         }
@@ -400,9 +403,13 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
     private IEnumerator PlaySeriesAwardRoutine(bool hostWon) {
         // Wait for prep room to finish rising into view so the pillar sockets are at final height.
         while (!_sinking && _riseElapsed < RiseDuration) {
+            if (_series == null || _series.WinsTarget == 0 || !_series.PendingAwardAnimation) {
+                StopAwardAnimation();
+                yield break;
+            }
             yield return null;
         }
-        if (_sinking || _series == null || _series.WinsTarget == 0) {
+        if (_sinking || _series == null || _series.WinsTarget == 0 || !_series.PendingAwardAnimation) {
             StopAwardAnimation();
             yield break;
         }
@@ -426,7 +433,7 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
         const float flightDuration = 0.56f;
         float t = 0f;
         while (t < flightDuration) {
-            if (_sinking || _series == null || _series.WinsTarget == 0) {
+            if (_sinking || _series == null || _series.WinsTarget == 0 || !_series.PendingAwardAnimation) {
                 StopAwardAnimation();
                 yield break;
             }

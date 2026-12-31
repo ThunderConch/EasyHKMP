@@ -24,14 +24,15 @@ SCRIPT=${BASH_SOURCE[0]:-}
 
 if [ -t 1 ]; then CYAN=$'\e[36m' GREEN=$'\e[32m' RED=$'\e[31m' YELLOW=$'\e[33m' PLAIN=$'\e[0m'; else CYAN='' GREEN='' RED='' YELLOW='' PLAIN=''; fi
 
+FAIL_PREFIX='Not installed'
 step() { printf '\n%s> %s%s\n' "$CYAN" "$1" "$PLAIN"; }
 hint() { printf '%s%s%s\n' "$YELLOW" "$1" "$PLAIN"; }
-fail() { printf '\n%sNot installed: %s%s\n' "$RED" "$1" "$PLAIN" >&2; exit 1; }
+fail() { printf '\n%s%s: %s%s\n' "$RED" "$FAIL_PREFIX" "$1" "$PLAIN" >&2; exit 1; }
 has() { command -v "$1" > /dev/null 2>&1; }
 sha256() { shasum -a 256 < "$1" | awk '{print $1}'; }
 
 permission_fail() {
-    printf '\n%sNot installed: macOS did not let Terminal change files inside Hollow Knight.%s\n' "$RED" "$PLAIN" >&2
+    printf '\n%s%s: macOS did not let Terminal change files inside Hollow Knight.%s\n' "$RED" "$FAIL_PREFIX" "$PLAIN" >&2
     printf '\nTo allow it:\n' >&2
     printf '  1. Open System Settings (Apple menu in the top left).\n' >&2
     printf '  2. Click Privacy & Security, then App Management.\n' >&2
@@ -582,7 +583,8 @@ finish() {
 }
 
 uninstall_all() {
-    local cand restored=0 hkmp_dir="$MANAGED/Mods/HKMP" disabled_dir="$MANAGED/Mods/Disabled" d found_disabled=0
+    local cand restored=0 hkmp_dir="$MANAGED/Mods/HKMP" disabled_dir="$MANAGED/Mods/Disabled" d f is_hkmp_dir found_disabled=0
+    FAIL_PREFIX='Uninstall failed'
     check_writable
     if game_running; then
         step 'Please close Hollow Knight. The installer then continues by itself.'
@@ -623,12 +625,21 @@ uninstall_all() {
     if [ -d "$disabled_dir" ]; then
         for d in "$disabled_dir"/*; do
             [ -d "$d" ] || continue
+            is_hkmp_dir=0
             case ${d##*/} in
-                *HKMP* | *hkmp*)
-                    [ "$found_disabled" = 1 ] || hint '이전 설치 시 Mods/Disabled로 이동된 기존 HKMP 사본을 순정 유지를 위해 비활성 상태로 보존했습니다:'
-                    found_disabled=1
-                    echo "  - $d" ;;
+                *HKMP* | *hkmp*) is_hkmp_dir=1 ;;
             esac
+            if [ "$is_hkmp_dir" = 0 ]; then
+                for f in "$d"/*.dll; do
+                    [ -f "$f" ] || continue
+                    if is_hkmp "$f"; then is_hkmp_dir=1; break; fi
+                done
+            fi
+            if [ "$is_hkmp_dir" = 1 ]; then
+                [ "$found_disabled" = 1 ] || hint '이전 설치 시 Mods/Disabled로 이동된 기존 HKMP 사본을 순정 유지를 위해 비활성 상태로 보존했습니다:'
+                found_disabled=1
+                echo "  - $d"
+            fi
         done
     fi
 
