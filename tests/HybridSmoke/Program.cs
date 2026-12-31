@@ -395,6 +395,92 @@ Gameplay.Run(Check);
     var jarClips3 = new string?[] { null, null };
     Check(CollectorGlassPolicy.SelectBreakClipIndex(jarClips3.Length, i => jarClips3[i]) == -1,
         "collector glass: returns -1 when all clips are null");
+
+    // ---- Phase 2: TrialSeriesState (∞ / First-to-2 / First-to-3) ----
+    var seriesCfg = new EasyHKMP.HybridCoop.TrialOfRivals.TrialMatchConfig();
+    ulong threeBossMask =
+        EasyHKMP.HybridCoop.TrialOfRivals.TrialMatchConfig.BitFor(EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind.Hornet) |
+        EasyHKMP.HybridCoop.TrialOfRivals.TrialMatchConfig.BitFor(EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind.FalseKnight) |
+        EasyHKMP.HybridCoop.TrialOfRivals.TrialMatchConfig.BitFor(EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind.Grimm);
+    seriesCfg.Reset(threeBossMask);
+    Check(seriesCfg.WinsTarget == 0, "series config: defaults to WinsTarget 0 (infinite free rematch)");
+    seriesCfg.ApplyToggle(EasyHKMP.HybridCoop.TrialOfRivals.TrialConfigTarget.WinsTarget, 0, threeBossMask);
+    Check(seriesCfg.WinsTarget == 2, "series config: cycles 0 -> 2 (First-to-2 / Bo3)");
+    seriesCfg.ApplyToggle(EasyHKMP.HybridCoop.TrialOfRivals.TrialConfigTarget.WinsTarget, 0, threeBossMask);
+    Check(seriesCfg.WinsTarget == 3, "series config: cycles 2 -> 3 (First-to-3 / Bo5)");
+    seriesCfg.ApplyToggle(EasyHKMP.HybridCoop.TrialOfRivals.TrialConfigTarget.WinsTarget, 0, threeBossMask);
+    Check(seriesCfg.WinsTarget == 0, "series config: cycles 3 -> 0 (infinite)");
+
+    var series = new EasyHKMP.HybridCoop.TrialOfRivals.TrialSeriesState();
+    series.SetTarget(0);
+    Check(!series.RecordRoundWin(hostWon: true) && !series.IsSeriesComplete && !series.PendingAwardAnimation && series.HostWins == 0,
+        "series state: infinite mode never lights sockets or completes set");
+
+    series.SetTarget(2);
+    Check(!series.RecordRoundWin(hostWon: true) && series.HostWins == 1 && series.GuestWins == 0 &&
+          series.IsHostMatchPoint && !series.IsGuestMatchPoint && series.PendingAwardAnimation,
+        "series state: Bo3 1-0 triggers Host match point and pending award animation");
+    series.ConsumeAwardAnimation();
+    Check(!series.PendingAwardAnimation, "series state: ConsumeAwardAnimation clears pending flag");
+    Check(series.RecordRoundWin(hostWon: true) && series.IsSeriesComplete && series.IsHostChampion &&
+          !series.IsHostMatchPoint && series.HostWins == 2,
+        "series state: Bo3 2-0 completes set and crowns Host champion");
+    Check(series.ResetIfCompletedForNewMatch() && series.HostWins == 0 && series.GuestWins == 0 && !series.IsSeriesComplete,
+        "series state: ResetIfCompletedForNewMatch clears completed sockets on next Ready match start");
+
+    series.SetTarget(3);
+    series.RecordRoundWin(hostWon: true);
+    series.RecordRoundWin(hostWon: false);
+    series.RecordRoundWin(hostWon: true);
+    series.RecordRoundWin(hostWon: false);
+    Check(series.HostWins == 2 && series.GuestWins == 2 && series.IsHostMatchPoint && series.IsGuestMatchPoint && !series.IsSeriesComplete,
+        "series state: Bo5 2-2 triggers dual match point");
+    Check(series.RecordRoundWin(hostWon: false) && series.IsSeriesComplete && series.IsGuestChampion && series.GuestWins == 3,
+        "series state: Bo5 2-3 crowns Guest champion");
+    series.SetTarget(2);
+    Check(series.WinsTarget == 2 && series.HostWins == 0 && series.GuestWins == 0 && !series.IsSeriesComplete,
+        "series state: toggling WinsTarget immediately resets current series scores");
+
+    // ---- Phase 2: 3-Boss Roster Bitmask Pick & 40% Leaky Bucket Specs (136 / 200 / 147) ----
+    Check(seriesCfg.PickRandomEnabledBoss(0) == EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind.Hornet &&
+          seriesCfg.PickRandomEnabledBoss(1) == EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind.FalseKnight &&
+          seriesCfg.PickRandomEnabledBoss(2) == EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind.Grimm,
+        "phase 2 roster: bitmask deterministically picks Hornet, FalseKnight, and Grimm");
+    int hornetHp = EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossSpecs.ComputeArmorHp(EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind.Hornet, 21);
+    int fkHp = EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossSpecs.ComputeArmorHp(EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind.FalseKnight, 21);
+    int grimmHp = EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossSpecs.ComputeArmorHp(EasyHKMP.HybridCoop.TrialOfRivals.BrawlBossKind.Grimm, 21);
+    Check(hornetHp == 136 && fkHp == 200 && grimmHp == 147,
+        "phase 2 specs: Pure Nail 21 armor HP equals Hornet=136, FalseKnight=200, Grimm=147");
+
+    var fkBucket = new EasyHKMP.HybridCoop.TrialOfRivals.TrialArmorBucket();
+    fkBucket.Reset(fkHp);
+    int fkBurst = fkBucket.ApplyDamage(30, 0f) + fkBucket.ApplyDamage(30, 0.06f) + fkBucket.ApplyDamage(30, 0.12f) + fkBucket.ApplyDamage(30, 0.18f);
+    Check(fkBurst == 80 && fkBucket.CurrentHp == 120,
+        "phase 2 bucket: False Knight 200 HP caps 120-dmg burst at exact 40% (80 dmg)");
+
+    var grimmBucket = new EasyHKMP.HybridCoop.TrialOfRivals.TrialArmorBucket();
+    grimmBucket.Reset(grimmHp);
+    int grimmBurst = grimmBucket.ApplyDamage(30, 0f) + grimmBucket.ApplyDamage(30, 0.06f) + grimmBucket.ApplyDamage(30, 0.12f) + grimmBucket.ApplyDamage(30, 0.18f);
+    Check(grimmBurst == 58 && grimmBucket.CurrentHp == 89,
+        "phase 2 bucket: Grimm 147 HP caps 120-dmg burst at exact 40% (58 dmg)");
+
+    // ---- Phase 2: Prep Room Horizontal Non-Overlap Layout (Mirror, Bench, 3 Rules, 1/3/6/7/12 Bosses, Ready, Exit, Pillars) ----
+    foreach (int bossCount in new[] { 1, 3, 6, 7, 12 }) {
+        var lay = EasyHKMP.HybridCoop.TrialOfRivals.TrialPrepLayout.Compute(bossCount);
+        var xs = lay.GetOrderedInteractiveXs();
+        bool ascending = true;
+        float minGap = float.MaxValue;
+        for (int i = 1; i < xs.Length; i++) {
+            float gap = xs[i] - xs[i - 1];
+            if (gap < minGap) minGap = gap;
+            if (gap <= EasyHKMP.HybridCoop.TrialOfRivals.TrialPrepLayout.TabletColliderWidth + 0.25f) ascending = false;
+        }
+        bool pillarsFrame = lay.HostPillarX < lay.MirrorX - 1.2f && lay.GuestPillarX > lay.ExitX + 1.2f;
+        bool mirrorBenchClear = (lay.BenchX - lay.MirrorX) >= 1.95f;
+        bool dialMatches = lay.UseDial == (bossCount > 6);
+        Check(ascending && pillarsFrame && mirrorBenchClear && dialMatches && xs[0] >= -12.0f && xs[^1] <= 11.0f,
+            $"prep layout ({bossCount} bosses): strictly ordered, zero overlap (minGap={minGap:F2}), pillars frame arena");
+    }
 }
 
 static void Check(bool condition, string name) {

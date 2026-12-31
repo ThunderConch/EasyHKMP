@@ -9,25 +9,33 @@ using static UnityEngine.Mathf;
 namespace EasyHKMP.HybridCoop.TrialOfRivals;
 
 // Hall-of-Gods / Colosseum diegetic prep room (zero text UI):
-//   [Exit]  [◆◆◆]  [🏺🏺]  [Bench]     ◀  [Hornet] [False Knight] ...  ▶     [Ready Statue]
+//  [Host Pillar]  [Mirror] [Bench]  [◆◆◆] [🏺🏺] [○○○]   ◀ [Hornet][FalseKnight][Grimm] ▶   [Ready] [Exit]  [Guest Pillar]
 // Every tablet/statue lever responds to Nail attacks ONLY (AttackTypes.Nail / NailBeam)
 // so area-of-effect spells never accidentally flip adjacent levers.
 internal sealed class TrialPrepRoom : MonoBehaviour {
     private const int EnemiesLayer = 11;
-    private const int SlotsPerPage = 6;
+    private const int SlotsPerPage = TrialPrepLayout.SlotsPerPage;
     private const float RiseDuration = 0.45f;
     private const float SinkDuration = 0.45f;
     private const float SinkDepth = 2.6f;
-    private const float BenchInteractRadius = 1.65f;
+    private const float BenchInteractRadius = 1.05f;
+    private const float MirrorInteractRadius = 1.05f;
 
     private Renderer _refBody;
     private Vector3 _baseCenter;
+    private bool _localIsHost;
     private Action<TrialConfigTarget, byte> _onToggleRequest;
     private Action _onReadyToggle;
     private Action _onExitStrike;
-    private Action _onBenchCharmsChanged;
+    private Action _onPrepInterrupted;
+    private Func<bool> _onOpenSkinPicker;
+    private Func<bool> _isSkinPickerOpen;
+    private Func<bool, Transform> _resolvePlayerTransform;
+    private Action _onChampionCheer;
 
     private TrialMatchConfig _config;
+    private TrialSeriesState _series;
+    private TrialPrepLayout _layout;
     private bool _localReady;
     private bool _remoteReady;
     private int _currentPage;
@@ -36,16 +44,33 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
     private bool _sinking;
     private float _riseElapsed;
 
-    // Temporary prep bench state (allows native charm UI & Overcharming in the arena)
+    // Temporary prep bench & skin mirror state
     private GameObject _benchGo;
     private SoulFlare _benchFlare;
+    private GameObject _mirrorGo;
+    private SoulFlare _mirrorFlare;
     private bool _seatedOnBench;
     private int _benchCharmHash;
-    private float _nextBenchToggleAt;
+    private float _nextStationInteractAt;
+
+    // Series Victory Pillars + Award Ribbon + Champion Crown Halo
+    private GameObject _hostPillarGo;
+    private SoulFlare _hostPillarFlare;
+    private GameObject _guestPillarGo;
+    private SoulFlare _guestPillarFlare;
+    private GameObject _awardRibbonGo;
+    private SoulFlare _awardRibbonFlare;
+    private Coroutine _awardCoroutine;
+    private bool _awardAnimating;
+    private bool _awardWinnerIsHost;
+    private GameObject _championHaloGo;
+    private SoulFlare _championHaloFlare;
+    private Transform _championTarget;
 
     private TabletNode _exitTablet;
     private TabletNode _stocksTablet;
     private TabletNode _jarTablet;
+    private TabletNode _seriesTablet;
     private TabletNode _readyStatue;
     private TabletNode _prevPageLever;
     private TabletNode _nextPageLever;
@@ -58,11 +83,17 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
     internal static TrialPrepRoom Spawn(
         Vector3 arenaCenterFloor,
         Renderer refBody,
+        bool localIsHost,
         TrialMatchConfig initialConfig,
+        TrialSeriesState seriesState,
         Action<TrialConfigTarget, byte> onToggleRequest,
         Action onReadyToggle,
         Action onExitStrike,
-        Action onBenchCharmsChanged) {
+        Action onPrepInterrupted,
+        Func<bool> onOpenSkinPicker,
+        Func<bool> isSkinPickerOpen,
+        Func<bool, Transform> resolvePlayerTransform,
+        Action onChampionCheer) {
         if (!refBody) return null;
         var go = new GameObject("TrialOfRivals PrepRoom");
         go.transform.position = arenaCenterFloor - Vector3.up * SinkDepth;
@@ -70,14 +101,24 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
         var room = go.AddComponent<TrialPrepRoom>();
         room._baseCenter = arenaCenterFloor;
         room._refBody = refBody;
+        room._localIsHost = localIsHost;
         room._config = initialConfig;
+        room._series = seriesState;
         room._onToggleRequest = onToggleRequest;
         room._onReadyToggle = onReadyToggle;
         room._onExitStrike = onExitStrike;
-        room._onBenchCharmsChanged = onBenchCharmsChanged;
+        room._onPrepInterrupted = onPrepInterrupted;
+        room._onOpenSkinPicker = onOpenSkinPicker;
+        room._isSkinPickerOpen = isSkinPickerOpen;
+        room._resolvePlayerTransform = resolvePlayerTransform;
+        room._onChampionCheer = onChampionCheer;
         room.BuildNodes();
         NativeFx.SpawnVoidBurst(arenaCenterFloor, 1.15f, 0.8f);
         NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.42f, 0.82f);
+
+        if (seriesState != null && seriesState.PendingAwardAnimation && seriesState.WinsTarget > 0) {
+            room.StartSeriesAwardAnimation();
+        }
         return room;
     }
 
@@ -99,11 +140,18 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
         return room;
     }
 
-    internal void SyncConfig(TrialMatchConfig config, bool playClack) {
+    internal void SyncConfig(TrialMatchConfig config, TrialSeriesState series, bool playClack) {
         _config = config;
+        _series = series;
         if (playClack) {
             NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.48f, 1.72f);
             NativeFx.PlayBeaconChime(false);
+        }
+        if (_series == null || !_series.IsSeriesComplete) {
+            ClearChampionHalo();
+        }
+        if (_series != null && _series.PendingAwardAnimation && _series.WinsTarget > 0 && !_awardAnimating) {
+            StartSeriesAwardAnimation();
         }
         RefreshAllTargets();
     }
@@ -133,13 +181,15 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
             EventRegister.SendEvent("UPDATE BLUE HEALTH");
             int afterHash = ComputeCharmHash();
             if (afterHash != _benchCharmHash) {
-                _onBenchCharmsChanged?.Invoke();
+                _onPrepInterrupted?.Invoke();
             }
         }
     }
 
     internal void SinkAndDestroy() {
         StandUpFromBench();
+        StopAwardAnimation();
+        ClearChampionHalo();
         if (_sinking) return;
         _sinking = true;
         NativeFx.SpawnFocusBurst(_baseCenter + Vector3.up * 1.2f, 1.45f, 1.0f);
@@ -163,64 +213,75 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
 
     private void BuildNodes() {
         var entries = BrawlBossRegistry.All;
-        int visibleSlots = Clamp(entries.Count, 1, SlotsPerPage);
+        _layout = TrialPrepLayout.Compute(entries.Count);
         _pageCount = Max(1, (entries.Count + SlotsPerPage - 1) / SlotsPerPage);
-        bool useDial = entries.Count > SlotsPerPage;
 
-        // Keep every rule tablet and the Exit tablet well inside the arena's safe inner flat floor:
-        //   [◆◆◆]  [🏺🏺]  [Bench]     ◀ [Boss Pool...] ▶     [Ready Statue]   [Exit]
-        // Placing Exit outside the Ready Statue on the right keeps it far from the left TransitionPoint gate.
-        _stocksTablet = CreateTabletNode("Rule_Stocks", new Vector3(-7.6f, 0f, 0f), () => {
+        // Left & Right Series Victory Pillars (Pantheon-style Filling Soul Vessels).
+        _hostPillarGo = new GameObject("Pillar_Host");
+        _hostPillarGo.transform.SetParent(transform, false);
+        _hostPillarGo.transform.localPosition = new Vector3(_layout.HostPillarX, 0f, 0.08f);
+        _hostPillarFlare = new SoulFlare(_hostPillarGo, _refBody);
+
+        _guestPillarGo = new GameObject("Pillar_Guest");
+        _guestPillarGo.transform.SetParent(transform, false);
+        _guestPillarGo.transform.localPosition = new Vector3(_layout.GuestPillarX, 0f, 0.08f);
+        _guestPillarFlare = new SoulFlare(_guestPillarGo, _refBody);
+
+        // Skin Mirror Statue + Prep Bench (non-hittable Up-interact stations).
+        _mirrorGo = new GameObject("Prep_SkinMirror");
+        _mirrorGo.transform.SetParent(transform, false);
+        _mirrorGo.transform.localPosition = new Vector3(_layout.MirrorX, 0f, 0f);
+        _mirrorFlare = new SoulFlare(_mirrorGo, _refBody);
+
+        _benchGo = new GameObject("Prep_Bench");
+        _benchGo.transform.SetParent(transform, false);
+        _benchGo.transform.localPosition = new Vector3(_layout.BenchX, 0f, 0f);
+        _benchFlare = new SoulFlare(_benchGo, _refBody);
+
+        // Rule Tablets: Stocks (3/5), Jar Frequency (1/2/3), Series WinsTarget (∞ / 2 / 3).
+        _stocksTablet = CreateTabletNode("Rule_Stocks", new Vector3(_layout.StocksX, 0f, 0f), () => {
             _stocksTablet.HitFlash = 1f;
             _onToggleRequest?.Invoke(TrialConfigTarget.Stocks, 0);
         });
-        _jarTablet = CreateTabletNode("Rule_JarFreq", new Vector3(-5.6f, 0f, 0f), () => {
+        _jarTablet = CreateTabletNode("Rule_JarFreq", new Vector3(_layout.JarX, 0f, 0f), () => {
             _jarTablet.HitFlash = 1f;
             _onToggleRequest?.Invoke(TrialConfigTarget.JarFrequency, 0);
         });
+        _seriesTablet = CreateTabletNode("Rule_Series", new Vector3(_layout.SeriesX, 0f, 0f), () => {
+            _seriesTablet.HitFlash = 1f;
+            _onToggleRequest?.Invoke(TrialConfigTarget.WinsTarget, 0);
+        });
 
-        // Temporary Prep Bench (non-hittable; sit/stand via Up key to open native Charm UI).
-        _benchGo = new GameObject("Prep_Bench");
-        _benchGo.transform.SetParent(transform, false);
-        _benchGo.transform.localPosition = new Vector3(-3.4f, 0f, 0f);
-        _benchFlare = new SoulFlare(_benchGo, _refBody);
-
-        // Center-Right: Boss Pool Zone (slot-based, auto-scales to 6-slot rotating stone dial when > 6)
-        float slotSpacing = useDial ? 1.65f : 1.85f;
-        float poolCenterX = useDial ? 3.8f : 1.6f;
-        float startX = poolCenterX - (visibleSlots - 1) * slotSpacing * 0.5f;
-
-        for (int i = 0; i < visibleSlots; i++) {
+        // Boss Pool Slots (data-driven, auto-scales to 6-slot rotating stone dial when > 6)
+        for (int i = 0; i < _layout.BossSlotXs.Length; i++) {
             int slotIndex = i;
-            var slotPos = new Vector3(startX + i * slotSpacing, 0f, 0f);
+            var slotPos = new Vector3(_layout.BossSlotXs[i], 0f, 0f);
             var slot = CreateBossSlotNode(slotIndex, slotPos);
             _bossSlots.Add(slot);
         }
 
-        if (useDial) {
-            float halfSpan = (visibleSlots - 1) * slotSpacing * 0.5f + slotSpacing;
-            _prevPageLever = CreateTabletNode("Dial_Prev", new Vector3(poolCenterX - halfSpan, 0f, 0f), () => {
+        if (_layout.UseDial) {
+            _prevPageLever = CreateTabletNode("Dial_Prev", new Vector3(_layout.PrevLeverX, 0f, 0f), () => {
                 _prevPageLever.HitFlash = 1f;
                 StartDialFlip(-1);
             });
-            _nextPageLever = CreateTabletNode("Dial_Next", new Vector3(poolCenterX + halfSpan, 0f, 0f), () => {
+            _nextPageLever = CreateTabletNode("Dial_Next", new Vector3(_layout.NextLeverX, 0f, 0f), () => {
                 _nextPageLever.HitFlash = 1f;
                 StartDialFlip(1);
             });
 
             _dotsGo = new GameObject("Dial_Dots");
             _dotsGo.transform.SetParent(transform, false);
-            _dotsGo.transform.localPosition = new Vector3(poolCenterX, -0.25f, 0f);
+            _dotsGo.transform.localPosition = new Vector3(_layout.DotsCenterX, -0.25f, 0f);
             _dotsFlare = new SoulFlare(_dotsGo, _refBody);
         }
 
         // Far-Right: Ready Statue + safe inner-right Exit Tablet
-        float readyX = useDial ? poolCenterX + (visibleSlots - 1) * slotSpacing * 0.5f + slotSpacing + 2.0f : 6.0f;
-        _readyStatue = CreateTabletNode("Ready_Statue", new Vector3(readyX, 0f, 0f), () => {
+        _readyStatue = CreateTabletNode("Ready_Statue", new Vector3(_layout.ReadyX, 0f, 0f), () => {
             _readyStatue.HitFlash = 1f;
             _onReadyToggle?.Invoke();
         });
-        _exitTablet = CreateTabletNode("Prep_Exit", new Vector3(readyX + 2.2f, 0f, 0f), () => {
+        _exitTablet = CreateTabletNode("Prep_Exit", new Vector3(_layout.ExitX, 0f, 0f), () => {
             _exitTablet.HitFlash = 1f;
             _onExitStrike?.Invoke();
         });
@@ -237,7 +298,7 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
 
         var col = go.AddComponent<BoxCollider2D>();
         col.isTrigger = true;
-        col.size = new Vector2(1.30f, 2.20f);
+        col.size = new Vector2(TrialPrepLayout.TabletColliderWidth, 2.20f);
         col.offset = new Vector2(0f, 1.1f);
 
         var resp = go.AddComponent<LeverHitResponder>();
@@ -300,7 +361,7 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
             sceneDict?.TryGetValue(entry.PreloadPath, out prefab);
         }
         if (prefab) {
-            var srcSprite = prefab.GetComponent<tk2dSprite>();
+            var srcSprite = prefab.GetComponent<tk2dSprite>() ?? prefab.GetComponentInChildren<tk2dSprite>(true);
             if (srcSprite && srcSprite.Collection) {
                 slot.Sprite = tk2dSprite.AddComponent(slot.StatueGo, srcSprite.Collection, srcSprite.spriteId);
                 NativeFx.DisableSpriteColliders(slot.Sprite);
@@ -308,8 +369,125 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
                     rend.sortingLayerID = _refBody.sortingLayerID;
                     rend.sortingOrder = _refBody.sortingOrder + 5;
                 }
-                slot.StatueGo.transform.localScale = new Vector3(0.46f, 0.46f, 1f);
+                float s = entry.StatueScale;
+                slot.StatueGo.transform.localScale = new Vector3(s, s, 1f);
             }
+        }
+    }
+
+    private void StartSeriesAwardAnimation() {
+        StopAwardAnimation();
+        if (_series == null || _series.WinsTarget == 0 || !_series.HasLastWinner) return;
+        _awardAnimating = true;
+        _awardWinnerIsHost = _series.LastWinnerIsHost;
+        _awardCoroutine = StartCoroutine(PlaySeriesAwardRoutine(_awardWinnerIsHost));
+    }
+
+    private void StopAwardAnimation() {
+        if (_awardCoroutine != null) {
+            StopCoroutine(_awardCoroutine);
+            _awardCoroutine = null;
+        }
+        _awardAnimating = false;
+        _awardRibbonFlare?.Dispose();
+        _awardRibbonFlare = null;
+        if (_awardRibbonGo) {
+            Destroy(_awardRibbonGo);
+            _awardRibbonGo = null;
+        }
+    }
+
+    private IEnumerator PlaySeriesAwardRoutine(bool hostWon) {
+        // Wait for prep room to finish rising into view so the pillar sockets are at final height.
+        while (!_sinking && _riseElapsed < RiseDuration) {
+            yield return null;
+        }
+        if (_sinking || _series == null || _series.WinsTarget == 0) {
+            StopAwardAnimation();
+            yield break;
+        }
+
+        var pillarGo = hostWon ? _hostPillarGo : _guestPillarGo;
+        int targetIndex = Max(0, (hostWon ? _series.HostWins : _series.GuestWins) - 1);
+        Vector3 socketWorld = pillarGo
+            ? pillarGo.transform.position + Vector3.up * (1.20f + targetIndex * 1.05f)
+            : _baseCenter + Vector3.up * 2.0f;
+
+        Transform winnerTr = _resolvePlayerTransform?.Invoke(hostWon);
+        Vector3 startWorld = winnerTr
+            ? winnerTr.position + Vector3.up * 0.6f
+            : _baseCenter + new Vector3(hostWon ? -5.5f : 5.5f, 1.4f, 0f);
+
+        _awardRibbonGo = new GameObject("TrialOfRivals SeriesAwardRibbon");
+        _awardRibbonGo.transform.position = Vector3.zero;
+        _awardRibbonFlare = new SoulFlare(_awardRibbonGo, _refBody);
+        NativeFx.PlaySfx(NativeFx.TryGetShadowDashClip(), 0.34f, 1.32f);
+
+        const float flightDuration = 0.56f;
+        float t = 0f;
+        while (t < flightDuration) {
+            if (_sinking || _series == null || _series.WinsTarget == 0) {
+                StopAwardAnimation();
+                yield break;
+            }
+            t += Time.deltaTime;
+            if (winnerTr) startWorld = winnerTr.position + Vector3.up * 0.6f;
+            if (pillarGo) socketWorld = pillarGo.transform.position + Vector3.up * (1.20f + targetIndex * 1.05f);
+            _awardRibbonFlare?.DrawSeriesAwardRibbon(startWorld, socketWorld, Clamp01(t / flightDuration), Time.time);
+            yield return null;
+        }
+
+        // Orb ignition ("Pat—!"): focus burst + bright chime!
+        _awardAnimating = false;
+        _series.ConsumeAwardAnimation();
+        _awardRibbonFlare?.Dispose();
+        _awardRibbonFlare = null;
+        if (_awardRibbonGo) {
+            Destroy(_awardRibbonGo);
+            _awardRibbonGo = null;
+        }
+        _awardCoroutine = null;
+
+        NativeFx.SpawnFocusBurst(socketWorld, 1.35f, 1.2f);
+        NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.70f, 1.15f);
+        NativeFx.PlaySfx(NativeFx.TryGetNailArtChimeClip(), 0.34f, 1.22f);
+
+        if (_series.IsSeriesComplete) {
+            // Set Champion celebration: Soul pillar eruption + Colosseum crowd cheer + Champion Crown Halo!
+            NativeFx.SpawnFocusBurst(socketWorld + Vector3.up * 1.1f, 2.0f, 1.5f);
+            _onChampionCheer?.Invoke();
+            BrawlBossCommon.ShakeCamera("AverageShake");
+        }
+    }
+
+    private void UpdateChampionHalo(float now) {
+        if (_series == null || !_series.IsSeriesComplete || _awardAnimating || _sinking) {
+            ClearChampionHalo();
+            return;
+        }
+        Transform target = _resolvePlayerTransform?.Invoke(_series.IsHostChampion);
+        if (!target) {
+            ClearChampionHalo();
+            return;
+        }
+        if (!_championHaloGo || _championTarget != target) {
+            ClearChampionHalo();
+            _championTarget = target;
+            _championHaloGo = new GameObject("TrialOfRivals ChampionHalo");
+            _championHaloGo.transform.SetParent(target, false);
+            _championHaloGo.transform.localPosition = Vector3.zero;
+            _championHaloFlare = new SoulFlare(_championHaloGo, _refBody);
+        }
+        _championHaloFlare?.DrawChampionHalo(Vector3.zero, now);
+    }
+
+    private void ClearChampionHalo() {
+        _championTarget = null;
+        _championHaloFlare?.Dispose();
+        _championHaloFlare = null;
+        if (_championHaloGo) {
+            Destroy(_championHaloGo);
+            _championHaloGo = null;
         }
     }
 
@@ -324,10 +502,7 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
         var entries = BrawlBossRegistry.All;
         int baseIdx = nextPage * SlotsPerPage;
 
-        try {
-            GameCameras.instance?.cameraShakeFSM?.SendEvent("SmallShake");
-        } catch {
-        }
+        BrawlBossCommon.ShakeCamera("SmallShake");
 
         for (int i = 0; i < _bossSlots.Count; i++) {
             var slot = _bossSlots[i];
@@ -383,6 +558,13 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
                 _ => 0f
             };
         }
+        if (_seriesTablet != null) {
+            _seriesTablet.TargetLeverAngle = _config.WinsTarget switch {
+                2 => 0f,
+                3 => 30f,
+                _ => -30f
+            };
+        }
         for (int i = 0; i < _bossSlots.Count; i++) {
             var slot = _bossSlots[i];
             bool on = slot.Entry != null && _config.IsBossEnabled(slot.Entry.Kind);
@@ -390,38 +572,57 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
         }
     }
 
-    private void UpdatePrepBench(float now) {
-        if (!_benchGo || _sinking) return;
+    private void UpdatePrepStations(float now) {
+        if (_sinking) return;
         var hero = HeroController.SilentInstance;
         if (!hero) return;
 
-        float dist = Vector2.Distance(hero.transform.position, _benchGo.transform.position);
-        bool nearby = dist <= BenchInteractRadius;
-        _benchFlare?.DrawPrepBench(Vector3.zero, now, _seatedOnBench, nearby);
+        bool pickerOpen = _isSkinPickerOpen != null && _isSkinPickerOpen();
+        float benchDist = _benchGo ? Vector2.Distance(hero.transform.position, _benchGo.transform.position) : float.MaxValue;
+        float mirrorDist = _mirrorGo ? Vector2.Distance(hero.transform.position, _mirrorGo.transform.position) : float.MaxValue;
+        bool nearBench = benchDist <= BenchInteractRadius;
+        bool nearMirror = mirrorDist <= MirrorInteractRadius;
+
+        _benchFlare?.DrawPrepBench(Vector3.zero, now, _seatedOnBench, nearBench && !pickerOpen);
+        _mirrorFlare?.DrawMirrorStatue(Vector3.zero, now, nearMirror && !_seatedOnBench, pickerOpen);
+
+        if (pickerOpen) {
+            _onPrepInterrupted?.Invoke();
+            return;
+        }
 
         var actions = GameManager.UnsafeInstance?.inputHandler?.inputActions;
         if (actions == null) return;
 
-        if (!_seatedOnBench) {
-            if (nearby && Time.unscaledTime >= _nextBenchToggleAt && actions.up.WasPressed && !hero.controlReqlinquished) {
+        if (_seatedOnBench) {
+            bool pausedOrInv = GameManager.UnsafeInstance && GameManager.UnsafeInstance.gameState != GlobalEnums.GameState.PLAYING;
+            if (!pausedOrInv && (benchDist > BenchInteractRadius + 0.9f ||
+                (Time.unscaledTime >= _nextStationInteractAt && (actions.jump.WasPressed || actions.down.WasPressed)))) {
+                _nextStationInteractAt = Time.unscaledTime + 0.35f;
+                StandUpFromBench();
+            }
+            return;
+        }
+
+        if (Time.unscaledTime >= _nextStationInteractAt && actions.up.WasPressed && !hero.controlReqlinquished) {
+            if (nearMirror && (!nearBench || mirrorDist <= benchDist)) {
+                _nextStationInteractAt = Time.unscaledTime + 0.35f;
+                _onPrepInterrupted?.Invoke();
+                if (_onOpenSkinPicker != null && _onOpenSkinPicker()) {
+                    NativeFx.SpawnFocusBurst(_mirrorGo.transform.position + Vector3.up * 1.1f, 0.72f, 0.7f);
+                    NativeFx.PlayBeaconChime(false);
+                }
+            } else if (nearBench) {
                 _seatedOnBench = true;
-                _nextBenchToggleAt = Time.unscaledTime + 0.35f;
+                _nextStationInteractAt = Time.unscaledTime + 0.35f;
                 _benchCharmHash = ComputeCharmHash();
-                _onBenchCharmsChanged?.Invoke(); // Automatically unready while seated on the bench swapping charms.
+                _onPrepInterrupted?.Invoke();
                 if (PlayerData.instance != null) PlayerData.instance.atBench = true;
                 hero.CharmUpdate();
                 PlayMakerFSM.BroadcastEvent("CHARM EQUIP CHECK");
                 EventRegister.SendEvent("UPDATE BLUE HEALTH");
                 NativeFx.SpawnFocusBurst(_benchGo.transform.position + Vector3.up * 0.7f, 0.75f, 0.8f);
                 NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.45f, 1.08f);
-            }
-        } else {
-            // Stand up automatically if player walks away or presses Jump/Down outside inventory UI.
-            bool pausedOrInv = GameManager.UnsafeInstance && GameManager.UnsafeInstance.gameState != GlobalEnums.GameState.PLAYING;
-            if (!pausedOrInv && (dist > BenchInteractRadius + 0.9f ||
-                (Time.unscaledTime >= _nextBenchToggleAt && (actions.jump.WasPressed || actions.down.WasPressed)))) {
-                _nextBenchToggleAt = Time.unscaledTime + 0.35f;
-                StandUpFromBench();
             }
         }
     }
@@ -455,10 +656,27 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
         if (_config == null) return;
         bool pureKnight = _config.IsPureKnightMode;
 
-        // 0b) Prep Bench
-        UpdatePrepBench(now);
+        // 0b) Prep Bench & Skin Mirror Statue
+        UpdatePrepStations(now);
 
-        // 1) Rule Tablets
+        // 0c) Left (Host) & Right (Guest) Series Victory Pillars + Champion Halo
+        byte winsTarget = _series != null ? _series.WinsTarget : _config.WinsTarget;
+        int hostLit = _series != null ? _series.HostWins : 0;
+        int guestLit = _series != null ? _series.GuestWins : 0;
+        if (_awardAnimating) {
+            if (_awardWinnerIsHost) hostLit = Max(0, hostLit - 1);
+            else guestLit = Max(0, guestLit - 1);
+        }
+        bool seriesComplete = _series != null && _series.IsSeriesComplete && !_awardAnimating;
+        bool hostMp = _series != null && winsTarget > 0 && !seriesComplete && hostLit == winsTarget - 1;
+        bool guestMp = _series != null && winsTarget > 0 && !seriesComplete && guestLit == winsTarget - 1;
+        _hostPillarFlare?.DrawVictoryPillar(Vector3.zero, now, winsTarget, hostLit,
+            hostMp, seriesComplete && _series.IsHostChampion, isHost: true);
+        _guestPillarFlare?.DrawVictoryPillar(Vector3.zero, now, winsTarget, guestLit,
+            guestMp, seriesComplete && _series.IsGuestChampion, isHost: false);
+        UpdateChampionHalo(now);
+
+        // 1) Rule Tablets (Stocks, Jar Frequency, Series WinsTarget)
         TickTablet(_stocksTablet, dt);
         _stocksTablet?.Flare.DrawRuleTablet(Vector3.zero, now, isStocks: true,
             _config.MaxStocks, dimmed: false, _stocksTablet.LeverAngle, _stocksTablet.HitFlash);
@@ -466,6 +684,10 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
         TickTablet(_jarTablet, dt);
         _jarTablet?.Flare.DrawRuleTablet(Vector3.zero, now, isStocks: false,
             _config.JarFrequencyTier + 1, dimmed: pureKnight, _jarTablet.LeverAngle, _jarTablet.HitFlash);
+
+        TickTablet(_seriesTablet, dt);
+        _seriesTablet?.Flare.DrawSeriesTablet(Vector3.zero, now, _config.WinsTarget,
+            _seriesTablet.LeverAngle, _seriesTablet.HitFlash);
 
         // 2) Boss Pool Tablets
         for (int i = 0; i < _bossSlots.Count; i++) {
@@ -522,10 +744,16 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
 
     private void OnDestroy() {
         StandUpFromBench();
+        StopAwardAnimation();
+        ClearChampionHalo();
         _exitTablet?.Flare?.Dispose();
         _benchFlare?.Dispose();
+        _mirrorFlare?.Dispose();
+        _hostPillarFlare?.Dispose();
+        _guestPillarFlare?.Dispose();
         _stocksTablet?.Flare?.Dispose();
         _jarTablet?.Flare?.Dispose();
+        _seriesTablet?.Flare?.Dispose();
         _readyStatue?.Flare?.Dispose();
         _prevPageLever?.Flare?.Dispose();
         _nextPageLever?.Flare?.Dispose();

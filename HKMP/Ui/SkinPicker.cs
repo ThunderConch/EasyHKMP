@@ -215,6 +215,42 @@ internal class SkinPicker {
     }
 
     /// <summary>
+    /// Open the skin picker immediately from the Trial of Rivals Prep Room mirror statue.
+    /// </summary>
+    internal bool OpenForTrialMirror() {
+        if (IsOpen) {
+            return true;
+        }
+        if (!HasControl()) {
+            return false;
+        }
+        if (!CanUseSkins) {
+            UiManager.InternalChatBox.AddMessage(SkinsOffText);
+            return false;
+        }
+        var problem = GetProblem();
+        if (problem != null) {
+            UiManager.InternalChatBox.AddMessage(problem);
+            return false;
+        }
+        OpenNow();
+        return true;
+    }
+
+    /// <summary>
+    /// Immediately closes the skin picker and restores control (used when a Trial match begins or exits).
+    /// </summary>
+    internal void CloseImmediate() {
+        _opening = Opening.None;
+        if (IsOpen) {
+            Close();
+        }
+        if (_releaseTime != null) {
+            ReturnControl();
+        }
+    }
+
+    /// <summary>
     /// Continue the game and open the panel.
     /// </summary>
     public void OpenFromPauseMenu() {
@@ -423,6 +459,10 @@ internal class SkinPicker {
     /// </summary>
     /// <returns>The text for the player, or null if it can open.</returns>
     private static string GetLastingProblem() {
+        if (EasyHKMP.HybridCoop.Core.HybridCoopManager.Instance?.TrialOfRivals?.IsPrepPhase == true) {
+            return null;
+        }
+
         // In the room of a boss in Godhome the fight can begin at any moment, also with the boss still out of sight, and in a
         // pantheon another player can end the room. The game goes on behind the panel. The rooms with a bench have their own
         // exit and no fight.

@@ -24,7 +24,7 @@
 | **4단계 보스 어그로 & 보스방 소환** | 보스방 입구 엘든링식 영혼 빛기둥 소환(`B` / `G`), 최소 2초 유지·폭딜 위협도·지속 피로도·힐 견제/부활 보호 4단계 보스 어그로, 보스 체력 기본 `1.5x` |
 | **필드 잡몹 공유 (기본 ON)** | 일반 필드 잡몹도 원작 체력 `1.0x` + 개인 지오 드랍으로 함께 사냥(`F10`에서 다음 방부터 토글 가능, 생명혈 고치는 개인 유지) |
 | **원작 톤 미감 · 오디오 믹스 & 다이이제틱 HUD** | 청록 유령 염색 제거, 닉네임·체력 숫자 기본 OFF(설정에서 ON 가능), 파트너 몸체 다이이제틱 체력 오라, 2인 외형 자동 구분/중복 방지(`Three Prongs`), 2인 청감 검증 기반 피격 헤드룸·클리핑 방지 오디오, 왕의 길 첫 조우 각성 연출, 업기(`G`)·벤치 워프(`V` 홀드) |
-| **결투의 시련 (Trial of Rivals)** | 바보들의 투기장 4번째 영혼 표지판 & 멀티플레이 메뉴 해금 · 9가면/순수 대못/40부적/11칸 임시 평준화(세이브 100% 원복) · 3/5 스톡 시스템 · 수집가 보스 유리병 4타 막타 쟁탈 → **호넷(Hornet)** 직접 변신(0.7초 포효 락 · 40% 폭딜 캡 · 그로기) · 텍스트 0줄 다이이제틱 석판/대못 레버 준비실 |
+| **결투의 시련 (Trial of Rivals)** | 바보들의 투기장 4번째 영혼 표지판 & 멀티플레이 메뉴 해금 · 9가면/순수 대못/40부적/11칸 임시 평준화(세이브 100% 원복) · 3/5 스톡 시스템 · 수집가 보스 유리병 4타 막타 쟁탈 → **호넷 · 거짓 기사 · 그림** 3대 역할군 보스 직접 변신(0.7초 포효 락 · 40% 폭딜 캡 · 그로기) · 텍스트 0줄 다이이제틱 석판/레버 · 채워지는 선승제 기둥(`∞`/2선승/3선승) · 스킨 교체 거울 석상 |
 
 ---
 
@@ -39,9 +39,10 @@
 - **macOS**: `EasyHKMP-Installer.command` 다운로드 후 **우클릭 → 열기(Open)** *(Gatekeeper 경고가 뜨면 `시스템 설정 > 개인정보 보호 및 보안`에서 열기 허용)*
 - **Linux / Steam Deck**: `EasyHKMP-Installer.sh` 다운로드 후 터미널에서 `chmod +x EasyHKMP-Installer.sh && ./EasyHKMP-Installer.sh` *(또는 파일 관리자에서 실행 권한 부여 후 더블클릭)*
 
-### 수동 제거 / 순정 복원 (Uninstall)
-- Hollow Knight 설치 폴더의 `hollow_knight_Data/Managed/Mods/HKMP` 폴더를 삭제하면 모드가 비활성화됩니다 *(자동 순정 복원 기능은 설치기 v2 예정)*.
-- 설치기는 실행 시 기존 세이브를 `문서(Documents)` 아래에 자동 백업합니다.
+### 원클릭 완전 순정 복원 / 제거 (Uninstall & Restore Vanilla)
+- 설치 파일(`EasyHKMP-Installer.exe` / `.command` / `.sh`)을 다시 실행해 **`[2] 완전 순정 복원 (Uninstall & Restore Vanilla)`** 을 선택하거나 터미널에서 `--uninstall` 플래그로 실행하면 **백업된 순정 `Assembly-CSharp.dll` 원복 + `Managed/Mods/HKMP` 삭제 + Lumafly 커스텀 항목 정리**까지 한 번에 완료됩니다.
+- **플레이어 세이브 파일과 `Documents/Hollow Knight Backup` 폴더는 절대 삭제·수정하지 않습니다.**
+- 수동으로 모드만 비활성화하려면 Hollow Knight 설치 폴더의 `hollow_knight_Data/Managed/Mods/HKMP` 폴더를 삭제하세요.
 
 ---
 
@@ -55,7 +56,7 @@
 | **감정 표현 휠** | `G` 길게(`0.22초+`) | 왼쪽 스틱 클릭 |
 | **합류·투표 거절** | `N` | `↓ + 빠른 지도(LB/L1)` |
 | **파트너 벤치 워프** | `V` (`1.2초` 홀드) | `↓ + 빠른 지도(LB/L1)` 홀드 |
-| **결투 표지판 / 준비 벤치 / 초대 수락** | `↑` / `F` | `↑` (준비실 레버는 대못 전용) |
+| **결투 표지판 / 준비 벤치 / 스킨 거울 / 초대 수락** | `↑` / `F` | `↑` (준비실 레버는 대못 전용) |
 | **채팅** | `T` | 설정에서 지정 가능 |
 
 ---
@@ -68,7 +69,7 @@
   - [3-OS 1-Click 설치기 사양](docs/design/03-one-click-installer/installer-spec.md)
   - [결투의 시련 (Trial of Rivals) GDD](docs/design/04-trial-of-rivals/boss-brawl-gdd.md)
   - [기획 · 배포 의사결정 기록 (`D-01`~`D-18`)](docs/design/open-design-decisions.md)
-- **인게임 통합 QA 가이드 (`QA-01`~`QA-42`)**: [docs/qa/in-game-qa-guide.md](docs/qa/in-game-qa-guide.md) · [로컬 2인 회귀 기록](docs/qa/local-duo-regression.md) · [결투 연출 & 2인 음향 검증](docs/qa/trial-feel.md)
+- **인게임 통합 QA 가이드 (`QA-01`~`QA-47`)**: [docs/qa/in-game-qa-guide.md](docs/qa/in-game-qa-guide.md) · [로컬 2인 회귀 기록](docs/qa/local-duo-regression.md) · [결투 연출 & 2인 음향 검증](docs/qa/trial-feel.md)
 - **HKMP 명령어 · 서버 설정 · 커스텀 스킨 · 개발 빌드 가이드**: [docs/HKMP.md](docs/HKMP.md) · [FORK_CHANGES.md](FORK_CHANGES.md)
 - **개인정보 / 텔레메트리**: 이 포크(`ThunderConch/EasyHKMP`)는 플레이어 수 집계 텔레메트리를 비활성화했으며, 게임 시작 시 GitHub 최신 릴리스 버전 확인만 수행합니다(`설정 > HKMP`에서 끌 수 있습니다).
 - **1-Click 패키징 명령**:

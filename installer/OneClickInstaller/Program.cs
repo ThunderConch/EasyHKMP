@@ -45,7 +45,21 @@ internal static class Program {
 
             var sb = new StringBuilder("-NoProfile -ExecutionPolicy Bypass -File ");
             sb.Append('"').Append(script).Append('"');
-            foreach (string arg in args) {
+            foreach (string rawArg in args) {
+                string arg = rawArg;
+                if (string.Equals(arg, "--uninstall", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(arg, "-uninstall", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(arg, "/uninstall", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(arg, "-u", StringComparison.OrdinalIgnoreCase)) {
+                    sb.Append(" -Uninstall");
+                    continue;
+                }
+                if (string.Equals(arg, "--install", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(arg, "-install", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(arg, "/install", StringComparison.OrdinalIgnoreCase)) {
+                    sb.Append(" -Install");
+                    continue;
+                }
                 sb.Append(' ').Append('"').Append(arg.Replace("\"", "\\\"")).Append('"');
             }
 

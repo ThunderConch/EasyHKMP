@@ -48,8 +48,10 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
     private readonly TrialLoadoutSnapshot _loadout = new();
     private readonly TrialStockState _stocks = new();
     private readonly TrialMatchConfig _config = new();
+    private readonly TrialSeriesState _series = new();
     private readonly TrialJarState _jarState = new();
     private readonly TrialArmorBucket _armorBucket = new();
+    private BrawlBossKind _pendingJarBoss = BrawlBossKind.Hornet;
 
     private TrialStockHud _hud;
     private TrialPrepRoom _prepRoom;
@@ -230,6 +232,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         if (maxStocks >= 5 && _config.MaxStocks == 3) {
             _config.ApplyToggle(TrialConfigTarget.Stocks, 0, BrawlBossRegistry.RegisteredMask);
         }
+        _series.SetTarget(_config.WinsTarget);
         _stocks.Reset(_config.MaxStocks);
         _loadout.ApplyStandardizedLoadout();
         _pendingStartAfterWarp = true;
@@ -344,11 +347,17 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
             _prepRoom = TrialPrepRoom.Spawn(
                 new Vector3(_arenaCenterX, _arenaFloorY, 0f),
                 refBody,
+                _transport.IsHost,
                 _config,
+                _series,
                 OnLocalConfigToggle,
                 ToggleLocalReady,
                 LeaveTrialAndReturn,
-                ResetLocalReady);
+                ResetLocalReady,
+                OpenPrepSkinPicker,
+                IsPrepSkinPickerOpen,
+                ResolveSeriesPlayerTransform,
+                PlayColosseumCheerSfx);
         }
         if (_transport.IsHost) {
             BroadcastConfigSync();
@@ -369,6 +378,28 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         _localReady = false;
         _prepRoom?.SyncReady(_localReady, _remoteReady);
         SendPacket(TrialEvent.ReadyState, w => w.Write(false));
+    }
+
+    private bool OpenPrepSkinPicker() {
+        if (!IsPrepPhase || _transport is not EasyHKMPTransportAdapter adapter) return false;
+        return adapter.ClientManager.SkinPicker.OpenForTrialMirror();
+    }
+
+    private bool IsPrepSkinPickerOpen() =>
+        _transport is EasyHKMPTransportAdapter adapter && adapter.ClientManager.SkinPicker.IsOpen;
+
+    private void ClosePrepSkinPickerImmediate() {
+        if (_transport is EasyHKMPTransportAdapter adapter) {
+            adapter.ClientManager.SkinPicker.CloseImmediate();
+        }
+    }
+
+    private Transform ResolveSeriesPlayerTransform(bool isHostPlayer) {
+        if (_transport == null) return null;
+        if (isHostPlayer == _transport.IsHost) {
+            return HeroController.SilentInstance ? HeroController.SilentInstance.transform : null;
+        }
+        return FindRemotePlayerTransform(_transport.PartnerPlayerId);
     }
 
     private void SetTrialUiSuppression(bool suppressed) {
@@ -412,9 +443,12 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         if (!IsPrepPhase) return;
         if (_transport.IsHost) {
             _config.ApplyToggle(target, arg, BrawlBossRegistry.RegisteredMask);
+            if (target == TrialConfigTarget.WinsTarget) {
+                _series.SetTarget(_config.WinsTarget);
+            }
             ResetBothReady();
             BroadcastConfigSync();
-            _prepRoom?.SyncConfig(_config, playClack: true);
+            _prepRoom?.SyncConfig(_config, _series, playClack: true);
         } else {
             SendPacket(TrialEvent.ConfigToggleRequest, w => {
                 w.Write((byte)target);
@@ -435,13 +469,19 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
             w.Write(_config.MaxStocks);
             w.Write(_config.JarFrequencyTier);
             w.Write(_config.EnabledBossMask);
+            w.Write(_config.WinsTarget);
+            w.Write(_series.HostWins);
+            w.Write(_series.GuestWins);
+            w.Write(_series.HasLastWinner);
+            w.Write(_series.LastWinnerIsHost);
+            w.Write(_series.PendingAwardAnimation);
         });
     }
 
     private void ToggleLocalReady() {
         if (!IsPrepPhase) return;
-        // Disallow staying Ready while seated on the prep bench swapping charms.
-        if (_prepRoom != null && _prepRoom.IsSeatedOnBench) {
+        // Disallow staying Ready while seated on the prep bench or browsing the Skin Mirror.
+        if ((_prepRoom != null && _prepRoom.IsSeatedOnBench) || IsPrepSkinPickerOpen()) {
             ResetLocalReady();
             return;
         }
@@ -454,6 +494,8 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         if (IsMatchActive || _inCountdown) return;
         IsPrepPhase = false;
         _hud.PrepPrompt = null;
+        ClosePrepSkinPickerImmediate();
+        _series.ResetIfCompletedForNewMatch();
 
         if (_prepRoom) {
             _prepRoom.SinkAndDestroy();
@@ -699,13 +741,18 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
             bool bossActive = _bossOwner.HasValue;
             float spawnX = _arenaCenterX + UnityEngine.Random.Range(-5.5f, 5.5f);
             if (!bossActive && _jarState.TrySpawn(now, false, spawnX, _config.IsPureKnightMode)) {
-                float floorY = SampleArenaFloorY(_jarState.SpawnX, _arenaFloorY);
-                SpawnJarVisual(_jarState.JarId, _jarState.SpawnX, floorY);
-                SendPacket(TrialEvent.JarSpawn, w => {
-                    w.Write(_jarState.JarId);
-                    w.Write(_jarState.SpawnX);
-                    w.Write(floorY);
-                });
+                BrawlBossKind chosen = _config.PickRandomEnabledBoss(UnityEngine.Random.Range(0, 1024));
+                if (chosen != BrawlBossKind.None) {
+                    _pendingJarBoss = chosen;
+                    float floorY = SampleArenaFloorY(_jarState.SpawnX, _arenaFloorY);
+                    SpawnJarVisual(_jarState.JarId, _jarState.SpawnX, floorY, chosen);
+                    SendPacket(TrialEvent.JarSpawn, w => {
+                        w.Write(_jarState.JarId);
+                        w.Write(_jarState.SpawnX);
+                        w.Write(floorY);
+                        w.Write((byte)chosen);
+                    });
+                }
             }
 
             var (minI, maxI) = _config.GetJarInterval();
@@ -853,6 +900,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         } else if (!_finishingMatch) {
             // Host-authoritative single winner resolution prevents simultaneous-KO disagreement.
             if (_transport.IsHost) {
+                _series.RecordRoundWin(hostWon: false);
                 SendPacket(TrialEvent.MatchEnd, w => {
                     w.Write(_matchGen);
                     w.Write(_transport.PartnerPlayerId);
@@ -1153,12 +1201,12 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
 
     #region Boss Jar & Transform Lifecycle
 
-    private void SpawnJarVisual(int jarId, float spawnX, float floorY) {
+    private void SpawnJarVisual(int jarId, float spawnX, float floorY, BrawlBossKind bossKind) {
         DespawnActiveJar();
         var hero = HeroController.SilentInstance;
         if (!hero) return;
         var refBody = hero.GetComponent<Renderer>();
-        _activeJar = BossSoulJar.Spawn(jarId, new Vector3(spawnX, floorY, 0f), refBody, OnLocalJarHit);
+        _activeJar = BossSoulJar.Spawn(jarId, new Vector3(spawnX, floorY, 0f), refBody, bossKind, OnLocalJarHit);
     }
 
     private void DespawnActiveJar() {
@@ -1195,7 +1243,9 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
                 ? HeroController.SilentInstance?.transform : FindRemotePlayerTransform(hitterId));
             _activeJar = null;
         }
-        BrawlBossKind chosen = _config.PickRandomEnabledBoss(UnityEngine.Random.Range(0, 1024));
+        BrawlBossKind chosen = _pendingJarBoss != BrawlBossKind.None && _config.IsBossEnabled(_pendingJarBoss)
+            ? _pendingJarBoss
+            : _config.PickRandomEnabledBoss(UnityEngine.Random.Range(0, 1024));
         if (chosen == BrawlBossKind.None) return;
 
         SendPacket(TrialEvent.BossTransform, w => {
@@ -1230,7 +1280,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
 
         if (isLocal) {
             int nail = PlayerData.instance != null ? Max(5, PlayerData.instance.nailDamage) : 21;
-            int armorMax = RoundToInt(nail * _activeBoss.ArmorMultiplier);
+            int armorMax = BrawlBossSpecs.ComputeArmorHp(kind, nail);
             _armorBucket.Reset(armorMax);
             SuppressBossRestrictedCharms(true);
             _activeBoss.Begin(
@@ -1463,20 +1513,34 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
                 var target = (TrialConfigTarget)r.ReadByte();
                 byte arg = r.ReadByte();
                 _config.ApplyToggle(target, arg, BrawlBossRegistry.RegisteredMask);
+                if (target == TrialConfigTarget.WinsTarget) {
+                    _series.SetTarget(_config.WinsTarget);
+                }
                 ResetBothReady();
                 BroadcastConfigSync();
-                _prepRoom?.SyncConfig(_config, playClack: true);
+                _prepRoom?.SyncConfig(_config, _series, playClack: true);
                 break;
             }
 
             case TrialEvent.ConfigSync: {
-                if (ms.Position + 10 > ms.Length) break;
+                if (ms.Position + 16 > ms.Length) break;
                 byte stocks = r.ReadByte();
                 byte jarTier = r.ReadByte();
                 ulong mask = r.ReadUInt64();
-                _config.ApplySync(stocks, jarTier, mask);
-                ResetBothReady();
-                _prepRoom?.SyncConfig(_config, playClack: true);
+                byte winsTarget = r.ReadByte();
+                byte hostWins = r.ReadByte();
+                byte guestWins = r.ReadByte();
+                bool hasLastWinner = r.ReadBoolean();
+                bool lastWinnerIsHost = r.ReadBoolean();
+                bool pendingAward = r.ReadBoolean();
+                bool configChanged = stocks != _config.MaxStocks || jarTier != _config.JarFrequencyTier ||
+                    mask != _config.EnabledBossMask || winsTarget != _config.WinsTarget;
+                bool scoreChanged = winsTarget != _series.WinsTarget || hostWins != _series.HostWins || guestWins != _series.GuestWins;
+                _config.ApplySync(stocks, jarTier, mask, winsTarget);
+                _series.SyncFromHost(winsTarget, hostWins, guestWins, hasLastWinner, lastWinnerIsHost,
+                    pendingAward: scoreChanged ? pendingAward : _series.PendingAwardAnimation);
+                if (configChanged) ResetBothReady();
+                _prepRoom?.SyncConfig(_config, _series, playClack: configChanged);
                 break;
             }
 
@@ -1514,6 +1578,7 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
                 if (shockwave) ApplyRemoteShockwaveKnockback(sender);
                 // Host authoritatively finalizes match when Guest reports 0 remaining stocks.
                 if (_transport.IsHost && stocks == 0 && IsMatchActive && !_finishingMatch) {
+                    _series.RecordRoundWin(hostWon: true);
                     SendPacket(TrialEvent.MatchEnd, w => {
                         w.Write(_matchGen);
                         w.Write(_transport.LocalPlayerId);
@@ -1527,7 +1592,9 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
                 int jarId = r.ReadInt32();
                 float spawnX = r.ReadSingle();
                 float floorY = ms.Position + 4 <= ms.Length ? r.ReadSingle() : _arenaFloorY;
-                SpawnJarVisual(jarId, spawnX, floorY);
+                var bossKind = ms.Position < ms.Length ? (BrawlBossKind)r.ReadByte() : BrawlBossKind.Hornet;
+                _pendingJarBoss = bossKind;
+                SpawnJarVisual(jarId, spawnX, floorY, bossKind);
                 break;
             }
 
@@ -1684,7 +1751,10 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
                 ushort winnerId = r.ReadUInt16();
                 if (gen != _matchGen) break;
                 _awaitingHostMatchEnd = false;
-                _finishCoroutine = StartCoroutine(MatchFinishRoutine(localWon: winnerId == _transport.LocalPlayerId));
+                bool localWon = winnerId == _transport.LocalPlayerId;
+                bool hostWon = _transport.IsHost ? localWon : !localWon;
+                _series.RecordRoundWin(hostWon);
+                _finishCoroutine = StartCoroutine(MatchFinishRoutine(localWon));
                 break;
             }
 
@@ -1820,12 +1890,14 @@ public sealed class TrialOfRivalsManager : MonoBehaviour {
         RestoreLocalGravity(null);
         ReleaseLocalForcedAnimation();
 
-        // Stand up from the prep bench BEFORE restoring loadout so Bench CharmUpdate() never overwrites restored vitals.
+        // Stand up from the prep bench & close Skin Mirror BEFORE restoring loadout so Bench CharmUpdate() never overwrites restored vitals.
+        try { ClosePrepSkinPickerImmediate(); } catch { }
         if (_prepRoom) {
             try { _prepRoom.StandUpFromBench(); } catch { }
             Destroy(_prepRoom.gameObject);
             _prepRoom = null;
         }
+        _series.ResetScores();
 
         // End any active Boss transform (and restore remote PvP body damage suppression) BEFORE restoring PvP override.
         // Do NOT clear _disabledWaveFsms here because ReturnToOriginScene() calls CleanupMatchState() before

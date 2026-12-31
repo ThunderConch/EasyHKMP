@@ -75,9 +75,11 @@ The copies of the installer are in Documents, in the folders called "Hollow Knig
 These steps are for the Steam version. The game from the Microsoft Store keeps its saves somewhere else, so they don't
 work there. Keep the copies and ask on github.com/ThunderConch/EasyHKMP/issues, and don't delete the save slot.
 
-REMOVE
-Delete hollow_knight_Data/Managed/Mods/HKMP in the game folder
-(on Mac: hollow_knight.app/Contents/Resources/Data/Managed/Mods/HKMP).
+REMOVE / RESTORE VANILLA
+Run the 1-Click installer (EasyHKMP-Installer.exe / .command / .sh) and choose option [2] Uninstall & Restore Vanilla
+(or pass --uninstall from the terminal). It restores the backed-up vanilla Assembly-CSharp.dll, deletes Managed/Mods/HKMP,
+and cleans Lumafly's custom entry without ever touching your save files or backup folders.
+You can also manually delete hollow_knight_Data/Managed/Mods/HKMP (Mac: hollow_knight.app/Contents/Resources/Data/Managed/Mods/HKMP).
 With Lumafly, click Update on HKMP there instead to go back to the regular HKMP.
 
 More help, source code and licences: https://github.com/ThunderConch/EasyHKMP
