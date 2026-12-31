@@ -135,6 +135,11 @@ internal class ClientPlayerAlreadyInScene : IPacketData {
     public bool SceneHost { get; set; }
 
     /// <summary>
+    /// Server-authoritative per-room-instance flag for HybridCoop field-enemy sharing.
+    /// </summary>
+    public bool ShareFieldEnemies { get; set; } = true;
+
+    /// <summary>
     /// Construct the client player already in scene data.
     /// </summary>
     public ClientPlayerAlreadyInScene() {
@@ -182,6 +187,7 @@ internal class ClientPlayerAlreadyInScene : IPacketData {
         }
 
         packet.Write(SceneHost);
+        packet.Write(ShareFieldEnemies);
     }
 
     /// <inheritdoc />
@@ -238,6 +244,7 @@ internal class ClientPlayerAlreadyInScene : IPacketData {
         }
 
         SceneHost = packet.ReadBool();
+        ShareFieldEnemies = packet.ReadBool();
     }
 }
 

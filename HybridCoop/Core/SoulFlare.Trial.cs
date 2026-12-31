@@ -725,23 +725,29 @@ internal sealed partial class SoulFlare {
     }
 
     // Fallback boss silhouette overlay when a boss's tk2dSprite preload is unavailable
-    // (preserves host renderer visibility while visually signaling the active boss role).
+    // (preserves host renderer visibility while visually signaling the active boss role and expiry blink).
     internal void DrawBossArmorOverlay(Vector3 pos, float clock, float armorRatio, float hitFlash, float roarElapsed,
-        bool isFallbackSilhouette, TrialOfRivals.BrawlBossKind fallbackKind) {
+        bool isFallbackSilhouette, TrialOfRivals.BrawlBossKind fallbackKind, float remainingSeconds = 15f) {
         if (!isFallbackSilhouette) {
             DrawBossArmorOverlay(pos, clock, armorRatio, hitFlash, roarElapsed);
             return;
         }
         BeginFrame();
+        // B06: Match tk2dSprite expiry blink cadence (4.2 Hz <= 3.5s, 11 Hz <= 1.5s) on fallback silhouettes.
+        float expiryAlpha = 1f;
+        if (remainingSeconds <= 3.5f && remainingSeconds > 0f) {
+            float freq = remainingSeconds <= 1.5f ? 11f : 4.2f;
+            expiryAlpha = 0.45f + 0.55f * (0.5f + 0.5f * Sin(Time.unscaledTime * freq * PI * 2f));
+        }
         Color accent = fallbackKind == TrialOfRivals.BrawlBossKind.Grimm ? Ember : Blue;
         float pulse = 0.88f + 0.12f * Sin(clock * 5.2f);
-        Glow(pos, 1.45f * pulse, Ink, 0.52f, 1.25f);
-        Halo(pos, 1.18f * pulse, accent, 0.72f, 1.28f);
+        Glow(pos, 1.45f * pulse, Ink, 0.52f * expiryAlpha, 1.25f);
+        Halo(pos, 1.18f * pulse, accent, 0.72f * expiryAlpha, 1.28f);
         if (fallbackKind == TrialOfRivals.BrawlBossKind.Grimm) {
-            Streak(pos + new Vector3(-0.32f, 0.55f, 0f), 1.95f, 0.78f, 0.10f, Ember, 0.92f);
-            Streak(pos + new Vector3(0.32f, 0.55f, 0f), 1.19f, 0.78f, 0.10f, Ember, 0.92f);
+            Streak(pos + new Vector3(-0.32f, 0.55f, 0f), 1.95f, 0.78f, 0.10f, Ember, 0.92f * expiryAlpha);
+            Streak(pos + new Vector3(0.32f, 0.55f, 0f), 1.19f, 0.78f, 0.10f, Ember, 0.92f * expiryAlpha);
         } else if (fallbackKind == TrialOfRivals.BrawlBossKind.FalseKnight) {
-            Halo(pos, 1.45f * pulse, Pearl, 0.52f, 0.88f);
+            Halo(pos, 1.45f * pulse, Pearl, 0.52f * expiryAlpha, 0.88f);
         }
         if (roarElapsed >= 0f && roarElapsed <= 0.75f) {
             for (int r = 0; r < 4; r++) {
@@ -757,7 +763,7 @@ internal sealed partial class SoulFlare {
             for (int i = 0; i < rays; i++) {
                 float a = i * (2f * PI / rays) + clock * (critical ? 1.4f : 0.6f);
                 Streak(pos + Dir(a) * 0.25f, a, critical ? 1.15f : 0.65f, critical ? 0.052f : 0.032f,
-                    critical ? Pearl : accent, 0.72f);
+                    critical ? Pearl : accent, 0.72f * expiryAlpha);
             }
         }
         if (hitFlash > 0.02f) {

@@ -74,7 +74,7 @@ internal static class BrawlBossCommon {
         Vector2 offset,
         float hitPitch,
         Func<bool> isInvulnerable,
-        Action<int, uint, float> onHit) {
+        Action<int, uint, bool, float> onHit) {
         var go = new GameObject("TrialOfRivals BossHurtbox");
         go.transform.SetParent(host, false);
         go.transform.localPosition = Vector3.zero;
@@ -211,7 +211,7 @@ internal static class BrawlBossCommon {
         private const float SpellTickCooldown = 0.04f;
         internal float HitPitch = 1.0f;
         internal Func<bool> IsInvulnerable;
-        internal Action<int, uint, float> OnHit;
+        internal Action<int, uint, bool, float> OnHit;
         private readonly TrialCastBurstTracker _burstTracker = new();
         private float _nextNailHitAt;
         private float _nextSpellHitAt;
@@ -230,7 +230,7 @@ internal static class BrawlBossCommon {
 
             uint burstId = _burstTracker.StampHit(isSpell, now);
             NativeFx.PlaySfx(NativeFx.TryGetTakeHitClip(), 0.42f, HitPitch);
-            OnHit?.Invoke(dmg, burstId, now);
+            OnHit?.Invoke(dmg, burstId, isSpell, now);
         }
     }
 
@@ -242,6 +242,7 @@ internal static class BrawlBossCommon {
         private float _activeAt;
         private float _endAt;
         private bool _hitOnce;
+        private BossAttackSlot _slot;
         private Action<Vector2> _onHitHero;
 
         internal static void ClearAll() {
@@ -251,8 +252,16 @@ internal static class BrawlBossCommon {
             Active.Clear();
         }
 
+        internal static void EndSlot(BossAttackSlot slot) {
+            for (int i = Active.Count - 1; i >= 0; i--) {
+                if (Active[i] && Active[i]._slot == slot) {
+                    UnityEngine.Object.Destroy(Active[i].gameObject);
+                }
+            }
+        }
+
         internal static void Spawn(Transform followTarget, Vector2 worldOrLocalPos, Vector2 size,
-            float duration, float windupDelay, Action<Vector2> onHitHero) {
+            float duration, float windupDelay, Action<Vector2> onHitHero, BossAttackSlot slot = 0) {
             var go = new GameObject("TrialOfRivals SharedBossStrikeZone");
             go.transform.position = followTarget
                 ? followTarget.position + new Vector3(worldOrLocalPos.x, worldOrLocalPos.y, 0f)
@@ -264,6 +273,7 @@ internal static class BrawlBossCommon {
             zone._size = size;
             zone._activeAt = Time.time + Max(0f, windupDelay);
             zone._endAt = Time.time + duration;
+            zone._slot = slot;
             zone._onHitHero = onHitHero;
         }
 

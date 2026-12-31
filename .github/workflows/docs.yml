@@ -1,23 +1,7 @@
-name: DocFX Github Pages
+name: DocFX (Manual Dispatch Only)
 
+# Disabled automatic publishing to upstream gh-pages; trigger manually only if DocFX site is needed.
 on:
-  # Run workflow if a push is made to master with changes to either source code, docs or this workflow
-  push:
-    branches:
-      - master
-    paths:
-      - HKMP/**
-      - HKMPServer/**
-      - docs/**
-      - .github/workflows/docs.yml
-  # Run workflow if a pull request is opened with changes to source code or this workflow
-  # Note that the documentation is not published to GH pages in this case
-  pull_request:
-    branches:
-      - master
-    paths:
-      - docs/**
-      - .github/workflows/docs.yml
   workflow_dispatch:
 
 jobs:

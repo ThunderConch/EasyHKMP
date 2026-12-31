@@ -124,15 +124,16 @@ namespace EasyHKMP.HybridCoop.Infra
         internal void PrepareNewProfile(int slotId)
         {
             if (!_selectingDedicatedProfile || slotId <= 0) return;
+            _trialSaveEpoch++;
             Benches.Clear();
             _protectedSlot = slotId;
             _snapshot = new HybridCoopSaveFile { SlotId = slotId };
             _resumePosition = null;
             _initialSpawn = null;
-            // Preserve already-received host progress packets queued during slot selection and re-request a snapshot.
+            // Preserve already-received host progress & NPC decisions queued during slot selection and re-request a snapshot.
             _itemSync.ResetProgress(keepPending: true);
             _sendProgressWhenReady = true;
-            HybridCoopManager.Instance?.NpcVote?.RestoreDecisions(null);
+            HybridCoopManager.Instance?.NpcVote?.RestoreDecisions(null, keepPending: true);
         }
 
         private string GetProfileFileName(int slotId) => UsesDedicatedProfiles
@@ -204,6 +205,7 @@ namespace EasyHKMP.HybridCoop.Infra
                 _itemSync.FlushPendingProgress();
                 _itemSync.ResendProgress();
                 _itemSync.RequestPartnerSnapshot();
+                HybridCoopManager.Instance?.NpcVote?.FlushPendingDecisions();
                 HybridCoopManager.Instance?.NpcVote?.BroadcastDecisions();
             }
 
@@ -330,6 +332,7 @@ namespace EasyHKMP.HybridCoop.Infra
 
         internal void ClearPendingProfile()
         {
+            _trialSaveEpoch++;
             _selectingDedicatedProfile = false;
             _playingDedicatedProfile = false;
             _protectVanillaSave = false;
@@ -340,7 +343,7 @@ namespace EasyHKMP.HybridCoop.Infra
             _initialSpawn = null;
             _sendProgressWhenReady = false;
             _itemSync.ResetProgress();
-            HybridCoopManager.Instance?.NpcVote?.RestoreDecisions(null);
+            HybridCoopManager.Instance?.NpcVote?.RestoreDecisions(null, keepPending: false);
         }
 
         private static string GetCoopSavePath(int slotId, bool dedicated) =>
@@ -367,17 +370,22 @@ namespace EasyHKMP.HybridCoop.Infra
             if (UsesDedicatedProfiles)
             {
                 uint saveEpoch = _trialSaveEpoch;
+                int expectedSlot = slotId;
+                // Capture snapshot payload at save initiation so a delayed callback cannot mix another slot's state.
+                HybridCoopSaveFile capturedSave = BuildSnapshotModel(slotId, true);
                 var bossSummon = HybridCoopManager.Instance?.BossSummon;
                 void SaveNative() => orig(game, slotId, saved =>
                 {
-                    // Guard against delayed async save callbacks arriving after Trial standardized loadout activated.
-                    if (saved && saveEpoch == _trialSaveEpoch &&
+                    bool ok = saved;
+                    // Guard against delayed async save callbacks arriving after Trial loadout or slot switch.
+                    if (saved && saveEpoch == _trialSaveEpoch && _protectedSlot == expectedSlot &&
                         HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive != true)
                     {
-                        Logger.Log($"[HybridCoop] Saved dedicated co-op slot {slotId}.");
-                        SaveSnapshot(slotId, true);
+                        bool metaOk = SaveCapturedSnapshot(expectedSlot, true, capturedSave);
+                        if (metaOk) Logger.Log($"[HybridCoop] Saved dedicated co-op slot {expectedSlot}.");
+                        else ok = false;
                     }
-                    callback?.Invoke(saved);
+                    callback?.Invoke(ok);
                 });
 
                 if (bossSummon != null) bossSummon.WithPersonalBenchForSave(SaveNative);
@@ -412,9 +420,26 @@ namespace EasyHKMP.HybridCoop.Infra
             if (HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive == true ||
                 EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession) return false;
             if (slotId <= 0 || PlayerData.instance == null) return false;
+            var save = BuildSnapshotModel(slotId, dedicated);
+            return SaveCapturedSnapshot(slotId, dedicated, save);
+        }
+
+        private bool SaveCapturedSnapshot(int slotId, bool dedicated, HybridCoopSaveFile save)
+        {
+            if (save == null || slotId <= 0) return false;
+            if (HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive == true ||
+                EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession) return false;
             try
             {
-                WriteSnapshot(slotId, dedicated);
+                string path = GetCoopSavePath(slotId, dedicated);
+                string writtenPath = path + ".tmp";
+                File.WriteAllText(writtenPath, JsonConvert.SerializeObject(save, Formatting.Indented));
+                if (File.Exists(path))
+                    File.Replace(writtenPath, path, null);
+                else
+                    File.Move(writtenPath, path);
+                _snapshot = save;
+                _protectedSlot = slotId;
                 return true;
             }
             catch (Exception e)
@@ -430,15 +455,18 @@ namespace EasyHKMP.HybridCoop.Infra
             callback(written);
         }
 
-        private void WriteSnapshot(int slotId, bool dedicated)
+        private HybridCoopSaveFile BuildSnapshotModel(int slotId, bool dedicated)
         {
-            if (HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive == true) return;
+            if (slotId <= 0 || PlayerData.instance == null ||
+                HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive == true) return null;
             string path = GetCoopSavePath(slotId, dedicated);
             var save = _protectedSlot == slotId && _snapshot != null ? _snapshot :
                 ReadSnapshot(path) ?? new HybridCoopSaveFile { SlotId = slotId };
             save.SharedBoolFlags = new List<string>(_itemSync.SharedBoolFlags);
             save.CollectedUniquePickups = new List<string>(_itemSync.CollectedUniquePickups);
-            save.CollectedPickupRewards = new Dictionary<string, int>(_itemSync.PickupRewards);
+            save.CollectedPickupRewards = new Dictionary<string, int>();
+            foreach (var entry in _itemSync.PickupRewards)
+                save.CollectedPickupRewards[entry.Key] = entry.Value;
             save.SharedIntFlags = new Dictionary<string, int>(_itemSync.SharedIntFlags);
             save.SharedSceneFlags = new List<string>(_itemSync.SharedSceneFlags);
 
@@ -457,7 +485,6 @@ namespace EasyHKMP.HybridCoop.Infra
                 individual = new PlayerIndividualSaveData { SteamId = steamId };
                 save.Players.Add(individual);
             }
-
 
             individual.Benches = new List<BenchVisit>(Benches.Values);
             individual.Geo = player.geo;
@@ -480,15 +507,7 @@ namespace EasyHKMP.HybridCoop.Infra
                 individual.LastX = hero.transform.position.x;
                 individual.LastY = hero.transform.position.y;
             }
-
-            string writtenPath = path + ".tmp";
-            File.WriteAllText(writtenPath, JsonConvert.SerializeObject(save, Formatting.Indented));
-            if (File.Exists(path))
-                File.Replace(writtenPath, path, null);
-            else
-                File.Move(writtenPath, path);
-            _snapshot = save;
-            _protectedSlot = slotId;
+            return save;
         }
 
         private static HybridCoopSaveFile ReadSnapshot(string path)
@@ -522,18 +541,23 @@ namespace EasyHKMP.HybridCoop.Infra
             if (slotId <= 0 || _protectedSlot == slotId || player == null)
                 return;
 
+            _trialSaveEpoch++;
             Benches.Clear();
             _protectedSlot = slotId;
             try
             {
                 _snapshot = ReadSnapshot(GetCoopSavePath(slotId, UsesDedicatedProfiles));
                 if (_snapshot == null)
+                {
+                    HybridCoopManager.Instance?.NpcVote?.FlushPendingDecisions();
                     return;
+                }
 
                 _itemSync.RestoreProgress(_snapshot.SharedBoolFlags, _snapshot.CollectedUniquePickups,
                     _snapshot.SharedIntFlags, _snapshot.SharedSceneFlags, _snapshot.CollectedPickupRewards);
                 var coop = HybridCoopManager.Instance;
-                coop?.NpcVote?.RestoreDecisions(_snapshot.NpcDecisions);
+                coop?.NpcVote?.RestoreDecisions(_snapshot.NpcDecisions, keepPending: true);
+                coop?.NpcVote?.FlushPendingDecisions();
                 if (coop?.Config != null && _snapshot.HostConfig != null)
                     coop.Config.CopyFrom(_snapshot.HostConfig);
 

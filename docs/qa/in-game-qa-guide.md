@@ -1,18 +1,19 @@
 # EasyHKMP 인게임 통합 QA 검증 가이드
 
-> **대상 브랜치**: `easy-hkmp` / `feat/trial-of-rivals` (`3.0.0-easy24-hybrid17`, 프로토콜 `trial-10`) · `feat/shade-revive` (`3.0.0-easy24-hybrid14`, 프로토콜 `shade-7`)<br>
+> **대상 브랜치**: `easy-hkmp` / `feat/trial-of-rivals` (`3.0.0-easy24-hybrid18`, 프로토콜 `trial-11`) · `feat/shade-revive` (`3.0.0-easy24-hybrid16`, 프로토콜 `shade-8`)<br>
 > **기준 버전**: Hollow Knight `1.5.12620` (Steam 최신) + Modding API `v78`<br>
 > **목적**: 정적 빌드 및 단위 테스트(`HybridSmoke`)로는 확인할 수 없는 **실제 2인 멀티플레이·렌더링·오디오·물리·세이브 복구**를 QA 담당자가 의문 없이 처음부터 끝까지 검증할 수 있도록 정리한 실전 매뉴얼입니다.
 
 ---
 
 > [!NOTE]
-> **4차~10차 코드 감사 + `codex/*` 실기 QA 패치 전량 통합 완료 — 회귀 집중 검증 포인트**
+> **전수 적대적 재감사 P0/P1/P2 전량 수정 완료 — 자동 검증 범위와 실기 QA 경계**
 >
-> 4차~10차 적대적 감사, `codex/*` 실기 QA·오디오 검증 브랜치, 그리고 Phase 2 풀패키지(거짓 기사·그림·선승제 기둥·스킨 거울·설치기 순정 복원)의 모든 핵심 상태 머신은 **정밀 변이 단위 테스트(`HybridSmoke` 80 / 165 PASS)까지 완료된 상태**입니다. 인게임 QA 시 아래 케이스에서 실제 수정이 의도대로 작동하는지 중점 확인해 주세요.
+> 순수 C# 상태 머신·정책 계약·프로토콜 필터·배치·오디오/VFX 수학·예외 격리 가드(`TrialCleanupGuard`)는 **`HybridSmoke` (`easy-hkmp` 208 PASS)** 및 3-OS 설치기 적대적 시나리오 테스트로 자동 검증을 완료했습니다. 단, Unity `MonoBehaviour` 훅(`HeroController`·`PlayMakerFSM`·`Physics2D`·렌더링 정렬·실제 Steam P2P 중계)은 자동 테스트 범위 밖이므로, 아래 `QA-01`~`QA-55` 실기 검증이 출시 전 필수 게이트입니다.
 >
 > | 코드 | 관련 케이스 | 적용된 패치 내용 (확인 포인트) |
 > |---|---|---|
+> | **최종 재감사 하드닝 (`hybrid18`)** | `QA-01`, `QA-13`, `QA-23`, `QA-28`, `QA-37`, `QA-48`~`QA-55` | 3-OS 매니페스트(`EasyHKMP-install-manifest.tsv`) + PE/CLI 검증 순정 복원(`mzCorrupt`·외부 백업/설정 보호·부분 복원 exit `2`) · `CoopSaveManager` 외부 참조 빌드 수정 & 스냅샷 사전 캡처/메타 저장 검증 · `ServerManager` 권위 방별 `ShareFieldEnemies` 락 & 엔티티 지연 스캔 · `Trial` 초대 ID·워프 실패 통지·20초 파트너 도착 타임아웃·`ConfigSync` 리비전 단조성·`MatchStart` 게스트 검증·`MatchAbort` 지연 롤백·`TransformGen` 멱등 `BossBreak`·동일 프레임 대못 비클리핑·`TrialCleanupGuard` 예외 격리 · 보스 3종 원격 페이싱/일시정지 중력 복구/호넷 원형 실폭풍/그림 정확한 정점 오브/폴백 만료 깜빡임 · `CoopInput` NPC 투표 배타 중재 & `G` 탭 프레임 캐시 · `HKMP.csproj` 첫 실행 `package.py` & `HKMPServer` 외부 참조 빌드 |
 > | **제로베이스 전수 감사 수정** | `QA-48`~`QA-55` | 3-OS 설치기 순정 PE 검증(`>=1MB`/`MZ`/비모드)·Steam 업데이트 백업 보호·동일 초 백업 보존 · 그림 극단 추방 후 `근심 없는 멜로디` 보존 · 여왕/왕의 조각 → 왕의 영혼 지급 · 호스트 종료 시 게스트 진행 저장 & `Trial-Only` 월드 잔류 · 신들의 집 `PantheonSync` 부활 퇴장 · 사마귀 군주 2페이즈 빈사 유지 · 준비실 `RemoteNail` 격리 & 벤치 부적창 기립 방지 · 거짓 기사 정방향 & 3종 보스 원격 이동 애니메이션 & 호넷 실폭풍 `0.18s` 예고 · `TrialArmorBucket` 버스트 ID 지터 방어 · 채팅 입력 차단 & `InputHandler.OnGUI` 커서 훅 · 벤치 소환 가드 & 게임패드 `↓+LB` `CanQuickMap` 억제 |
 > | **Phase 2 풀패키지** | `QA-43`~`QA-47` | 거짓 기사(`9.5x` / 200 HP)·그림(`7.0x` / 147 HP) 프리로드/비가시화 방지 폴백 & 종료 시 투사체 정리 · 채워지는 선승제 기둥(`∞`/2선승/3선승, 리본 점등·매치포인트·우승 불기둥/후광) · 스킨 거울 석상(`DuoAppearance` 연동) · 유리병 1~3타 균열/보스 영혼 실루엣 · 3-OS 설치기 `[2] 완전 순정 복원` / `--uninstall` |
 > | **`duo-audio` 통합** | `QA-10`, `QA-22`, `QA-40`, `QA-42` | `HitHeadroom = 0.54f` 2인 피격 헤드룸 및 솔로/일시정지/연결해제 자동 원복 · `FallenMask` 명시적 `IsReviveArriving` 리셋 분리(일시정지 후 원격 재빈사 안전) · 비치명 `GroggyBonusHit` 이중 `TAKE_HIT` 제거 · 수집가 병 `sword_hit_window_1` vs `globe_break_larger` 분리 · 개전 `Zote_Tonk` `0.24s` 간격 & 승자 `crowd_cheer` vs 패자 저음 구분 |
@@ -74,7 +75,7 @@
 | **합류·투표 거절** | `N` | `↓ + 빠른 지도(LB/L1)` | |
 | **파트너 벤치 워프** | `V` (1.2초 길게) | `↓ + 빠른 지도(LB/L1)` 길게 | |
 | **결투 표지판 / 준비 벤치 / 스킨 거울** | 다가가서 `↑ (Up)` | `↑` | 준비 벤치 기립: `점프` / `↓` / 멀어지기 · 거울은 스킨 피커 즉시 오픈 |
-| **결투 초대 수락 / Ready 단축** | `F` | — | 초대 타임아웃 15초 / 준비실은 Ready 석상 대못 타격 권장 |
+| **결투 초대 수락 / Ready 단축** | `F` | `↑ + 빠른 지도(LB/L1)` | 초대 타임아웃 15초(만료 속삭임 3.5초 자동 소멸) / 준비실은 Ready 석상 대못 타격 권장 |
 | **준비실 레버 조작** | **대못 공격 전용** | **대못 공격 전용** | 주문(마력)은 반응하지 않아야 함 |
 | **보스 변신 조작 (호넷·거짓 기사·그림)** | `공격` / `주문` / `대시` | 동일 | 지상/공중 별도 기술 발동 |
 | **자동 스샷 쇼케이스** *(Debug 빌드 전용)* | `Ctrl + Shift + F11` | — | `<모드 폴더>/debug-shots/`에 6장 PNG 자동 저장 |
@@ -132,7 +133,7 @@
 - **사전 조건**: 네트워크 연결된 상태에서 게임 실행.
 - **조작 순서**: 메인 메뉴 진입 후 5초 대기 → `ModLog.txt`에서 `Updater` 또는 `EasyHKMP` 관련 로그 검색.
 - **합격 기준**:
-  - `Connor-Kasper`가 아닌 `ThunderConch/EasyHKMP` 기준으로 최신 버전을 조회하며, 현재 버전(`3.0.0-easy24-hybrid14` / `3.0.0-easy24-hybrid16`) 파싱 오류나 오탐("구버전입니다")이 뜨지 않음. *(업스트림 플레이어 수 텔레메트리는 비활성화되었으며, `설정 > HKMP > 업데이트 확인`에서 조회 On/Off 가능)*
+  - `Connor-Kasper`가 아닌 `ThunderConch/EasyHKMP` 기준으로 최신 버전을 조회하며, 현재 버전(`3.0.0-easy24-hybrid16` / `3.0.0-easy24-hybrid18`) 파싱 오류나 오탐("구버전입니다")이 뜨지 않음. *(업스트림 플레이어 수 텔레메트리는 비활성화되었으며, `설정 > HKMP > 업데이트 확인`에서 조회 On/Off 가능)*
 
 ---
 
@@ -651,7 +652,7 @@
 - **조작 순서**:
   1. 준비실 `[유리병 빈도]` 석판을 1/2/3단계 및 보스 전부 OFF(`dimmed`) 상태로 토글하며 유리병 아이콘 위치·깊이 확인.
   2. 전투 중 유리병 낙하(`dustTrail`) → 착지·잔바운스 → 1~3타 균열 + 호넷 영혼 실루엣 → 4타 파편(`ptBreakS`/`ptBreakL`) 확인.
-  3. 소환·그림자·각성 시 `PlayChargeCue`(0.45~0.55초 페이드), 개전 카운트다운(`0.24s` 간격 + `Zote_Tonk` 3박자 + `crowd_cheer`), 유리병 착지/1~3타(`sword_hit_window_1`) vs 막타(`globe_break_larger` + 호넷 함성), 호넷 포효, 스톡 리필 차임(`0.14f`), 승자 환호 vs 패자 저음을 BGM과 함께 청감 확인.
+  3. 소환·그림자·각성 시 `PlayChargeCue`(0.45~0.55초 페이드), 개전 카운트다운(`0.24s` 대기 후 `0.24s / 0.76s / 1.28s` `Zote_Tonk` 3박자 → `1.80s` `crowd_cheer`), 유리병 착지/1~3타(`sword_hit_window_1`) vs 막타(`globe_break_larger` + 호넷 함성), 호넷 포효, 스톡 리필 차임(`0.14f`), 승자 환호 vs 패자 저음을 BGM과 함께 청감 확인.
 - **합격 기준**:
   - 준비실 유리병 아이콘 1~3개가 검은 석판 **앞**에 선명하게 표시되며, 경기 중 유리병 본체·내부 호넷·균열·바닥 그림자 레이어가 겹쳐 가려지지 않음.
   - 19초짜리 원작 `FocusCharge`가 길게 늘어지거나 쌓이지 않고 0.5초 내외로 깔끔히 페이드되며, 유리병 1~3타와 4타 파열음이 명확히 구분되고 스톡 리필 차임이 BGM에 묻히지 않고 들림.
@@ -793,8 +794,8 @@
 - [ ] **PASS** / **FAIL**
 - **사전 조건**: Windows / Linux(Steam Deck) / 실제 macOS 환경.
 - **조작 순서**:
-  1. **Steam 업데이트 시뮬레이션**: 설치 후 게임 DLL이 새 순정 DLL로 갱신된 상태에서 `[2] 완전 순정 복원` 실행 → 새 순정 DLL이 옛 백업으로 덮어쓰이지 않고 그대로 유지되는지 확인.
-  2. **0바이트/손상 백업 안전성**: `Assembly-CSharp.dll.vanilla.bak`을 0바이트 파일로 바꾼 뒤 `--uninstall` 실행 → 현재 DLL이 파괴되지 않고 안내 메시지 후 안전 종료되는지 확인.
+  1. **Steam 업데이트 시뮬레이션**: 설치 후 게임 DLL(메인 또는 형제 DLL)이 새 순정 DLL로 갱신된 상태에서 `[2] 완전 순정 복원` 실행 → 매니페스트(`EasyHKMP-install-manifest.tsv`) 해시 비교로 새 순정 DLL이 옛 백업으로 덮어쓰이지 않고 그대로 유지되며 부분 복원 시 종료 코드 `2`와 Steam 무결성 안내가 출력되는지 확인.
+  2. **손상/위조 백업 & 외부 파일 보호**: `Assembly-CSharp.dll.vanilla.bak`을 0바이트 또는 `MZ`+0 패딩 1 MiB 파일로 바꾸고 외부 `Other.dll`/`Other.dll.vanilla.bak`/`Mods/HKMP/whitelist.json`을 둔 상태에서 `--uninstall` 실행 → 현재 DLL·외부 DLL·사용자 파일이 전혀 파괴/삭제되지 않고 안전 종료되는지 확인.
   3. **macOS 실기**: 브라우저로 다운로드한 `EasyHKMP-Installer.command` 실행(Finder 우클릭 실패 시 `bash EasyHKMP-Installer.command` 및 `EasyHKMP.zip` 경로 검증) 후 결과를 `D-20`에 기록.
 - **합격 기준**: 어떤 엣지 케이스에서도 게임 DLL 파괴·세이브/백업 삭제가 발생하지 않으며, macOS 실기 결과로 `D-20` 최종 확정 가능.
 

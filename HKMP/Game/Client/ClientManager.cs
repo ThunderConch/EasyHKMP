@@ -912,9 +912,12 @@ internal class ClientManager : IClientManager {
         if (!_autoConnect) {
             if (IsHybridRoom) {
                 _uiManager.OpenHybridLobby(false);
-            } else if (EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession) {
-                // Solo-signpost in-game overlay only supports HybridCoop rooms; disconnect cleanly
-                // instead of attempting to open the Main Menu save slot picker mid-gameplay.
+            } else if (EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession ||
+                       EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.PendingMenuLaunch) {
+                // TE-06: Trial of Rivals (both solo signpost & main-menu shortcut) only works in HybridCoop rooms.
+                // Clear pending launch flags and disconnect cleanly instead of entering a non-Hybrid room and hanging.
+                EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.PendingMenuLaunch = false;
+                EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession = false;
                 UiManager.InternalChatBox.AddMessage(CoopText.Pick(
                     "Trial of Rivals requires a HybridCoop room.",
                     "결투의 시련은 HybridCoop 방에서만 참가할 수 있습니다."));
@@ -1099,6 +1102,10 @@ internal class ClientManager : IClientManager {
         foreach (var playerEnterScene in alreadyInScene.PlayerEnterSceneList) {
             Logger.Info($"Updating already in scene player with ID: {playerEnterScene.Id}");
             OnPlayerEnterScene(playerEnterScene);
+        }
+
+        if (_fullSynchronisation && OwnBosses.IsHybrid) {
+            _entityManager.CompleteDeferredHybridScan(alreadyInScene.ShareFieldEnemies);
         }
 
         _roomManager.OnEnterRoom();

@@ -27,12 +27,12 @@
 | `02-shade-revive/` | [aesthetic-and-verification.md](02-shade-revive/aesthetic-and-verification.md) | `easy-hkmp` 통합 완료 | **Ink & Soul 비주얼/오디오 가이드** · 시머 우선/지연 속삭임 UI · `VisualShowcase` & `HybridSmoke` 자동 검증 |
 | `03-one-click-installer/` | [installer-spec.md](03-one-click-installer/installer-spec.md) | `easy-hkmp` 통합 완료 | **Win · macOS · Linux/Steam Deck 원클릭 설치기 & 순정 복원** — 압축 해제 없이 파일 1개로 자동 설치·백업·완전 순정 복원(`--uninstall`) |
 | `04-trial-of-rivals/` | [boss-brawl-gdd.md](04-trial-of-rivals/boss-brawl-gdd.md) | `easy-hkmp` 통합 완료 *(동기화: `feat/trial-of-rivals`)* | **결투의 시련 (Trial of Rivals)** — 3↔5스톡 · 4타 수집가 유리병 · 15초 보스 변신(**호넷 · 거짓 기사 · 그림**) · 40% 리키 버킷 · 준비실 석판/레버 · 채워지는 선승제 기둥 · 스킨 거울 석상 |
-| *(결정 기록)* | [open-design-decisions.md](open-design-decisions.md) | `easy-hkmp` 확정 기록 | `D-01`~`D-18` 배포·버전·기획·오디오 의사결정 확정 이력 |
+| *(결정 기록)* | [open-design-decisions.md](open-design-decisions.md) | `easy-hkmp` 확정 기록 | `D-01`~`D-22` 배포·버전·기획·오디오 의사결정 확정 이력 |
 
 ---
 
 ## 구현 현황 요약
 
-- **통합 완료 (`easy-hkmp`, `3.0.0-easy24-hybrid16` / 프로토콜 `trial-9`)**: Steam P2P 연결, 전용 코옵 프로필, 필드 잡몹 공유(기본 ON)·공유 보스 4단계 어그로, 동행(Carry), 벤치 워프, 보스 소환 사인, 그림자 부활 & 크로스씬 원격 그림자 처치, 2인 외형 구분(`Three Prongs`), 2인 오디오 믹스 헤드룸, **결투의 시련 Phase 1+2 풀패키지(호넷 · 거짓 기사 · 그림 3대 역할군, 준비실 채워지는 선승제 영혼 구슬 기둥 `∞`/2선승/3선승, 스킨 교체 거울 석상, 수집가 유리병 균열 강화)**, **3-OS 1-Click 설치기 & 원클릭 순정 복원(`--uninstall`)**
-- **보존 브랜치 (`feat/shade-revive`, `3.0.0-easy24-hybrid14` / 프로토콜 `shade-6`)**: 결투의 시련 미포함 Co-op + 그림자 부활 전용 스냅샷
+- **통합 완료 (`easy-hkmp`, `3.0.0-easy24-hybrid18` / 프로토콜 `trial-11`)**: Steam P2P 연결, 전용 코옵 프로필, 서버 권위 방별 필드 잡몹 공유(기본 ON)·공유 보스 4단계 어그로, 동행(Carry), 벤치 워프, 보스 소환 사인, 그림자 부활 & 크로스씬 원격 그림자 처치, 2인 외형 구분(`Three Prongs`), 2인 오디오 믹스 헤드룸, **결투의 시련 Phase 1+2 풀패키지(호넷 · 거짓 기사 · 그림 3대 역할군, 준비실 채워지는 선승제 영혼 구슬 기둥 `∞`/2선승/3선승, 스킨 교체 거울 석상, 수집가 유리병 균열 강화)**, **3-OS 1-Click 설치기 & 매니페스트 검증 순정 복원(`--uninstall`)**
+- **보존 브랜치 (`feat/shade-revive`, `3.0.0-easy24-hybrid16` / 프로토콜 `shade-8`)**: 결투의 시련 미포함 Co-op + 그림자 부활 전용 스냅샷
 - **추후 확장 (`Phase 3+`)**: 2인 Steam 원격 QA 완료 후 `IBrawlBoss` 규격 기반 본편 추가 보스 확장

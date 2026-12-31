@@ -149,7 +149,7 @@ namespace EasyHKMP.HybridCoop.Revive
                 {
                     Hkmp.Ui.CoopHud.DelayedWhisper(
                         CoopText.Pick("Subdue the Shade with your nail", "대못으로 그림자를 제압하세요"),
-                        Time.unscaledTime - _partnerDownedAt, 4.5f);
+                        Time.unscaledTime - _partnerDownedAt, 5.5f);
                     return;
                 }
                 if (!_learnedRescue)

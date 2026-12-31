@@ -60,6 +60,7 @@ class Gameplay {
         target.GetType().GetMethod(method,BindingFlags.NonPublic|BindingFlags.Instance).Invoke(target,args);
     void Tick(KeyCode key=KeyCode.None,float dt=0){
         Select();
+        Time.frameCount++;
         Input.key=key;
         Time.deltaTime=dt;
         net.Read();

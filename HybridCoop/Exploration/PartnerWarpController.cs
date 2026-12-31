@@ -46,6 +46,7 @@ namespace EasyHKMP.HybridCoop.Exploration
         private ProxyShade _proxyShade;
         private string _pendingShadeClear;
         private uint _pendingShadeClearId;
+        private int _pendingShadeProfileId;
 
         internal bool IsChanneling => _phase is WarpPhase.AwaitingStart or WarpPhase.Channeling or WarpPhase.AwaitingConfirm;
 
@@ -107,11 +108,16 @@ namespace EasyHKMP.HybridCoop.Exploration
                 var game = GameManager.UnsafeInstance;
                 if (game && !game.IsInSceneTransition && game.gameState == GameState.PLAYING && HeroController.SilentInstance)
                 {
+                    int curSlot = game.profileID;
                     string pending = _pendingShadeClear;
                     uint pendingId = _pendingShadeClearId;
+                    int expectedSlot = _pendingShadeProfileId;
                     _pendingShadeClear = null;
                     _pendingShadeClearId = 0;
-                    RecoverLocalShade(pending, pendingId);
+                    _pendingShadeProfileId = 0;
+                    // S1: Only apply pending shade recovery if still connected and on the same save slot.
+                    if (_transport.IsConnected && (expectedSlot <= 0 || curSlot == expectedSlot))
+                        RecoverLocalShade(pending, pendingId);
                 }
             }
 
@@ -176,6 +182,7 @@ namespace EasyHKMP.HybridCoop.Exploration
             {
                 _pendingShadeClear = clearedScene;
                 _pendingShadeClearId = clearedShadeId;
+                _pendingShadeProfileId = game ? game.profileID : 0;
                 return;
             }
             if (data == null || string.IsNullOrEmpty(data.shadeScene) || data.shadeScene == "None" ||
@@ -708,6 +715,10 @@ namespace EasyHKMP.HybridCoop.Exploration
                 Destroy(_proxyShade.gameObject);
                 _proxyShade = null;
             }
+            _pendingShadeClear = null;
+            _pendingShadeClearId = 0;
+            _pendingShadeProfileId = 0;
+            _shadeTracker.Clear();
             _remoteKey = null;
             _lastShadeScene = null;
             _nextPosition = 0f;
