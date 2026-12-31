@@ -945,11 +945,14 @@ internal class ClientManager : IClientManager {
         if (message != null) {
             UiManager.InternalChatBox.AddMessage(message);
         }
-        
-        _uiManager.ReturnToMainMenuFromGame();
+
+        bool saveCoopProgress = IsHybridRoom &&
+            EasyHKMP.HybridCoop.Core.HybridCoopManager.Instance?.SaveManager?.HasLoadedSlot == true;
 
         // Disconnect without sending the server that we disconnect, because the server knows that already
         InternalDisconnect();
+
+        _uiManager.ReturnToMainMenuFromGame(saveProgress: saveCoopProgress);
     }
 
     /// <summary>
@@ -1685,11 +1688,14 @@ internal class ClientManager : IClientManager {
             return;
         }
         
-        _uiManager.ReturnToMainMenuFromGame();
-        
         UiManager.InternalChatBox.AddMessage(message);
 
+        bool saveCoopProgress = IsHybridRoom &&
+            EasyHKMP.HybridCoop.Core.HybridCoopManager.Instance?.SaveManager?.HasLoadedSlot == true;
+
         Disconnect();
+
+        _uiManager.ReturnToMainMenuFromGame(saveProgress: saveCoopProgress);
     }
 
     /// <summary>

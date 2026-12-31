@@ -17,7 +17,8 @@ namespace EasyHKMP.HybridCoop.Exploration
     {
         PlayerBool, PlayerInt, ScenePersistentBool, UniquePickupId,
         ShopPurchaseRequest, ShopPurchaseConfirm, ShopPurchaseReject, ShopPurchaseCommit, ShopPurchaseAbort,
-        ShopPurchaseCompleted
+        ShopPurchaseCompleted,
+        RequestSnapshot
     }
 
     public class ItemFlagSyncManager
@@ -53,6 +54,7 @@ namespace EasyHKMP.HybridCoop.Exploration
         public readonly HashSet<string> SharedBoolFlags = new(StringComparer.Ordinal);
         public readonly HashSet<string> SharedSceneFlags = new(StringComparer.Ordinal);
         public readonly Dictionary<string, int> SharedIntFlags = new(StringComparer.Ordinal);
+        public IReadOnlyDictionary<string, int> PickupRewards => _pickupRewards;
 
         internal event Action<SyncPayloadKind, string, ushort, int> OnShopPurchasePacket;
         internal Func<string, bool> IsLocalShopPurchase;
@@ -243,6 +245,12 @@ namespace EasyHKMP.HybridCoop.Exploration
             if (key.Length == 0 || key.Length > MaxKeyLength || stream.Position != stream.Length)
                 return;
 
+            if (kind == SyncPayloadKind.RequestSnapshot)
+            {
+                ResendProgress();
+                return;
+            }
+
             if (kind is >= SyncPayloadKind.ShopPurchaseRequest and <= SyncPayloadKind.ShopPurchaseCompleted)
             {
                 if (IsShopStockKey(key))
@@ -313,7 +321,8 @@ namespace EasyHKMP.HybridCoop.Exploration
         }
 
         public void RestoreProgress(IEnumerable<string> flags, IEnumerable<string> pickups,
-            IDictionary<string, int> ints = null, IEnumerable<string> scenes = null)
+            IDictionary<string, int> ints = null, IEnumerable<string> scenes = null,
+            IDictionary<string, int> pickupRewards = null)
         {
             ApplyRemote(() =>
             {
@@ -324,15 +333,12 @@ namespace EasyHKMP.HybridCoop.Exploration
                 {
                     if (string.IsNullOrEmpty(pickup) || !TryGetSceneKey(pickup, out var item))
                         continue;
-                    for (int reward = 0; reward < CountedPickups.Length; reward++)
-                    {
-                        if (!IsKnownPickup(item, reward))
-                            continue;
-                        CollectedUniquePickups.Add(pickup);
-                        _pickupRewards[pickup] = reward;
-                        ApplySceneFlag(item, true);
-                        break;
-                    }
+                    int reward = PickupRewardResolver.Resolve(pickup, pickupRewards, CountedPickups.Length,
+                        r => IsKnownPickup(item, r));
+                    if (reward < 0) continue;
+                    CollectedUniquePickups.Add(pickup);
+                    _pickupRewards[pickup] = reward;
+                    ApplySceneFlag(item, true);
                 }
 
                 if (ints != null)
@@ -346,6 +352,12 @@ namespace EasyHKMP.HybridCoop.Exploration
                     ApplySceneFlag(item, false);
                 }
             });
+        }
+
+        public void RequestPartnerSnapshot()
+        {
+            if (_transport.IsConnected)
+                SendFlag(SyncPayloadKind.RequestSnapshot, "sync", 1);
         }
 
         public void ResendProgress()
@@ -376,14 +388,14 @@ namespace EasyHKMP.HybridCoop.Exploration
             }
         }
 
-        public void ResetProgress()
+        public void ResetProgress(bool keepPending = false)
         {
             SharedBoolFlags.Clear();
             SharedIntFlags.Clear();
             SharedSceneFlags.Clear();
             CollectedUniquePickups.Clear();
             _pickupRewards.Clear();
-            _pendingChanges.Clear();
+            if (!keepPending) _pendingChanges.Clear();
             _snapshotToSend.Clear();
         }
 
@@ -422,6 +434,15 @@ namespace EasyHKMP.HybridCoop.Exploration
             {
                 data.hasNailArt = true;
                 data.hasAllNailArts = data.hasCyclone && data.hasDashSlash && data.hasUpwardSlash;
+            }
+            else if (name is "gotQueenFragment" or "gotKingFragment")
+            {
+                data.gotCharm_36 = true;
+                data.hasCharm = true;
+                int expectedState = (data.gotQueenFragment && data.gotKingFragment) ? 3 : 1;
+                if (data.royalCharmState < expectedState)
+                    data.SetInt("royalCharmState", expectedState);
+                data.CountCharms();
             }
             else if (name == "hasAcidArmour")
             {

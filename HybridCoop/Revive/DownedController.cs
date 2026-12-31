@@ -101,6 +101,7 @@ namespace EasyHKMP.HybridCoop.Revive
             On.HeroController.CanFocus += CanFocus;
             On.PlayerData.TakeHealth += OnTakeHealth;
             On.BossSceneController.EndBossScene += OnBossSceneCompleted;
+            On.TransitionPoint.OnTriggerEnter2D += OnTransitionTrigger;
             UnitySceneManager.activeSceneChanged += OnSceneChanged;
             _transport.OnPartnerDisconnected += OnPartnerDisconnected;
             if (_transport is EasyHKMPTransportAdapter adapter)
@@ -140,10 +141,38 @@ namespace EasyHKMP.HybridCoop.Revive
             if (self != PlayerData.instance || !IsProtected) orig(self, amount);
         }
 
+        private void OnTransitionTrigger(On.TransitionPoint.orig_OnTriggerEnter2D orig, TransitionPoint self, Collider2D other)
+        {
+            // Prevent a downed shell from crawling into a room exit for a free 1-mask self-revive.
+            if (IsDowned && !_allowVanillaDeath && other &&
+                (other.CompareTag("Player") || other.gameObject == HeroController.SilentInstance?.gameObject))
+            {
+                return;
+            }
+            orig(self, other);
+        }
+
         private void OnHeroTakeDamage(On.HeroController.orig_TakeDamage orig, HeroController self,
             GameObject source, GlobalEnums.CollisionSide side, int amount, int hazardType)
         {
-            if (!IsProtected) orig(self, source, side, amount, hazardType);
+            if (!IsProtected)
+            {
+                bool isReviveShadeSource = source && (source.GetComponent<ReviveShade>() != null ||
+                    source.name.StartsWith("HybridCoop Shade", StringComparison.Ordinal));
+                var bsc = isReviveShadeSource ? BossSceneController.Instance : null;
+                if (bsc != null && bsc.BossLevel >= 1)
+                {
+                    // Keep ReviveShade hits at 1 mask even in Ascended/Radiant Godhome rooms.
+                    int savedLevel = bsc.BossLevel;
+                    bsc.BossLevel = 0;
+                    try { orig(self, source, side, 1, hazardType); }
+                    finally { bsc.BossLevel = savedLevel; }
+                }
+                else
+                {
+                    orig(self, source, side, amount, hazardType);
+                }
+            }
 
             // Hazard 1 is normal enemy damage. Hazards 2–5 are spikes, acid, lava and pits.
             if (IsProtected && amount > 0 && hazardType is >= 2 and <= 5)
@@ -426,14 +455,22 @@ namespace EasyHKMP.HybridCoop.Revive
                 // 1st: full, 2nd: half (min 2), 3rd: 2 masks, 4th+: 1 mask.
                 var data = PlayerData.instance;
                 bool joni = data != null && data.equippedCharm_27;
+                int effectiveWhite = data == null ? 5
+                    : (BossSequenceController.BoundShell
+                        ? Math.Min(Math.Max(1, data.maxHealth), Math.Max(1, BossSequenceController.BoundMaxHealth))
+                        : Math.Max(1, data.maxHealth));
+                // With Joni's Blessing, Hollow Knight keeps 1 mask in data.health + joniHealthBlue extra blue masks.
                 int maxHp = data == null ? 5
-                    : joni ? Math.Max(1, data.joniHealthBlue > 0 ? data.joniHealthBlue : data.maxHealthBase)
-                    : Math.Max(1, data.maxHealth);
+                    : joni
+                        ? (BossSequenceController.BoundShell
+                            ? Math.Max(1, BossSequenceController.BoundMaxHealth)
+                            : Math.Max(1, (data.joniHealthBlue > 0 ? data.joniHealthBlue : effectiveWhite) + 1))
+                        : effectiveWhite;
                 int targetHp = downCount <= 1 ? maxHp
                     : downCount == 2 ? Math.Max(2, maxHp / 2)
                     : downCount == 3 ? 2
                     : 1;
-                if (!joni && targetHp >= maxHp) hero.MaxHealth();
+                if (!joni && targetHp >= maxHp && !BossSequenceController.BoundShell) hero.MaxHealth();
                 else RestoreHealthTo(hero, Math.Min(targetHp, maxHp));
             }
             if (!awakening) StartReviveBlink(hero);
@@ -479,7 +516,8 @@ namespace EasyHKMP.HybridCoop.Revive
 
         private void CheckPartyWipe()
         {
-            if (!_transport.IsHost || !IsDowned || _reviveArriving || !IsPartnerDowned) return;
+            if (!_transport.IsHost || !IsDowned || IsAwakening || _reviveArriving ||
+                !IsPartnerDowned || IsPartnerAwakening) return;
 
             Send(new ReviveStatePacket
             {
@@ -591,6 +629,8 @@ namespace EasyHKMP.HybridCoop.Revive
             _lastRegularBossAlive = float.NegativeInfinity;
             _nextSafetySample = 0;
             _wasAtSpaBench = false;
+            if (next.name == "Menu_Title")
+                _awakeningDone = false;
         }
 
         private void OnPartnerLeftScene(IClientPlayer player)
@@ -616,6 +656,7 @@ namespace EasyHKMP.HybridCoop.Revive
             _completedPartnerEpisode = 0;
             PartnerDownScene = null;
             _remoteProtectedUntil = 0f;
+            if (PlayerData.instance?.visitedDirtmouth != true) _awakeningDone = false;
         }
 
         // Awakening in Tutorial_01 is non-lethal so leaving wakes cleanly; a real combat down
@@ -680,7 +721,13 @@ namespace EasyHKMP.HybridCoop.Revive
             CheckSpaBench(scene);
             if (BossArenaDetector.DetectCurrentEncounter() is EncounterType.NormalBoss or EncounterType.DreamBoss)
             {
-                if (BossArenaDetector.HasLiveRegularBoss(scene)) _lastRegularBossAlive = now;
+                if (BossArenaDetector.HasLiveRegularBoss(scene))
+                {
+                    _lastRegularBossAlive = now;
+                    // Multi-phase bosses (e.g. Mantis Lords phase 2 > 3.25s transition) re-appear in the same room:
+                    // clear _encounterEnded so revive rules resume immediately!
+                    if (_encounterEnded) _encounterEnded = false;
+                }
             }
 
             if (!_encounterEnded && now - _lastRegularBossAlive >= 2.5f && !float.IsNegativeInfinity(_lastRegularBossAlive))
@@ -780,7 +827,11 @@ namespace EasyHKMP.HybridCoop.Revive
                 if (TryGroundedPosition(hero, marker.transform.position, 10f, out Vector2 safe)) Consider(safe);
             }
 
-            if (closest.HasValue) StartShellBounce(hero, closest.Value);
+            if (closest.HasValue)
+            {
+                if (IsDowned) StartShellBounce(hero, closest.Value);
+                else PlaceHero(hero, closest.Value);
+            }
             else StartCoroutine(RunHazardRespawn(hero));
 
             void Consider(Vector2 safe)
@@ -916,6 +967,7 @@ namespace EasyHKMP.HybridCoop.Revive
             On.HeroController.CanFocus -= CanFocus;
             On.PlayerData.TakeHealth -= OnTakeHealth;
             On.BossSceneController.EndBossScene -= OnBossSceneCompleted;
+            On.TransitionPoint.OnTriggerEnter2D -= OnTransitionTrigger;
             UnitySceneManager.activeSceneChanged -= OnSceneChanged;
             if (_transport != null) _transport.OnPartnerDisconnected -= OnPartnerDisconnected;
             if (_transport is EasyHKMPTransportAdapter adapter)

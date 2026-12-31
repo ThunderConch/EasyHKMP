@@ -43,6 +43,7 @@ namespace EasyHKMP.HybridCoop.Infra
         public int SlotId;
         public List<string> SharedBoolFlags = new List<string>();
         public List<string> CollectedUniquePickups = new List<string>();
+        public Dictionary<string, int> CollectedPickupRewards = new Dictionary<string, int>();
         public Dictionary<string, int> SharedIntFlags = new Dictionary<string, int>();
         public List<string> SharedSceneFlags = new List<string>();
         public List<string> NpcDecisions = new List<string>();
@@ -125,7 +126,8 @@ namespace EasyHKMP.HybridCoop.Infra
             _snapshot = new HybridCoopSaveFile { SlotId = slotId };
             _resumePosition = null;
             _initialSpawn = null;
-            _itemSync.ResetProgress();
+            _itemSync.ResetProgress(keepPending: true);
+            _sendProgressWhenReady = true;
             HybridCoopManager.Instance?.NpcVote?.RestoreDecisions(null);
         }
 
@@ -191,6 +193,8 @@ namespace EasyHKMP.HybridCoop.Infra
                 _sendProgressWhenReady = false;
                 _itemSync.FlushPendingProgress();
                 _itemSync.ResendProgress();
+                _itemSync.RequestPartnerSnapshot();
+                HybridCoopManager.Instance?.NpcVote?.BroadcastDecisions();
             }
 
             var saved = _resumePosition;
@@ -381,6 +385,9 @@ namespace EasyHKMP.HybridCoop.Infra
                 ReadSnapshot(path) ?? new HybridCoopSaveFile { SlotId = slotId };
             save.SharedBoolFlags = new List<string>(_itemSync.SharedBoolFlags);
             save.CollectedUniquePickups = new List<string>(_itemSync.CollectedUniquePickups);
+            save.CollectedPickupRewards = new Dictionary<string, int>();
+            foreach (var entry in _itemSync.PickupRewards)
+                save.CollectedPickupRewards[entry.Key] = entry.Value;
             save.SharedIntFlags = new Dictionary<string, int>(_itemSync.SharedIntFlags);
             save.SharedSceneFlags = new List<string>(_itemSync.SharedSceneFlags);
 
@@ -433,9 +440,25 @@ namespace EasyHKMP.HybridCoop.Infra
             _protectedSlot = slotId;
         }
 
-        private static HybridCoopSaveFile ReadSnapshot(string path) => File.Exists(path)
-            ? JsonConvert.DeserializeObject<HybridCoopSaveFile>(File.ReadAllText(path))
-            : null;
+        private static HybridCoopSaveFile ReadSnapshot(string path)
+        {
+            if (!File.Exists(path)) return null;
+            try
+            {
+                return JsonConvert.DeserializeObject<HybridCoopSaveFile>(File.ReadAllText(path));
+            }
+            catch (JsonException ex)
+            {
+                Logger.LogError($"[HybridCoop] Corrupted co-op metadata '{path}': {ex.Message}. Quarantining and continuing.");
+                try
+                {
+                    string backup = path + ".corrupt." + DateTime.UtcNow.ToString("yyyyMMddHHmmss") + ".bak";
+                    File.Move(path, backup);
+                }
+                catch { }
+                return null;
+            }
+        }
 
         private void LoadSnapshot(int slotId)
         {
@@ -452,7 +475,7 @@ namespace EasyHKMP.HybridCoop.Infra
                     return;
 
                 _itemSync.RestoreProgress(_snapshot.SharedBoolFlags, _snapshot.CollectedUniquePickups,
-                    _snapshot.SharedIntFlags, _snapshot.SharedSceneFlags);
+                    _snapshot.SharedIntFlags, _snapshot.SharedSceneFlags, _snapshot.CollectedPickupRewards);
                 var coop = HybridCoopManager.Instance;
                 coop?.NpcVote?.RestoreDecisions(_snapshot.NpcDecisions);
                 if (coop?.Config != null && _snapshot.HostConfig != null)

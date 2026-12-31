@@ -42,15 +42,18 @@ namespace UnityEngine {
     public static class Mathf {
         public static float Abs(float a)=>Math.Abs(a);
         public static float Sign(float a)=>Math.Sign(a);
+        public static float Max(float a,float b)=>Math.Max(a,b);
     }
     public static class Time {
         public static float unscaledTime,deltaTime,realtimeSinceStartup,timeScale=1;
+        public static int frameCount=1;
     }
-    public enum KeyCode { None,G,B,N }
+    public enum KeyCode { None,G,B,N,Y }
     public static class Input {
-        public static KeyCode key;
+        public static KeyCode key,keyUp;
         public static bool GetKey(KeyCode k)=>key==k;
         public static bool GetKeyDown(KeyCode k)=>key==k;
+        public static bool GetKeyUp(KeyCode k)=>keyUp==k;
     }
     public static class Application { public static bool CanStreamedLevelBeLoaded(string s)=>true; }
     public static class Screen { public static int width,height; }
@@ -177,6 +180,7 @@ namespace EasyHKMP.HybridCoop.Core {
         public static bool InReviveRuleScene;
         public static bool IsReviveRuleScene()=>InReviveRuleScene;
         public static bool HasLiveRegularBoss(Scene s)=>true;
+        public static bool HasUnbeatenRegularBoss(Scene s)=>true;
         public static bool IsDreamEncounter(string s)=>false;
         public static bool IsColosseumScene(string s)=>false;
     }

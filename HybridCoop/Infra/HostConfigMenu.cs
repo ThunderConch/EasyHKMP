@@ -60,7 +60,12 @@ namespace EasyHKMP.HybridCoop.Infra
         private bool _partnerLatchedShare = true;
         private string _localLatchedScene;
         private bool _localLatchedShare = true;
+        private uint _settingsSeq;
+        private uint _roomNoticeSeq;
+        private MonotonicSequenceGate _remoteSettingsGate;
+        private MonotonicSequenceGate _remoteRoomNoticeGate;
         private bool _visible;
+        internal bool IsVisible => _visible || ForceShowcaseVisible;
         internal bool ForceShowcaseVisible { get; set; }
         internal bool SuppressMenu { get; set; }
 
@@ -93,12 +98,15 @@ namespace EasyHKMP.HybridCoop.Infra
         private void SendRoomShareNotice(string sceneName, bool share)
         {
             if (_transport == null || !_transport.IsConnected || string.IsNullOrEmpty(sceneName)) return;
+            unchecked { _roomNoticeSeq++; }
+            if (_roomNoticeSeq == 0) _roomNoticeSeq = 1;
             using var buffer = new MemoryStream();
             using var writer = new BinaryWriter(buffer);
             writer.Write((byte)0xFF);
             writer.Write((byte)0xFE);
             writer.Write(sceneName);
             writer.Write(share);
+            writer.Write(_roomNoticeSeq);
             _router.SendReliable(HybridPacketId.BossSettings, buffer.ToArray());
         }
 
@@ -123,7 +131,7 @@ namespace EasyHKMP.HybridCoop.Infra
                 return;
             }
 
-            if (Input.GetKeyDown(KeyCode.F10)) _visible = !_visible;
+            if (!CoopInput.IsTextInputActive && Input.GetKeyDown(KeyCode.F10)) _visible = !_visible;
             if (_sentHp != _config.BossHpMultiplier || _sentSoul != _config.BossSoulGainMultiplier ||
                 _sentUnvisitedWarp != _config.AllowUnvisitedBenchWarp || _sentFieldRevive != _config.AllowFieldRevive ||
                 _sentShareFieldEnemies != _config.ShareFieldEnemies)
@@ -144,10 +152,10 @@ namespace EasyHKMP.HybridCoop.Infra
             GUILayout.BeginArea(new Rect(rect.x + pad, rect.y + pad, rect.width - pad * 2f, rect.height - pad * 2f));
             Hkmp.Ui.CoopHud.Header(CoopText.Pick("Host settings (F10)", "호스트 설정 (F10)"));
             Hkmp.Ui.CoopHud.Label(CoopText.Pick($"Boss health ×{_config.BossHpMultiplier:F1}", $"보스 체력 {_config.BossHpMultiplier:F1}배"));
-            _config.BossHpMultiplier = Mathf.Round(GUILayout.HorizontalSlider(_config.BossHpMultiplier, 1f, 3f) * 10f) / 10f;
+            _config.BossHpMultiplier = Hkmp.Ui.CoopHud.Slider(_config.BossHpMultiplier, 1f, 3f, 0.1f);
             GUILayout.Space(4f * scale);
             Hkmp.Ui.CoopHud.Label(CoopText.Pick($"SOUL per boss hit ×{_config.BossSoulGainMultiplier:F1}", $"보스전 영혼 획득량 {_config.BossSoulGainMultiplier:F1}배"));
-            _config.BossSoulGainMultiplier = Mathf.Round(GUILayout.HorizontalSlider(_config.BossSoulGainMultiplier, 0.5f, 1.5f) * 10f) / 10f;
+            _config.BossSoulGainMultiplier = Hkmp.Ui.CoopHud.Slider(_config.BossSoulGainMultiplier, 0.5f, 1.5f, 0.1f);
             GUILayout.Space(6f * scale);
             _config.ShareFieldEnemies = Hkmp.Ui.CoopHud.Toggle(_config.ShareFieldEnemies,
                 CoopText.Pick("Share field enemies (next room)", "필드 잡몹 공유 (다음 방부터)"));
@@ -177,6 +185,8 @@ namespace EasyHKMP.HybridCoop.Infra
             _sentUnvisitedWarp = _config.AllowUnvisitedBenchWarp;
             _sentFieldRevive = _config.AllowFieldRevive;
             _sentShareFieldEnemies = _config.ShareFieldEnemies;
+            unchecked { _settingsSeq++; }
+            if (_settingsSeq == 0) _settingsSeq = 1;
             using var buffer = new MemoryStream();
             using var writer = new BinaryWriter(buffer);
             writer.Write(_sentHp);
@@ -184,6 +194,7 @@ namespace EasyHKMP.HybridCoop.Infra
             writer.Write(_sentUnvisitedWarp);
             writer.Write(_sentFieldRevive);
             writer.Write(_sentShareFieldEnemies);
+            writer.Write(_settingsSeq);
             _router.SendReliable(HybridPacketId.BossSettings, buffer.ToArray());
         }
 
@@ -191,15 +202,26 @@ namespace EasyHKMP.HybridCoop.Infra
         {
             if (sender != _transport.PartnerPlayerId || !_transport.IsConnected) return;
 
-            // Room-latch handshake ([0xFF, 0xFE, sceneName, bool share]): accepted by both Host and Guest.
+            // Room-latch handshake ([0xFF, 0xFE, sceneName, bool share, uint seq]): accepted by both Host and Guest.
             if (payload.Length >= 4 && payload[0] == 0xFF && payload[1] == 0xFE)
             {
                 try
                 {
                     using var ms = new MemoryStream(payload, 2, payload.Length - 2);
                     using var br = new BinaryReader(ms);
-                    _partnerLatchedScene = br.ReadString();
-                    _partnerLatchedShare = br.ReadBoolean();
+                    string scene = br.ReadString();
+                    bool share = br.ReadBoolean();
+                    uint seq = ms.Position + 4 <= ms.Length ? br.ReadUInt32() : 0u;
+                    if (!_remoteRoomNoticeGate.TryAccept(seq)) return;
+                    _partnerLatchedScene = scene;
+                    _partnerLatchedShare = share;
+                    // Simultaneous-entry tie-breaker: if both peers latched the same scene concurrently with
+                    // different values, Guest yields to Host's room latch.
+                    if (!_transport.IsHost && !string.IsNullOrEmpty(scene) &&
+                        string.Equals(_localLatchedScene, scene, StringComparison.Ordinal))
+                    {
+                        _localLatchedShare = share;
+                    }
                 }
                 catch { }
                 return;
@@ -211,7 +233,7 @@ namespace EasyHKMP.HybridCoop.Infra
                 return;
             }
 
-            if (payload.Length < 2 * sizeof(float) || payload.Length > 2 * sizeof(float) + 3) return;
+            if (payload.Length < 2 * sizeof(float) || payload.Length > 2 * sizeof(float) + 3 + sizeof(uint)) return;
             using var buffer = new MemoryStream(payload);
             using var reader = new BinaryReader(buffer);
             float hp = reader.ReadSingle();
@@ -219,7 +241,9 @@ namespace EasyHKMP.HybridCoop.Infra
             bool unvisitedWarp = payload.Length > 2 * sizeof(float) && reader.ReadBoolean();
             bool fieldRevive = payload.Length > 2 * sizeof(float) + 1 && reader.ReadBoolean();
             bool shareFieldEnemies = payload.Length <= 2 * sizeof(float) + 2 || reader.ReadBoolean();
+            uint settingsSeq = buffer.Position + 4 <= buffer.Length ? reader.ReadUInt32() : 0u;
             if (!(hp >= 1f && hp <= 3f && soul >= 0.5f && soul <= 1.5f)) return;
+            if (!_remoteSettingsGate.TryAccept(settingsSeq)) return;
             _remoteHp = hp;
             _remoteSoul = soul;
             _remoteUnvisitedWarp = unvisitedWarp;
@@ -247,6 +271,8 @@ namespace EasyHKMP.HybridCoop.Infra
             _remoteShareFieldEnemies = true;
             _partnerLatchedScene = null;
             _partnerLatchedShare = true;
+            _remoteSettingsGate.Reset();
+            _remoteRoomNoticeGate.Reset();
         }
 
         private void OnDestroy()

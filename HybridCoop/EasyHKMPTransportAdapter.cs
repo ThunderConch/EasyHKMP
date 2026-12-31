@@ -19,7 +19,7 @@ namespace EasyHKMP.HybridCoop;
 
 internal sealed class EasyHKMPTransportAdapter : IHybridTransport {
     private const string AddonName = "HybridCoop";
-    private const string ProtocolVersion = "shade-6";
+    private const string ProtocolVersion = "shade-7";
     private const int MaxPayloadLength = 2048;
 
     private readonly HybridClientAddon _addon;
@@ -32,6 +32,7 @@ internal sealed class EasyHKMPTransportAdapter : IHybridTransport {
 
     public bool IsConnected => ClientManager.IsHybridRoom && _addon.IsConnected && _partnerId.HasValue &&
         ClientManager.Players.Count == 1 && ClientManager.GetPlayer(_partnerId.Value) != null;
+    internal bool IsServerConnected => _addon.IsConnected;
     public bool IsHost { get; private set; }
     public ushort LocalPlayerId { get; private set; }
     public ushort PartnerPlayerId => _partnerId.GetValueOrDefault();
@@ -96,13 +97,10 @@ internal sealed class EasyHKMPTransportAdapter : IHybridTransport {
     }
 
     private void DispatchIncoming(MessageData data) {
-        if (IsConnected && data.SenderId == _partnerId && IsHybridPacket(data.Type)) {
+        if (IsConnected && data.SenderId == _partnerId && HybridTransportRelay.ShouldAcceptPacketType(data.Type)) {
             OnPacketReceived?.Invoke(data.Type, data.SenderId, data.Payload);
         }
     }
-
-    internal static bool IsHybridPacket(byte type) =>
-        Enum.IsDefined(typeof(HybridPacketId), (HybridPacketId)type);
 
     private enum AddonPacketId : byte { RequestSession, Session, Reliable, Unreliable }
 
@@ -184,7 +182,7 @@ internal sealed class EasyHKMPTransportAdapter : IHybridTransport {
         }
 
         public void Send(byte type, byte[] payload, bool reliable) {
-            if (!adapter.IsConnected || !IsHybridPacket(type)) return;
+            if (!adapter.IsConnected || !HybridTransportRelay.ShouldAcceptPacketType(type)) return;
             if (payload == null) throw new ArgumentNullException(nameof(payload));
             if (payload.Length > MaxPayloadLength) throw new ArgumentOutOfRangeException(nameof(payload));
 
@@ -237,14 +235,14 @@ internal sealed class EasyHKMPTransportAdapter : IHybridTransport {
         }
 
         private void RelayReliable(ushort senderId, ReliableMessageData message) {
-            if (!IsHybridPacket(message.Type) || !TryGetPair(senderId, out _, out var partner)) return;
+            if (!HybridTransportRelay.ShouldAcceptPacketType(message.Type) || !TryGetPair(senderId, out _, out var partner)) return;
 
             message.SenderId = senderId;
             _sender.SendCollectionData(AddonPacketId.Reliable, message, partner.Id);
         }
 
         private void RelayUnreliable(ushort senderId, MessageData message) {
-            if (!IsHybridPacket(message.Type) || !TryGetPair(senderId, out _, out var partner)) return;
+            if (!HybridTransportRelay.ShouldAcceptPacketType(message.Type) || !TryGetPair(senderId, out _, out var partner)) return;
 
             message.SenderId = senderId;
             _sender.SendSingleData(AddonPacketId.Unreliable, message, partner.Id);

@@ -154,6 +154,9 @@ internal class SkinPicker {
     private bool _isOpenAtBench;
     private int _lastHealth;
 
+    private static int _openCount;
+    internal static bool AnyOpen => _openCount > 0;
+
     /// <summary>
     /// Whether the panel is open.
     /// </summary>
@@ -442,6 +445,7 @@ internal class SkinPicker {
 
     private void OpenNow() {
         _opening = Opening.None;
+        if (!IsOpen) _openCount++;
         IsOpen = true;
 
         FindSkins();
@@ -521,6 +525,7 @@ internal class SkinPicker {
         }
 
         IsOpen = false;
+        if (_openCount > 0) _openCount--;
         _view.SetActive(false);
         _previews.Stop();
         _releaseTime = Time.unscaledTime + MaxReleaseTime;

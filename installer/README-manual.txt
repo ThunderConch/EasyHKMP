@@ -47,7 +47,9 @@ You don't have to do this again for a new version of the mod. Press Update under
 Only when Steam updates the game itself, the Modding API is gone. Then do steps 2 to 4 again.
 
 REMOVE IT
-Delete Managed/Mods/HKMP. To get rid of the Modding API too, right-click Hollow Knight in Steam > Properties >
+Run EasyHKMP-Installer and choose [2] Uninstall & Restore Vanilla (or pass --uninstall) to remove HKMP and restore the
+backed-up vanilla Assembly-CSharp.dll automatically (your saves and backups are never touched).
+Or delete Managed/Mods/HKMP manually. To get rid of the Modding API too, right-click Hollow Knight in Steam > Properties >
 Installed Files > Verify integrity of game files. If you use other mods, leave the Modding API there, they need it.
 
 If you get stuck, tell me where: https://github.com/ThunderConch/EasyHKMP/issues

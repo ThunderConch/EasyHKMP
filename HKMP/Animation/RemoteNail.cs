@@ -86,6 +86,11 @@ internal class RemoteNail : MonoBehaviour {
     private bool _hasShamanStone;
 
     /// <summary>
+    /// The remote player object that owns this attack (for accurate boss aggro attribution).
+    /// </summary>
+    internal GameObject OwnerPlayer;
+
+    /// <summary>
     /// Register the hooks for hits by other players.
     /// </summary>
     public static void RegisterHooks() {
@@ -154,6 +159,7 @@ internal class RemoteNail : MonoBehaviour {
         var player = Get(playerObject);
         remoteNail._damage = player._damage;
         remoteNail._hasShamanStone = player._hasShamanStone;
+        remoteNail.OwnerPlayer = playerObject;
     }
 
     /// <summary>
@@ -239,7 +245,9 @@ internal class RemoteNail : MonoBehaviour {
         // Some attacks are attached to the container of the player object
         var container = playerObject.transform.parent ? playerObject.transform.parent.gameObject : playerObject;
         var remoteNail = container.GetComponent<RemoteNail>();
-        return remoteNail ? remoteNail : container.AddComponent<RemoteNail>();
+        if (!remoteNail) remoteNail = container.AddComponent<RemoteNail>();
+        if (playerObject) remoteNail.OwnerPlayer = playerObject;
+        return remoteNail;
     }
 
     /// <summary>
@@ -356,8 +364,16 @@ internal class RemoteNail : MonoBehaviour {
         int upwardRecursionAmount,
         bool burst
     ) {
-        if (!self.GetComponent<RemoteNail>() || !IsIgnoredBy(obj)) {
+        var remote = self.GetComponent<RemoteNail>();
+        if (remote && IsIgnoredBy(obj)) {
+            return;
+        }
+        var prevAttacker = EnemyTargeting.ActiveRemoteAttacker;
+        if (remote && remote.OwnerPlayer) EnemyTargeting.ActiveRemoteAttacker = remote.OwnerPlayer;
+        try {
             orig(self, obj, upwardRecursionAmount, burst);
+        } finally {
+            EnemyTargeting.ActiveRemoteAttacker = prevAttacker;
         }
     }
 
@@ -365,19 +381,31 @@ internal class RemoteNail : MonoBehaviour {
     /// Callback method for clouds that keep hurting the enemies in them, which do not use the normal method for hits.
     /// </summary>
     private static void OnCloudUpdate(On.DamageEffectTicker.orig_Update orig, DamageEffectTicker self) {
-        if (!IgnoreHits && !OwnBosses.IsOn || !self.GetComponentInParent<RemoteNail>()) {
+        var remote = self.GetComponentInParent<RemoteNail>();
+        if (!remote) {
             orig(self);
             return;
         }
 
-        var enemies = self.enemyList;
-        var ignored = enemies.Where(IsIgnoredBy).ToList();
-        enemies.RemoveAll(ignored.Contains);
+        var prevAttacker = EnemyTargeting.ActiveRemoteAttacker;
+        if (remote.OwnerPlayer) EnemyTargeting.ActiveRemoteAttacker = remote.OwnerPlayer;
         try {
-            orig(self);
+            if (!IgnoreHits && !OwnBosses.IsOn && !OwnBosses.IsHybrid) {
+                orig(self);
+                return;
+            }
+
+            var enemies = self.enemyList;
+            var ignored = enemies.Where(IsIgnoredBy).ToList();
+            enemies.RemoveAll(ignored.Contains);
+            try {
+                orig(self);
+            } finally {
+                // They stay in the list until they leave the cloud, like other enemies
+                enemies.AddRange(ignored);
+            }
         } finally {
-            // They stay in the list until they leave the cloud, like other enemies
-            enemies.AddRange(ignored);
+            EnemyTargeting.ActiveRemoteAttacker = prevAttacker;
         }
     }
 

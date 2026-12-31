@@ -31,6 +31,9 @@ namespace EasyHKMP.HybridCoop.Core
             _transport.OnPacketReceived += HandleRawPacket;
         }
 
+        public static bool IsAllowedPacketType(byte rawId) =>
+            Enum.IsDefined(typeof(HybridPacketId), rawId);
+
         public void RegisterHandler(HybridPacketId id, Action<ushort, byte[]> handler)
         {
             _handlers[id] = handler;
@@ -50,7 +53,7 @@ namespace EasyHKMP.HybridCoop.Core
 
         private void HandleRawPacket(byte rawId, ushort senderId, byte[] payload)
         {
-            if (!Enum.IsDefined(typeof(HybridPacketId), rawId))
+            if (!IsAllowedPacketType(rawId))
                 return;
 
             var packetId = (HybridPacketId)rawId;

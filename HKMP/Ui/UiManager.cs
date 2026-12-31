@@ -412,6 +412,7 @@ internal class UiManager : IUiManager {
         };
         SteamLobby.Initialize();
         MonoBehaviourUtil.Instance.OnUpdateEvent += ShowWaitingChatTexts;
+        On.InputHandler.OnGUI += EnsureModOverlayCursor;
         
         TryAddMultiplayerScreen();
 
@@ -554,14 +555,25 @@ internal class UiManager : IUiManager {
         }
     }
     
+    private static void EnsureModOverlayCursor(On.InputHandler.orig_OnGUI orig, InputHandler self) {
+        orig(self);
+        bool overlayOpen = SkinPicker.AnyOpen ||
+            EasyHKMP.HybridCoop.Core.HybridCoopManager.Instance?.HostConfig?.IsVisible == true;
+        if (!overlayOpen) return;
+        Cursor.lockState = CursorLockMode.None;
+        Cursor.visible = true;
+    }
+
     /// <summary>
     /// Return to the main menu from in-game. Used whenever the player disconnects from the current server.
     /// </summary>
-    public void ReturnToMainMenuFromGame() {
+    public void ReturnToMainMenuFromGame(bool saveProgress = false) {
         IH.StopUIInput();
         
         UM.StartCoroutine(GM.ReturnToMainMenu(
-            GameManager.ReturnToMainMenuSaveModes.DontSave,
+            saveProgress
+                ? GameManager.ReturnToMainMenuSaveModes.SaveAndContinueOnFail
+                : GameManager.ReturnToMainMenuSaveModes.DontSave,
             _ => {
                 IH.StartUIInput();
                 UM.returnMainMenuPrompt.HighlightDefault();

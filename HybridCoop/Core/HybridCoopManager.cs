@@ -1,4 +1,6 @@
 using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.UI;
 using EasyHKMP.HybridCoop.Revive;
 using EasyHKMP.HybridCoop.Exploration;
 using EasyHKMP.HybridCoop.BossInstance;
@@ -100,8 +102,31 @@ namespace EasyHKMP.HybridCoop.Core
             }
 
             Transport.OnPartnerDisconnected += OnPartnerDisconnected;
+            CoopInput.TextInputActiveProvider = IsUiTextInputOrPaused;
+            On.HeroController.CanQuickMap += OnCanQuickMap;
 
             Modding.Logger.Log("[HybridCoop] All 4 modules initialized successfully.");
+        }
+
+        private static bool IsUiTextInputOrPaused()
+        {
+            if (Hkmp.Ui.UiManager.InternalChatBox?.IsOpen == true) return true;
+            if (GameManager.UnsafeInstance?.isPaused == true) return true;
+            if (GUIUtility.keyboardControl != 0) return true;
+            var selected = EventSystem.current?.currentSelectedGameObject;
+            if (selected && selected.TryGetComponent<InputField>(out var input) && input.isFocused) return true;
+            return false;
+        }
+
+        private bool OnCanQuickMap(On.HeroController.orig_CanQuickMap orig, HeroController self)
+        {
+            // Prevent gamepad Down/Up + QuickMap (LB/L1) co-op combos from opening Quick Map and cancelling bench warp.
+            if (Transport != null && Transport.IsConnected &&
+                (CoopInput.IsQuickMapComboActive() || PartnerWarp?.IsChanneling == true))
+            {
+                return false;
+            }
+            return orig(self);
         }
 
         private void OnPartnerDisconnected(ushort partnerId)
@@ -114,6 +139,8 @@ namespace EasyHKMP.HybridCoop.Core
 
         private void OnDestroy()
         {
+            On.HeroController.CanQuickMap -= OnCanQuickMap;
+            CoopInput.TextInputActiveProvider = null;
             if (Transport != null)
                 Transport.OnPartnerDisconnected -= OnPartnerDisconnected;
 

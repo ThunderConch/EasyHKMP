@@ -25,8 +25,8 @@
 | `01-hybrid-coop-core/` | [overview.md](01-hybrid-coop-core/overview.md) | `easy-hkmp` | **왜 "필드 잡몹 공유 기본 ON(F10 전환) + 공유 보스" 하이브리드인가?** 전용 세이브, 동행(Carry), 벤치 워프, 보스 소환 사인, NPC 투표, 왕의 길 침묵 각성 |
 | `02-shade-revive/` | [shade-revive-gdd.md](02-shade-revive/shade-revive-gdd.md) | `feat/shade-revive` | **보스전 탈출 그림자 부활** · 다운 횟수 에스컬레이션 & 부활 체력 체감 · 일반 필드 기본 OFF 이유 · 크로스씬 그림자 처치 · 13개 엣지 케이스 |
 | `02-shade-revive/` | [aesthetic-and-verification.md](02-shade-revive/aesthetic-and-verification.md) | `feat/shade-revive` | **Ink & Soul 비주얼/오디오 가이드** · 시머 우선/지연 속삭임 UI · `VisualShowcase` & `HybridSmoke` 자동 검증 |
-| `03-one-click-installer/` | [installer-spec.md](03-one-click-installer/installer-spec.md) | `feat/shade-revive` | **Win · macOS · Linux/Steam Deck 원클릭 설치기** — 압축 해제 없이 파일 1개로 Steam 경로·게임 버전 자동 판별 + 세이브 백업 |
-| `04-trial-of-rivals/` | [boss-brawl-gdd.md](04-trial-of-rivals/boss-brawl-gdd.md) | `feat/trial-of-rivals` | **결투의 시련 (Trial of Rivals)** — 3스톡 · 4타 보스 영혼 유리병 · 15초 비대칭 보스 변신 · 40% 리키 버킷 · 준비실 석판/레버 & 드르륵 다이얼 |
+| `03-one-click-installer/` | [installer-spec.md](03-one-click-installer/installer-spec.md) | `feat/shade-revive` | **Win · macOS · Linux/Steam Deck 원클릭 설치기** — 압축 해제 없이 파일 1개로 Steam 경로·게임 버전 자동 판별 + 세이브 백업 + 순정 복원 |
+| `04-trial-of-rivals/` | `boss-brawl-gdd.md` *(통합 `easy-hkmp` / `feat/trial-of-rivals` 브랜치 수록)* | `easy-hkmp` · `feat/trial-of-rivals` | **결투의 시련 (Trial of Rivals)** — 3↔5스톡 · 4타 보스 영혼 유리병 · 15초 비대칭 보스 변신 · 40% 리키 버킷 · 준비실 석판/레버 & 선승제 기둥 |
 
 ---
 

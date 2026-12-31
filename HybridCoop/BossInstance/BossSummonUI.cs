@@ -79,11 +79,13 @@ namespace EasyHKMP.HybridCoop.BossInstance
 
             if (Core.CoopInput.AcceptPressed(acceptKey))
             {
+                Core.CoopInput.ConsumeAccept();
                 _visible = false;
                 _onAccept?.Invoke();
             }
             else if (Core.CoopInput.DeclinePressed(declineKey))
             {
+                Core.CoopInput.ConsumeDecline();
                 _visible = false;
                 _onDecline?.Invoke();
             }

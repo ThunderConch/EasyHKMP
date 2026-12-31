@@ -200,6 +200,86 @@ Gameplay.Run(Check);
     Check(VfxMath.AwakeningVignetteAlpha(1.3f) > 0.99f, "vfx AwakeningOverlay outer edge darkens smoothly");
     Check(VfxMath.SoulAscendFade(0f) > 0.99f && VfxMath.SoulAscendFade(0.5f) > 0.99f && VfxMath.SoulAscendFade(1f) < 0.001f,
         "vfx SoulAscend starts fully opaque (1.0) and fades cleanly to 0");
+
+    // ---- Zero-Base Audit Shared Regression Tests ----
+    foreach (HybridPacketId pid in Enum.GetValues<HybridPacketId>()) {
+        Check(HybridTransportRelay.ShouldAcceptPacketType((byte)pid),
+            $"transport relay accepts {pid} ({(byte)pid})");
+    }
+    Check(!HybridTransportRelay.ShouldAcceptPacketType(208),
+        "shade branch transport relay rejects unallocated 208");
+
+    // GrimmBanish Carefree Melody preservation
+    Check(GrimmBanishPolicy.ShouldRemoveGrimmchild(1) && GrimmBanishPolicy.ShouldRemoveGrimmchild(4),
+        "grimm banish policy: removes Grimmchild at levels 1-4");
+    Check(!GrimmBanishPolicy.ShouldRemoveGrimmchild(5),
+        "grimm banish policy: preserves Carefree Melody (grimmChildLevel == 5) on restore");
+
+    // PickupRewardResolver persisted reward kind
+    var storedRewards = new Dictionary<string, int> { ["Room/Item"] = 3 };
+    Check(PickupRewardResolver.Resolve("Room/Item", storedRewards, 4, r => r == 0 || r == 3) == 3 &&
+          PickupRewardResolver.Resolve("Room/Legacy", storedRewards, 4, r => r == 2) == 2,
+        "pickup reward resolver: uses persisted reward kind (3) over first-match (0) and supports legacy fallback");
+
+    // MonotonicSequenceGate (HostConfig / RoomNotice)
+    var seqGate = new MonotonicSequenceGate();
+    Check(seqGate.TryAccept(2) && !seqGate.TryAccept(1) && !seqGate.TryAccept(2) && seqGate.TryAccept(3),
+        "host config sequence gate: drops stale/duplicate sequence numbers cleanly");
+    seqGate.Reset();
+    Check(seqGate.TryAccept(1), "host config sequence gate: accepts fresh sequence after disconnect reset");
+
+    // ShadeEpisodeTracker same-scene re-death
+    var shadeTracker = new ShadeEpisodeTracker();
+    uint firstShadeId = shadeTracker.Observe("Crossroads_10", 10f, 5f);
+    shadeTracker.NotifyLocalDeath();
+    uint secondShadeId = shadeTracker.Observe("Crossroads_10", 10.1f, 5.0f);
+    Check(secondShadeId > firstShadeId && !shadeTracker.MatchesActiveShade("Crossroads_10", firstShadeId) &&
+          shadeTracker.MatchesActiveShade("Crossroads_10", secondShadeId),
+        "shade episode tracker: rejects stale clear packet after same-scene re-death");
+
+    // CoopInput chat gating, same-frame dedupe, tap-vs-hold G, Down+QuickMap suppression
+    try {
+        CoopInput.ResetForTests();
+        UnityEngine.Input.key = UnityEngine.KeyCode.Y;
+        UnityEngine.Time.frameCount = 42;
+        CoopInput.TextInputActiveProvider = () => true;
+        Check(!CoopInput.AcceptPressed(UnityEngine.KeyCode.Y),
+            "CoopInput: blocks Accept hotkey while chat or text input is open");
+        CoopInput.TextInputActiveProvider = () => false;
+        Check(CoopInput.AcceptPressed(UnityEngine.KeyCode.Y), "CoopInput: accepts Y when chat is closed");
+        CoopInput.ConsumeAccept();
+        Check(!CoopInput.AcceptPressed(UnityEngine.KeyCode.Y),
+            "CoopInput: same-frame ConsumeAccept prevents double firing overlapping prompts");
+
+        CoopInput.UseTapReleaseForCarryKey = true;
+        UnityEngine.Time.unscaledTime = 10.0f;
+        UnityEngine.Input.key = UnityEngine.KeyCode.G;
+        UnityEngine.Input.keyUp = UnityEngine.KeyCode.None;
+        Check(!CoopInput.CarryPressed(), "CoopInput: initial G press does not immediately trigger Carry in tap mode");
+        UnityEngine.Time.unscaledTime = 10.30f;
+        UnityEngine.Input.key = UnityEngine.KeyCode.None;
+        UnityEngine.Input.keyUp = UnityEngine.KeyCode.G;
+        Check(!CoopInput.CarryPressed(), "CoopInput: G held >= 0.22s does not trigger Carry");
+        UnityEngine.Time.unscaledTime = 11.0f;
+        UnityEngine.Input.key = UnityEngine.KeyCode.G;
+        UnityEngine.Input.keyUp = UnityEngine.KeyCode.None;
+        CoopInput.CarryPressed();
+        UnityEngine.Time.unscaledTime = 11.10f;
+        UnityEngine.Input.key = UnityEngine.KeyCode.None;
+        UnityEngine.Input.keyUp = UnityEngine.KeyCode.G;
+        Check(CoopInput.CarryPressed(), "CoopInput: short G tap (<0.22s) triggers Carry cleanly");
+
+        var gm = new GameManager();
+        GameManager.instance = gm;
+        gm.inputActions.down.IsPressed = true;
+        gm.inputActions.quickMap.IsPressed = true;
+        Check(CoopInput.IsQuickMapComboActive(),
+            "CoopInput: Down+QuickMap reports combo active so CanQuickMap suppresses map open");
+    } finally {
+        CoopInput.ResetForTests();
+        UnityEngine.Input.key = UnityEngine.KeyCode.None;
+        UnityEngine.Input.keyUp = UnityEngine.KeyCode.None;
+    }
 }
 
 static void Check(bool condition, string name) {
@@ -226,6 +306,7 @@ sealed class Peer(bool isHost, ushort id) : IHybridTransport {
     }
     public void SendReliable(byte type, byte[] payload) {
         if (DropOne) { DropOne = false; return; }
+        if (!HybridTransportRelay.ShouldAcceptPacketType(type)) return;
         _peer?.OnPacketReceived?.Invoke(type, id, (byte[])payload.Clone());
     }
     public void SendUnreliable(byte type, byte[] payload) => SendReliable(type, payload);

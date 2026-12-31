@@ -315,7 +315,7 @@ internal class ConnectInterface {
     public void OnSuccessfulConnect() {
         _busy = false;
         _currentJoin = null;
-        SetFeedbackText(Color.green, CoopText.Pick("Connected!", "연결됨"));
+        SetFeedbackText(PanelStyle.PositiveColor, CoopText.Pick("Connected!", "연결됨"));
         UserCount.CountDay();
     }
 
@@ -521,7 +521,7 @@ internal class ConnectInterface {
             _busy = false;
 
             if (installed) {
-                SetFeedbackText(Color.green, CoopText.Pick("Updated! Close the game and start it again to use the new version.", "업데이트 완료. 게임을 다시 시작하세요."), false);
+                SetFeedbackText(PanelStyle.PositiveColor, CoopText.Pick("Updated! Close the game and start it again to use the new version.", "업데이트 완료. 게임을 다시 시작하세요."), false);
                 _updateButton.SetText(CoopText.Pick("Close the game", "게임 종료"));
                 _updateButton.SetOnPress(Application.Quit);
             } else {

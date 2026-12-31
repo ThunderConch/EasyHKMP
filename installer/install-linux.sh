@@ -28,9 +28,10 @@ SCRIPT=${BASH_SOURCE[0]:-}
 
 if [ -t 1 ]; then CYAN=$'\e[36m' GREEN=$'\e[32m' RED=$'\e[31m' YELLOW=$'\e[33m' PLAIN=$'\e[0m'; else CYAN='' GREEN='' RED='' YELLOW='' PLAIN=''; fi
 
+FAIL_PREFIX='Not installed'
 step() { printf '\n%s> %s%s\n' "$CYAN" "$1" "$PLAIN"; }
 hint() { printf '%s%s%s\n' "$YELLOW" "$1" "$PLAIN"; }
-fail() { printf '\n%sNot installed: %s%s\n' "$RED" "$1" "$PLAIN" >&2; exit 1; }
+fail() { printf '\n%s%s: %s%s\n' "$RED" "$FAIL_PREFIX" "$1" "$PLAIN" >&2; exit 1; }
 has() { command -v "$1" > /dev/null 2>&1; }
 sha256() { sha256sum < "$1" | cut -d ' ' -f 1; }
 
@@ -259,8 +260,8 @@ move_other_hkmp() { # MODS
 # Lumafly replaces the mods it installed from its list with their newest version when "Update all" is clicked or an add-on is
 # installed. If it has HKMP written down as one of those, it is written down as another version of HKMP instead: Lumafly's own
 # way of keeping such a version, which it then only replaces when the player clicks Update, Reset or Reinstall on HKMP.
-lumafly() { # check|change
-    python3 -I - "$1" "$LUMAFLY" "$MANAGED" "$BACKUP" << 'PYTHON'
+lumafly() { # check|change|check_remove|remove
+    python3 -I - "$1" "$LUMAFLY" "$MANAGED" "${BACKUP:-}" << 'PYTHON'
 import json, os, shutil, sys
 action, folder, managed, backup = sys.argv[1:]
 path = os.path.join(folder, 'InstalledMods.json')
@@ -272,7 +273,21 @@ try:
     mods = read(path)
 except FileNotFoundError:
     sys.exit(1)
-if not used or os.path.realpath(used) != os.path.realpath(managed) or 'HKMP' not in (mods.get('Mods') or {}):
+if not used or os.path.realpath(used) != os.path.realpath(managed):
+    sys.exit(1)
+if action in ('check_remove', 'remove'):
+    custom = mods.get('NotInModlinksMods')
+    entry = custom.get('HKMP') if isinstance(custom, dict) else None
+    if not isinstance(entry, dict) or not entry.get('ModlinksMod'):
+        sys.exit(1)
+    if action == 'check_remove':
+        sys.exit(0)
+    custom.pop('HKMP', None)
+    with open(path + '.new', 'w', encoding='utf-8') as file:
+        json.dump(mods, file, indent=2, ensure_ascii=False)
+    os.replace(path + '.new', path)
+    sys.exit(0)
+if 'HKMP' not in (mods.get('Mods') or {}):
     sys.exit(1)
 if action == 'check':
     sys.exit(0)
@@ -286,6 +301,46 @@ with open(path + '.new', 'w', encoding='utf-8') as file:
     json.dump(mods, file, indent=2, ensure_ascii=False)
 os.replace(path + '.new', path)
 PYTHON
+}
+
+unregister_from_lumafly() {
+    [ -f "$LUMAFLY/InstalledMods.json" ] || return 0
+    has python3 || return 0
+    lumafly check_remove 2> /dev/null || return 0
+    if lumafly_running; then
+        step 'Please close Lumafly. The installer then continues by itself.'
+        while lumafly_running; do sleep 1; done
+        sleep 2
+    fi
+    step 'Cleaning Easy HKMP entry from Lumafly'
+    if lumafly remove; then
+        echo 'Removed Easy HKMP custom registration from Lumafly.'
+    else
+        echo "Could not update Lumafly's list of mods."
+    fi
+}
+
+is_modded_dll() { # PATH
+    [ -f "$1" ] && LC_ALL=C grep -aq 'ModHooks' "$1" 2> /dev/null
+}
+
+# Validates candidate Assembly-CSharp.dll: regular file, >= 1 MB, PE 'MZ' magic bytes, not modded.
+is_valid_vanilla_dll() { # PATH
+    local size magic
+    [ -f "$1" ] || return 1
+    size=$(wc -c < "$1" 2> /dev/null | tr -d '[:space:]')
+    [ -n "$size" ] && [ "$size" -ge 1048576 ] || return 1
+    magic=$(head -c 2 "$1" 2> /dev/null)
+    [ "$magic" = 'MZ' ] || return 1
+    ! is_modded_dll "$1"
+}
+
+backup_vanilla_dll() {
+    local bak="$MANAGED/Assembly-CSharp.dll.vanilla.bak"
+    is_valid_vanilla_dll "$GAME_DLL" || return 0
+    # Always refresh backup when installing over vanilla so Steam updates never leave a stale backup.
+    cp -p -- "$GAME_DLL" "$bak$NEW" 2> /dev/null && mv -f -- "$bak$NEW" "$bak" 2> /dev/null ||
+        rm -f -- "$bak$NEW" 2> /dev/null || true
 }
 
 register_with_lumafly() {
@@ -345,9 +400,11 @@ backup_saves() {
 }
 
 install_api() { # RELEASE NAME HASH
-    local zip="$TEMP/api.zip" files="$TEMP/api" file
+    local zip="$TEMP/api.zip" files="$TEMP/api" file was_vanilla=0 manifest="$MANAGED/EasyHKMP-api-added.txt" base
     local -a new=()
     step 'Installing the Modding API'
+    if is_valid_vanilla_dll "$GAME_DLL"; then was_vanilla=1; fi
+    backup_vanilla_dll
     echo 'Downloading from github.com/hk-modding/api ...'
     download "$API_URL/$1/$2.zip" "$zip" || fail 'Could not download the Modding API. Check your internet connection and try again.'
     [ "$(sha256 "$zip")" = "$3" ] || fail 'The download of the Modding API is damaged. Try again.'
@@ -357,7 +414,14 @@ install_api() { # RELEASE NAME HASH
     for file in "$files"/*; do
         case ${file##*/} in
             Assembly-CSharp.dll) ;;
-            *.dll | *.xml | *.so) new+=("$file") ;;
+            *.dll | *.xml | *.so)
+                base=${file##*/}
+                if [ ! -e "$MANAGED/$base" ]; then
+                    printf '%s\n' "$base" >> "$manifest" 2> /dev/null || true
+                elif [ "$was_vanilla" = 1 ]; then
+                    cp -p -- "$MANAGED/$base" "$MANAGED/$base.vanilla.bak" 2> /dev/null || true
+                fi
+                new+=("$file") ;;
         esac
     done
     replace_files "$MANAGED" "${new[@]}" "$files/Assembly-CSharp.dll" ||
@@ -439,10 +503,120 @@ finish() {
     exit "$code"
 }
 
+uninstall_all() {
+    local cand restored=0 saw_invalid=0 hkmp_dir="$MANAGED/Mods/HKMP" disabled_dir="$MANAGED/Mods/Disabled" d f is_hkmp_dir found_disabled=0 sib orig manifest="$MANAGED/EasyHKMP-api-added.txt" line other_mods=0
+    FAIL_PREFIX='Uninstall failed'
+    if game_running; then
+        step 'Please close Hollow Knight. The installer then continues by itself.'
+        while game_running; do sleep 1; done
+    fi
+
+    step 'Restoring vanilla Assembly-CSharp.dll (Modding API removal)'
+    if is_valid_vanilla_dll "$GAME_DLL"; then
+        echo 'Assembly-CSharp.dll is already vanilla (skipped restore to preserve your current game version).'
+        rm -f -- "$MANAGED/Assembly-CSharp.dll.vanilla.bak" 2> /dev/null || true
+        restored=1
+    else
+        for cand in "$MANAGED/Assembly-CSharp.dll.vanilla.bak" "$MANAGED/Assembly-CSharp.dll.v" "$MANAGED/Assembly-CSharp.dll.bak"; do
+            [ -f "$cand" ] || continue
+            if ! is_valid_vanilla_dll "$cand"; then
+                saw_invalid=1
+                hint "Skipping invalid or modded backup: ${cand##*/}"
+                continue
+            fi
+            cp -p -- "$cand" "$GAME_DLL$NEW" && mv -f -- "$GAME_DLL$NEW" "$GAME_DLL" ||
+                fail 'Could not restore vanilla Assembly-CSharp.dll.'
+            restored=1
+            if [ "$cand" = "$MANAGED/Assembly-CSharp.dll.vanilla.bak" ]; then
+                rm -f -- "$cand"
+            fi
+            echo "Restored vanilla Assembly-CSharp.dll from ${cand##*/}."
+            break
+        done
+        if [ "$restored" = 0 ]; then
+            if [ "$saw_invalid" = 1 ]; then
+                hint '백업 파일이 손상되었거나 비어 있어 안전을 위해 Assembly-CSharp.dll을 교체하지 않았습니다.'
+                hint 'Backup file was damaged or empty; left Assembly-CSharp.dll untouched for safety.'
+            else
+                hint '순정 Assembly-CSharp.dll 백업 파일이 없어 Modding API는 자동 원복하지 못했습니다.'
+            fi
+            hint 'Steam > 할로우 나이트 속성 > 설치된 파일 > "게임 파일 무결성 검사"를 실행하면 완전히 순정으로 복구됩니다.'
+            hint 'Run Steam > Hollow Knight > Properties > Installed Files > "Verify integrity of game files" to remove the Modding API.'
+        fi
+    fi
+
+    if [ "$restored" = 1 ]; then
+        for sib in "$MANAGED"/*.vanilla.bak; do
+            [ -f "$sib" ] || continue
+            [ "${sib##*/}" != 'Assembly-CSharp.dll.vanilla.bak' ] || continue
+            [ -s "$sib" ] || continue
+            orig=${sib%.vanilla.bak}
+            mv -f -- "$sib" "$orig" 2> /dev/null || true
+        done
+        if [ -f "$manifest" ]; then
+            while IFS= read -r line; do
+                case $line in
+                    '' | Assembly-CSharp.dll | */* | *..*) continue ;;
+                esac
+                rm -f -- "$MANAGED/$line" 2> /dev/null || true
+            done < "$manifest"
+            rm -f -- "$manifest" 2> /dev/null || true
+        fi
+        if [ -d "$MANAGED/Mods" ]; then
+            for d in "$MANAGED/Mods"/*; do
+                [ -d "$d" ] || continue
+                case ${d##*/} in
+                    HKMP | Disabled) continue ;;
+                esac
+                other_mods=$((other_mods + 1))
+            done
+            if [ "$other_mods" -gt 0 ]; then
+                hint "순정 복원으로 Modding API가 제거되어 다른 모드(${other_mods}개)도 함께 비활성화됩니다(파일은 삭제되지 않음)."
+            fi
+        fi
+    fi
+
+    step 'Removing Easy HKMP mod folder'
+    if [ -d "$hkmp_dir" ]; then
+        rm -rf -- "$hkmp_dir" || fail "Could not remove $hkmp_dir"
+        echo "Removed: $hkmp_dir"
+    else
+        echo 'Mods/HKMP was already absent.'
+    fi
+
+    if [ -d "$disabled_dir" ]; then
+        for d in "$disabled_dir"/*; do
+            [ -d "$d" ] || continue
+            is_hkmp_dir=0
+            case ${d##*/} in
+                *HKMP* | *hkmp*) is_hkmp_dir=1 ;;
+            esac
+            if [ "$is_hkmp_dir" = 0 ]; then
+                for f in "$d"/*.dll; do
+                    [ -f "$f" ] || continue
+                    if is_hkmp "$f"; then is_hkmp_dir=1; break; fi
+                done
+            fi
+            if [ "$is_hkmp_dir" = 1 ]; then
+                [ "$found_disabled" = 1 ] || hint '이전 설치 시 Mods/Disabled로 이동된 기존 HKMP 사본을 순정 유지를 위해 비활성 상태로 보존했습니다:'
+                found_disabled=1
+                echo "  - $d"
+            fi
+        done
+    fi
+
+    LUMAFLY="${XDG_CONFIG_HOME:-$HOME/.config}/HKModInstaller"
+    unregister_from_lumafly
+
+    printf '\n%s플레이어 세이브 파일과 백업 폴더는 안전하게 보존되었습니다 (삭제·수정 안 함).%s\n' "$GREEN" "$PLAIN"
+    printf '%sPlayer save files and backup folders were NOT modified or deleted.%s\n' "$GREEN" "$PLAIN"
+    printf '\n%s완료! 순정 복원 작업이 끝났습니다. / Done! Uninstall complete.%s\n' "$GREEN" "$PLAIN"
+}
+
 main() {
-    local here='' entry game folder release name linux_hash windows_hash platform waited=0 recommended need_msg documents from
+    local here='' entry game folder release name linux_hash windows_hash platform waited=0 recommended need_msg documents from action='' choice=''
     local -a manifests
-    MANIFEST='' TEMP='' MANAGED='' GAME=${1:-}
+    MANIFEST='' TEMP='' MANAGED='' GAME=''
 
     if [ -n "$SCRIPT" ] && [ -f "$SCRIPT" ]; then
         here=$(cd -- "$(dirname -- "$SCRIPT")" && pwd)
@@ -450,12 +624,39 @@ main() {
             open_terminal "$here/${SCRIPT##*/}" "$@"
         fi
     fi
+    while [ $# -gt 0 ]; do
+        case $1 in
+            --uninstall | -u) action='uninstall' ;;
+            --install | -i) action='install' ;;
+            --) shift; [ $# -eq 0 ] || GAME=$1; break ;;
+            *) [ -n "$GAME" ] || GAME=$1 ;;
+        esac
+        shift
+    done
     trap finish EXIT
     trap 'exit 130' INT TERM
 
     printf '%sEasy HKMP installer%s\n' "$GREEN" "$PLAIN"
     [ "$(id -u)" != 0 ] || fail 'Please run this as your normal user, without sudo.'
     TEMP=$(mktemp -d) || fail 'Could not make a temporary folder.'
+
+    if [ -z "$action" ]; then
+        if { : < /dev/tty; } 2> /dev/null; then
+            echo '  [1] 설치 / 업데이트 (Install / Update)'
+            echo '  [2] 완전 순정 복원 (Uninstall & Restore Vanilla)'
+            while :; do
+                printf '번호를 선택하세요 [1/2, 기본값 1] / Choose [1/2, default 1]: ' > /dev/tty
+                read -r choice < /dev/tty || choice='1'
+                [ -n "$choice" ] || choice='1'
+                case $choice in
+                    1) action='install'; break ;;
+                    2) action='uninstall'; break ;;
+                esac
+            done
+        else
+            action='install'
+        fi
+    fi
 
     step 'Looking for Hollow Knight'
     if [ -z "$GAME" ]; then
@@ -487,6 +688,11 @@ main() {
         done
     fi
     [ -f "$GAME_DLL" ] || fail "This does not look like the Hollow Knight folder: $GAME"
+
+    if [ "$action" = 'uninstall' ]; then
+        uninstall_all
+        return 0
+    fi
 
     entry=$(find_version)
     if [ -z "$entry" ]; then
@@ -545,7 +751,12 @@ main() {
 
     documents=$(xdg-user-dir DOCUMENTS 2> /dev/null)
     if [ -z "$documents" ] || [ "${documents%/}" = "$HOME" ]; then documents="$HOME/Documents"; fi
-    BACKUP="$documents/Hollow Knight Backup $(date '+%Y-%m-%d %H.%M.%S')"
+    local backup_base="$documents/Hollow Knight Backup $(date '+%Y-%m-%d %H.%M.%S')" backup_n=2
+    BACKUP=$backup_base
+    while [ -e "$BACKUP" ]; do
+        BACKUP="$backup_base ($backup_n)"
+        backup_n=$((backup_n + 1))
+    done
     LUMAFLY="${XDG_CONFIG_HOME:-$HOME/.config}/HKModInstaller"
 
     backup_saves
