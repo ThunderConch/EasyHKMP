@@ -81,9 +81,12 @@ work there. Keep the copies and ask on github.com/ThunderConch/EasyHKMP/issues, 
 
 REMOVE / RESTORE VANILLA
 Run the 1-Click installer (EasyHKMP-Installer.exe / .command / .sh) and choose option [2] Uninstall & Restore Vanilla
-(or pass --uninstall from the terminal). It restores the backed-up vanilla Assembly-CSharp.dll, deletes Managed/Mods/HKMP,
-and cleans Lumafly's custom entry without ever touching your save files or backup folders.
-You can also manually delete hollow_knight_Data/Managed/Mods/HKMP (Mac: hollow_knight.app/Contents/Resources/Data/Managed/Mods/HKMP).
+(or pass --uninstall from the terminal). It verifies SHA-256 hashes against Managed/EasyHKMP-install-manifest.tsv,
+restores the backed-up vanilla Assembly-CSharp.dll from Managed/EasyHKMP-backups/, removes only EasyHKMP-owned files
+in Managed/Mods/HKMP, and cleans Lumafly's custom entry without touching your save files, backup folders, user configs
+(such as whitelist.json), or third-party mods/backups.
+To disable the mod manually without losing user settings (whitelist.json, Skins/, auth files), delete or move only
+HKMP.dll and BouncyCastle.Cryptography.dll inside Managed/Mods/HKMP rather than deleting the entire folder.
 With Lumafly, click Update on HKMP there instead to go back to the regular HKMP.
 
 More help, source code and licences: https://github.com/ThunderConch/EasyHKMP

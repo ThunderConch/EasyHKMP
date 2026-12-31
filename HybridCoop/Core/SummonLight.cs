@@ -66,9 +66,9 @@ internal sealed class SummonLight : MonoBehaviour {
         _flare = new SoulFlare(gameObject, body);
         _dust = NativeFx.SpawnFocusDust(transform, Vector3.zero, stage == Stage.Wait ? 18f : 42f);
         if (stage == Stage.Wait) {
-            NativeFx.PlaySfx(NativeFx.TryGetFocusChargeClip(), 0.22f, 1.12f);
+            NativeFx.PlayChargeCue(NativeFx.TryGetFocusChargeClip(), 0.22f, 1.12f);
         } else if (stage == Stage.Rise) {
-            NativeFx.PlaySfx(NativeFx.TryGetFocusChargeClip(), 0.46f, 1.04f);
+            NativeFx.PlayChargeCue(NativeFx.TryGetFocusChargeClip(), 0.46f, 1.04f);
         }
         if (stage != Stage.Wait) {
             _active = this;

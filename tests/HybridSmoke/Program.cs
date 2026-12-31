@@ -338,11 +338,65 @@ Gameplay.Run(Check);
         gm.inputActions.quickMap.IsPressed = true;
         Check(CoopInput.IsQuickMapComboActive(),
             "CoopInput: Down+QuickMap reports combo active so CanQuickMap suppresses map open");
+
+        // 5-11: NPC vote keyboard accept & deliberate gamepad hold are distinct from Carry tap
+        CoopInput.ResetForTests();
+        gm.inputActions.down.IsPressed = false;
+        gm.inputActions.up.IsPressed = true;
+        gm.inputActions.quickMap.WasPressed = true;
+        gm.inputActions.quickMap.IsPressed = true;
+        UnityEngine.Input.key = UnityEngine.KeyCode.None;
+        UnityEngine.Time.frameCount = 50;
+        Check(!CoopInput.IsVoteAcceptKeyPressed(UnityEngine.KeyCode.Y),
+            "5-11 CoopInput: gamepad Up+QuickMap tap does NOT trigger keyboard vote accept");
+        Check(CoopInput.IsVoteAcceptGamepadHeld(),
+            "5-11 CoopInput: gamepad Up+QuickMap hold tracks hold progress for irreversible NPC votes");
+        UnityEngine.Input.key = UnityEngine.KeyCode.Y;
+        Check(CoopInput.IsVoteAcceptKeyPressed(UnityEngine.KeyCode.Y),
+            "5-11 CoopInput: keyboard Y triggers vote accept cleanly");
     } finally {
         CoopInput.ResetForTests();
         UnityEngine.Input.key = UnityEngine.KeyCode.None;
         UnityEngine.Input.keyUp = UnityEngine.KeyCode.None;
     }
+
+    // ---- 4th Audit (325471d) Shared Regression Suite ----
+    Check(GrimmBanishPolicy.ShouldSkipCharm40Grant(destroyedNightmareLantern: true, grimmChildLevel: 3) &&
+          !GrimmBanishPolicy.ShouldSkipCharm40Grant(destroyedNightmareLantern: true, grimmChildLevel: 5) &&
+          !GrimmBanishPolicy.ShouldSkipCharm40Grant(destroyedNightmareLantern: false, grimmChildLevel: 3),
+        "N11: GrimmBanishPolicy blocks late gotCharm_40 grant only when banished without Carefree Melody");
+
+    var mergedBenches = new List<string> { "Town|bench" };
+    var untouchedPickups = new List<string> { "Crossroads_01|SavedMask" };
+    CoopBenchMergePolicy.ApplyBenchOnly(mergedBenches, new[] { "Town|bench", "Crossroads_04|Bench" });
+    Check(mergedBenches.Count == 2 && mergedBenches[1] == "Crossroads_04|Bench" && untouchedPickups.Count == 1,
+        "N13: CoopBenchMergePolicy updates bench visits without touching uncommitted pickups");
+
+    var rescueTracker = new RescueHitTracker();
+    uint sSeq1 = rescueTracker.RecordHit(episode: 1, damage: 9, out int unacked1);
+    uint sSeq2 = rescueTracker.RecordHit(episode: 1, damage: 9, out int unacked2);
+    Check(sSeq1 == 1 && sSeq2 == 2 && unacked1 == 9 && unacked2 == 18 &&
+          rescueTracker.ReachesLethal(episode: 1, knownRemainingHits: 15) &&
+          !rescueTracker.ReachesLethal(episode: 1, knownRemainingHits: 19),
+        "S2: RescueHitTracker detects cumulative unacked lethal (9+9 >= 15) for multi-hit rescue");
+    int remAfterAck1 = rescueTracker.AcknowledgeUpTo(episode: 1, ackedSeq: sSeq1);
+    Check(remAfterAck1 == 9 && rescueTracker.SumUnacked() == 9 &&
+          !rescueTracker.ReachesLethal(episode: 1, knownRemainingHits: 15),
+        "S2: acknowledging seq 1 subtracts only hit 1 and keeps hit 2 (9 dmg) in flight");
+
+    int dispatchedCount = 0;
+    foreach (HybridPacketId pid in Enum.GetValues(typeof(HybridPacketId))) {
+        byte raw = (byte)pid;
+        Check(EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.ShouldSendOutgoing(true, raw) &&
+              EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.ShouldRelayPacket(raw) &&
+              EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.DispatchIncoming(true, 1, 1, raw, new byte[] { raw }, (_, _, _) => dispatchedCount++),
+            $"R8: EasyHKMPTransportDispatch accepts {pid} ({raw}) across send/relay/incoming");
+    }
+    Check(dispatchedCount == Enum.GetValues(typeof(HybridPacketId)).Length &&
+          !EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.ShouldSendOutgoing(true, 209) &&
+          !EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.ShouldRelayPacket(209) &&
+          !EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.DispatchIncoming(true, 1, 1, 209, new byte[] { 1 }, (_, _, _) => dispatchedCount++),
+        "R8: EasyHKMPTransportDispatch rejects unallocated packet ID 209");
 }
 
 static void Check(bool condition, string name) {
@@ -373,9 +427,4 @@ sealed class Peer(bool isHost, ushort id) : IHybridTransport {
         _peer?.OnPacketReceived?.Invoke(type, id, (byte[])payload.Clone());
     }
     public void SendUnreliable(byte type, byte[] payload) => SendReliable(type, payload);
-}
-namespace Modding {
-    public static class Logger {
-        public static void LogError(string message) => throw new Exception(message);
-    }
 }

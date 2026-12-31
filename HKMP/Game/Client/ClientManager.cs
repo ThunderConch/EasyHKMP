@@ -1039,7 +1039,7 @@ internal class ClientManager : IClientManager {
         }
 
         if (_fullSynchronisation && OwnBosses.IsHybrid) {
-            _entityManager.CompleteDeferredHybridScan(alreadyInScene.ShareFieldEnemies);
+            _entityManager.ApplyHybridRoomShare(alreadyInScene.ShareFieldEnemies);
         }
 
         _roomManager.OnEnterRoom();

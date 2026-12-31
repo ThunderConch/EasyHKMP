@@ -252,9 +252,7 @@ internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
             _velocity = away * 7.8f + Vector2.up * 1.4f;
         }
 
-        if (damage >= coop.Downed.PartnerRemainingHits) {
-            coop.Downed.NotePendingRescueBlow(_episode);
-        }
+        uint hitSeq = coop.Downed.RecordLocalRescueHit(_episode, damage);
         var packet = new ReviveStatePacket {
             TargetPlayerId = _partnerId,
             EventType = ReviveEventType.ReviveHit,
@@ -263,7 +261,8 @@ internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
             Scene = coop.Downed.PartnerDownScene,
             HasShadePos = true,
             ShadeX = transform.position.x,
-            ShadeY = transform.position.y
+            ShadeY = transform.position.y,
+            HitSeq = hitSeq
         };
         _router.SendReliable(HybridPacketId.ReviveState, packet.Serialize());
     }

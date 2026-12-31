@@ -92,9 +92,16 @@ namespace EasyHKMP.HybridCoop.Exploration
         private bool OnSetPlayerBool(string name, bool value)
         {
             if (!_isApplyingRemoteSync && CanTrackProgress && value && IsSyncedBoolKey(name)
-                && IsLocalShopPurchase?.Invoke(name) != true && SharedBoolFlags.Add(name))
+                && IsLocalShopPurchase?.Invoke(name) != true)
             {
-                SendFlag(SyncPayloadKind.PlayerBool, name, 1);
+                if (name == "gotCharm_40" && PlayerData.instance != null &&
+                    GrimmBanishPolicy.ShouldSkipCharm40Grant(PlayerData.instance.destroyedNightmareLantern,
+                        PlayerData.instance.grimmChildLevel))
+                {
+                    return value;
+                }
+                if (SharedBoolFlags.Add(name))
+                    SendFlag(SyncPayloadKind.PlayerBool, name, 1);
             }
             return value;
         }
@@ -432,6 +439,14 @@ namespace EasyHKMP.HybridCoop.Exploration
             if (GivenAwayItemPolicy.ShouldSkipRegrant(name, SharedItemTable.GivenAway, data.GetBoolInternal))
                 return;
 
+            // N11: Never let a late gotCharm_40 sync re-grant Grimmchild after Grimm Troupe banishment before Carefree Melody (level 5).
+            if (name == "gotCharm_40" &&
+                GrimmBanishPolicy.ShouldSkipCharm40Grant(data.destroyedNightmareLantern, data.grimmChildLevel))
+            {
+                SharedBoolFlags.Remove("gotCharm_40");
+                return;
+            }
+
             bool alreadyTrue = data.GetBoolInternal(name);
             if (alreadyTrue)
             {
@@ -496,8 +511,16 @@ namespace EasyHKMP.HybridCoop.Exploration
                 SharedIntFlags[name] = value;
 
             var data = PlayerData.instance;
-            if (data == null || data.GetIntInternal(name) >= value)
+            if (data == null)
                 return;
+
+            if (data.GetIntInternal(name) >= value)
+            {
+                // N03: Even when royalCharmState is already >= 4 on a corrupted slot, reconcile gotCharm_36, cost, and overcharm!
+                if (name == "royalCharmState" && value >= 4)
+                    ReconcileRoyalCharm(data);
+                return;
+            }
 
             data.SetInt(name, value);
             if (name is "fireballLevel" or "quakeLevel" or "screamLevel")
@@ -527,7 +550,11 @@ namespace EasyHKMP.HybridCoop.Exploration
                 data.hasCharm = true;
                 data.CountCharms();
             }
-            if (state >= 4) DerivedData.UpdateVoidHeart();
+            if (state >= 4)
+            {
+                DerivedData.UpdateVoidHeart();
+                GameManager.UnsafeInstance?.RefreshOvercharm();
+            }
         }
 
         private void ApplySceneFlag(PersistentItemKey key, bool hidePickup)

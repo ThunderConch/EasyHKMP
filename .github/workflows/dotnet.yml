@@ -22,22 +22,35 @@ jobs:
       - name: Run HybridSmoke regression suite
         run: dotnet run --project tests/HybridSmoke/HybridSmoke.csproj -c Release
 
-      - name: Verify OneClickInstaller Release build
+      - name: Verify OneClickInstaller Release build and embedded PayloadZip resource
         run: |
           mkdir -p installer/OneClickInstaller/obj
+          PAYLOAD_PATH="${{ github.workspace }}/installer/OneClickInstaller/obj/ci-dummy.zip"
           python3 -c '
-          import pathlib, zipfile
-          z = pathlib.Path("installer/OneClickInstaller/obj/ci-dummy.zip")
+          import pathlib, sys, zipfile
+          z = pathlib.Path(sys.argv[1])
           with zipfile.ZipFile(z, "w") as zf:
               zf.writestr("files/install.ps1", "# ci placeholder\n")
+          ' "$PAYLOAD_PATH"
+          dotnet build installer/OneClickInstaller/OneClickInstaller.csproj -c Release "-p:PayloadZip=$PAYLOAD_PATH"
+          python3 -c '
+          import pathlib, sys
+          exe = pathlib.Path("installer/OneClickInstaller/bin/Release/net472/EasyHKMP-Installer.exe")
+          if not exe.is_file():
+              sys.exit(f"Missing compiled installer: {exe}")
+          blob = exe.read_bytes()
+          for needle in (b"EasyHKMP.payload.zip", b"files/install.ps1"):
+              if needle not in blob:
+                  sys.exit(f"Embedded resource check failed: {needle!r} not found in {exe} ({len(blob)} bytes)")
+          print(f"Verified embedded EasyHKMP.payload.zip inside {exe} ({len(blob)} bytes).")
           '
-          dotnet build installer/OneClickInstaller/OneClickInstaller.csproj -c Release -p:PayloadZip=installer/OneClickInstaller/obj/ci-dummy.zip
 
-      - name: Verify HKMP client/server Release build (when game references are provided)
+      - name: Verify HKMP client/server Release build and first-run packaging (when game references are provided)
         if: ${{ env.HK_REFS_DIR != '' }}
         run: |
           dotnet build HKMP/HKMP.csproj -c Release --no-incremental -p:References="$HK_REFS_DIR"
           dotnet build HKMPServer/HKMPServer.csproj -c Release --no-incremental -p:References="$HK_REFS_DIR"
+          python3 installer/package.py "$HK_REFS_DIR"
 
       - name: Verify Unix installer syntax, LF endings, and relative doc links
         run: |

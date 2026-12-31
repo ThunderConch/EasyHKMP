@@ -57,13 +57,19 @@ namespace EasyHKMP.HybridCoop.Infra
         private readonly Dictionary<string, int> _localPermits = new Dictionary<string, int>();
         private readonly Dictionary<string, int> _remotePermits = new Dictionary<string, int>();
         private readonly HashSet<string> _decisions = new HashSet<string>();
+        private readonly HashSet<int> _closedRemoteVotes = new HashSet<int>();
         private readonly List<string> _pendingSyncedDecisions = new List<string>();
         private bool _bypassFsmHook;
 
         private bool CanApplyDecisions =>
-            HybridCoopManager.Instance?.SaveManager?.HasLoadedSlot == true && PlayerData.instance != null;
+            _transport is not EasyHKMPTransportAdapter ||
+            (HybridCoopManager.Instance?.SaveManager?.HasLoadedSlot == true &&
+             PlayerData.instance != null &&
+             GameManager.UnsafeInstance && GameManager.instance.gameState == GlobalEnums.GameState.PLAYING &&
+             !GameManager.instance.IsInSceneTransition);
 
         internal IReadOnlyCollection<string> Decisions => _decisions;
+        internal bool HasActiveVote => _outgoing != null || _incoming != null;
 
         public void Initialize(IHybridTransport transport, HybridPacketRouter router,
             NpcVoteToastUI ui, HostConfigSettings config)
@@ -172,6 +178,9 @@ namespace EasyHKMP.HybridCoop.Infra
                 return;
             }
 
+            // Cancel any pending Carry invite/whisper before opening an irreversible NPC branch vote (5-11).
+            HybridCoopManager.Instance?.Carry?.CancelPendingOfferForExclusivePrompt();
+
             _outgoing = new Vote
             {
                 Number = ++_nextVote,
@@ -189,7 +198,9 @@ namespace EasyHKMP.HybridCoop.Infra
             _incoming = null;
             _localPermits.Clear();
             _remotePermits.Clear();
-            _ui.Hide();
+            _pendingSyncedDecisions.Clear();
+            _closedRemoteVotes.Clear();
+            _ui?.Hide();
         }
 
         private void ClearOutgoing(bool accepted)
@@ -243,22 +254,28 @@ namespace EasyHKMP.HybridCoop.Infra
                     case NpcVoteEvent.Propose:
                         ReceiveProposal(vote);
                         break;
-                    case NpcVoteEvent.Accept when Matches(_outgoing, vote):
-                        ClearOutgoing(true);
+                    case NpcVoteEvent.Accept:
+                        if (Matches(_outgoing, vote))
+                            ClearOutgoing(true);
+                        else
+                            // Late/stale Accept for an already-cancelled proposal: notify partner to clear _remotePermits (M2-09).
+                            Send(NpcVoteEvent.Cancel, vote);
                         break;
                     case NpcVoteEvent.Decline when Matches(_outgoing, vote):
                         ClearOutgoing(false);
                         break;
                     case NpcVoteEvent.Cancel:
+                        _closedRemoteVotes.Add(vote.Number);
                         if (Matches(_incoming, vote))
                         {
                             _incoming = null;
-                            _ui.Hide();
+                            _ui?.Hide();
                         }
                         if (_remotePermits.TryGetValue(vote.Branch, out int cancelled) && cancelled == vote.Number)
                             _remotePermits.Remove(vote.Branch);
                         break;
                     case NpcVoteEvent.Commit:
+                        _closedRemoteVotes.Add(vote.Number);
                         if (_remotePermits.TryGetValue(vote.Branch, out int accepted) && accepted == vote.Number)
                         {
                             _remotePermits.Remove(vote.Branch);
@@ -280,6 +297,10 @@ namespace EasyHKMP.HybridCoop.Infra
 
         private void ReceiveProposal(Vote vote)
         {
+            // Ignore late out-of-order Propose whose Cancel/Commit already arrived (M2-09).
+            if (_closedRemoteVotes.Contains(vote.Number))
+                return;
+
             if (_incoming != null || ConflictsWithDecision(vote.Branch) ||
                 (_outgoing != null && _transport.IsHost) || _remotePermits.ContainsKey(vote.Branch))
             {
@@ -292,8 +313,10 @@ namespace EasyHKMP.HybridCoop.Infra
                 Send(NpcVoteEvent.Cancel, _outgoing);
                 ClearOutgoing(false);
             }
+            // Cancel any active Carry offer/whisper on receiver before presenting an irreversible vote (5-11).
+            HybridCoopManager.Instance?.Carry?.CancelPendingOfferForExclusivePrompt();
             _incoming = vote;
-            _ui.ShowVote(Choices[vote.Branch], VoteTimeoutSeconds,
+            _ui?.ShowVote(Choices[vote.Branch], VoteTimeoutSeconds,
                 () => Answer(vote, true), () => Answer(vote, false));
         }
 
@@ -378,6 +401,7 @@ namespace EasyHKMP.HybridCoop.Infra
                 if (GrimmBanishPolicy.ShouldRemoveGrimmchild(player.grimmChildLevel))
                 {
                     player.gotCharm_40 = false;
+                    HybridCoopManager.Instance?.ItemSync?.SharedBoolFlags.Remove("gotCharm_40");
                     if (player.equippedCharm_40)
                     {
                         player.SetBoolInternal("equippedCharm_40", false);

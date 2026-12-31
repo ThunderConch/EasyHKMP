@@ -130,6 +130,7 @@ namespace EasyHKMP.HybridCoop.Infra
             _initialSpawn = null;
             _itemSync.ResetProgress(keepPending: true);
             _sendProgressWhenReady = true;
+            HybridCoopManager.Instance?.Config?.ResetRulesToDefaults();
             HybridCoopManager.Instance?.NpcVote?.RestoreDecisions(null, keepPending: true);
         }
 
@@ -314,6 +315,7 @@ namespace EasyHKMP.HybridCoop.Infra
             _initialSpawn = null;
             _sendProgressWhenReady = false;
             _itemSync.ResetProgress();
+            HybridCoopManager.Instance?.Config?.ResetRulesToDefaults();
             HybridCoopManager.Instance?.NpcVote?.RestoreDecisions(null);
         }
 
@@ -342,6 +344,7 @@ namespace EasyHKMP.HybridCoop.Infra
                         else
                         {
                             Logger.LogWarn($"[HybridCoop] Skipped stale metadata save callback for slot {slotId} (epoch changed).");
+                            metaOk = false;
                         }
                     }
                     // N09: Surface metadata write failure accurately via save callback.
@@ -369,8 +372,31 @@ namespace EasyHKMP.HybridCoop.Infra
         {
             if (!HasLoadedSlot || Benches.ContainsKey(visit.Key)) return;
             Benches.Add(visit.Key, visit);
-            // The native bench save can complete before PlayerData.atBench becomes true.
-            SaveSnapshot(_protectedSlot, UsesDedicatedProfiles);
+            // N13: Write ONLY the updated bench list onto the already-committed snapshot so uncommitted
+            // pickups/flags are NEVER persisted before a native .dat save actually succeeds.
+            SaveBenchListOnly(_protectedSlot, UsesDedicatedProfiles);
+        }
+
+        private bool SaveBenchListOnly(int slotId, bool dedicated)
+        {
+            if (slotId <= 0) return false;
+            string path = GetCoopSavePath(slotId, dedicated);
+            var existing = _protectedSlot == slotId && _snapshot != null
+                ? _snapshot
+                : ReadSnapshot(path);
+            if (existing == null) return false;
+
+            string steamId = _transport.LocalSteamId ?? "local";
+            existing.Players ??= new List<PlayerIndividualSaveData>();
+            var individual = existing.Players.Find(p => p.SteamId == steamId);
+            if (individual == null)
+            {
+                individual = new PlayerIndividualSaveData { SteamId = steamId };
+                existing.Players.Add(individual);
+            }
+            individual.Benches ??= new List<BenchVisit>();
+            CoopBenchMergePolicy.ApplyBenchOnly(individual.Benches, Benches.Values);
+            return PersistSnapshotModel(slotId, dedicated, existing);
         }
 
         private bool SaveSnapshot(int slotId, bool dedicated)
@@ -491,6 +517,8 @@ namespace EasyHKMP.HybridCoop.Infra
             _saveEpoch++;
             Benches.Clear();
             _protectedSlot = slotId;
+            // N12: Reset host progression rules to defaults before loading so a prior slot's rules never leak.
+            HybridCoopManager.Instance?.Config?.ResetRulesToDefaults();
             try
             {
                 _snapshot = ReadSnapshot(GetCoopSavePath(slotId, UsesDedicatedProfiles));
