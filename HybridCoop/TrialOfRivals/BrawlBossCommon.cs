@@ -158,9 +158,12 @@ internal static class BrawlBossCommon {
         float dist = Abs(deltaX);
         if (dist < 0.05f) return origin;
         Vector2 dir = deltaX >= 0f ? Vector2.right : Vector2.left;
-        float boxWidth = Max(0.75f, margin);
-        var hit = Physics2D.BoxCast(origin, new Vector2(boxWidth, 1.25f), 0f, dir, dist + 0.15f, TerrainMask);
-        float allowed = hit.collider ? Max(0f, hit.distance - 0.15f) : dist;
+        // Thin vertical slice (halfW = 0.10u < Knight's ~0.23u half-width) so standing flush against a wall
+        // never self-overlaps the back wall when casting away, while preserving exact front margin clearance.
+        const float halfW = 0.10f;
+        float clearance = Max(0f, margin - halfW);
+        var hit = Physics2D.BoxCast(origin, new Vector2(halfW * 2f, 1.10f), 0f, dir, dist + clearance, TerrainMask);
+        float allowed = hit.collider ? Max(0f, hit.distance - clearance) : dist;
         return new Vector2(origin.x + dir.x * allowed, origin.y);
     }
 
