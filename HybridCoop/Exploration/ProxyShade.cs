@@ -16,11 +16,12 @@ internal sealed class ProxyShade : MonoBehaviour, IHitResponder {
     private const int MaxHp = 24;
 
     private string _scene;
+    private uint _shadeId;
     private Renderer _refBody;
     private Transform _visual;
     private Vector3 _baseVisualScale = Vector3.one;
     private SoulFlare _flare;
-    private Action<string> _onDefeated;
+    private Action<string, uint> _onDefeated;
     private int _hp = MaxHp;
     private float _nextHitTime;
     private float _hitFlash;
@@ -31,8 +32,9 @@ internal sealed class ProxyShade : MonoBehaviour, IHitResponder {
     private float _orbCooldown = 3.2f;
 
     internal string ShadeScene => _scene;
+    internal uint ShadeId => _shadeId;
 
-    internal static ProxyShade Spawn(string scene, Vector3 pos, Renderer refBody, Action<string> onDefeated) {
+    internal static ProxyShade Spawn(string scene, uint shadeId, Vector3 pos, Renderer refBody, Action<string, uint> onDefeated) {
         if (!refBody) return null;
         var go = new GameObject("HybridCoop Partner Vanilla Shade");
         go.transform.position = pos + Vector3.up * 0.9f;
@@ -40,6 +42,7 @@ internal sealed class ProxyShade : MonoBehaviour, IHitResponder {
 
         var shade = go.AddComponent<ProxyShade>();
         shade._scene = scene;
+        shade._shadeId = shadeId;
         shade._refBody = refBody;
         shade._onDefeated = onDefeated;
 
@@ -145,7 +148,7 @@ internal sealed class ProxyShade : MonoBehaviour, IHitResponder {
 
         if (_hp <= 0) {
             SoulAscend.Launch(transform.position, _refBody);
-            _onDefeated?.Invoke(_scene);
+            _onDefeated?.Invoke(_scene, _shadeId);
             Destroy(gameObject);
         } else {
             NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.36f, 1.42f);

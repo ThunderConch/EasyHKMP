@@ -74,7 +74,7 @@ internal static class BrawlBossCommon {
         Vector2 offset,
         float hitPitch,
         Func<bool> isInvulnerable,
-        Action<int> onHit) {
+        Action<int, uint, float> onHit) {
         var go = new GameObject("TrialOfRivals BossHurtbox");
         go.transform.SetParent(host, false);
         go.transform.localPosition = Vector3.zero;
@@ -88,6 +88,17 @@ internal static class BrawlBossCommon {
         responder.IsInvulnerable = isInvulnerable;
         responder.OnHit = onHit;
         return go;
+    }
+
+    internal static bool IsBossLocalInputBlocked() {
+        var gm = GameManager.UnsafeInstance;
+        return !gm || gm.isPaused || gm.gameState != GlobalEnums.GameState.PLAYING ||
+            Hkmp.Ui.Chat.ChatBox.IsInventoryOpen() || Hkmp.Ui.UiManager.InternalChatBox?.IsOpen == true;
+    }
+
+    internal static bool IsNearFloor(Vector2 pos, float maxDist = 1.65f) {
+        var hit = Physics2D.Raycast(pos + Vector2.up * 0.15f, Vector2.down, maxDist + 0.15f, TerrainMask);
+        return hit.collider != null;
     }
 
     internal static void UpdateExpiryBlink(tk2dSprite sprite, float remainingSeconds) {
@@ -200,7 +211,8 @@ internal static class BrawlBossCommon {
         private const float SpellTickCooldown = 0.04f;
         internal float HitPitch = 1.0f;
         internal Func<bool> IsInvulnerable;
-        internal Action<int> OnHit;
+        internal Action<int, uint, float> OnHit;
+        private readonly TrialCastBurstTracker _burstTracker = new();
         private float _nextNailHitAt;
         private float _nextSpellHitAt;
 
@@ -216,8 +228,9 @@ internal static class BrawlBossCommon {
             if (isSpell) _nextSpellHitAt = now + SpellTickCooldown;
             else _nextNailHitAt = now + NailHitCooldown;
 
+            uint burstId = _burstTracker.StampHit(isSpell, now);
             NativeFx.PlaySfx(NativeFx.TryGetTakeHitClip(), 0.42f, HitPitch);
-            OnHit?.Invoke(dmg);
+            OnHit?.Invoke(dmg, burstId, now);
         }
     }
 

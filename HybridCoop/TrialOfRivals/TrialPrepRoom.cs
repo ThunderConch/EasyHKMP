@@ -602,7 +602,9 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
         if (actions == null) return;
 
         if (_seatedOnBench) {
-            bool pausedOrInv = GameManager.UnsafeInstance && GameManager.UnsafeInstance.gameState != GlobalEnums.GameState.PLAYING;
+            bool pausedOrInv = (GameManager.UnsafeInstance && GameManager.UnsafeInstance.gameState != GlobalEnums.GameState.PLAYING)
+                || Hkmp.Ui.Chat.ChatBox.IsInventoryOpen()
+                || Hkmp.Ui.UiManager.InternalChatBox?.IsOpen == true;
             if (!pausedOrInv && (benchDist > BenchInteractRadius + 0.9f ||
                 (Time.unscaledTime >= _nextStationInteractAt && (actions.jump.WasPressed || actions.down.WasPressed)))) {
                 _nextStationInteractAt = Time.unscaledTime + 0.35f;
@@ -785,7 +787,8 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
         internal BrawlBossEntry Entry;
     }
 
-    // Nail-only hit responder so area-of-effect spells never accidentally toggle adjacent tablets.
+    // Local-hero nail-only hit responder: ignores area-of-effect spells AND partner's replicated RemoteNail
+    // so only the local player's own nail swing toggles a lever or Ready statue.
     private sealed class LeverHitResponder : MonoBehaviour, IHitResponder {
         internal Action OnStrike;
         private float _nextHitAt;
@@ -793,7 +796,11 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
         public void Hit(HitInstance hit) {
             if (Time.unscaledTime < _nextHitAt) return;
             if (hit.AttackType is not (AttackTypes.Nail or AttackTypes.NailBeam)) return;
-            if (hit.DamageDealt <= 0) return;
+            if (hit.DamageDealt <= 0 || !hit.Source) return;
+            if (hit.Source.GetComponentInParent<Hkmp.Animation.RemoteNail>() != null) return;
+            var hero = HeroController.SilentInstance;
+            if (!hero) return;
+            if (hit.AttackType == AttackTypes.Nail && !hit.Source.transform.IsChildOf(hero.transform)) return;
             _nextHitAt = Time.unscaledTime + 0.18f;
             OnStrike?.Invoke();
         }

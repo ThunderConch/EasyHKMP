@@ -30,12 +30,13 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
     public float ArmorMultiplier => BrawlBossSpecs.GrimmArmorMultiplier; // 7.0x -> 147 HP
     public float MaxDuration => 15f;
     public bool IsActive { get; private set; }
+    public bool IsInAttackAction => _activeAction != 0;
 
     private Transform _host;
     private Renderer _refBody;
     private bool _isLocal;
     private Action<BossAttackSlot, Vector2, float> _onLocalAction;
-    private Action<int> _onRemoteHitReceived;
+    private Action<int, uint, float> _onRemoteHitReceived;
     private Action<int, Vector2> _onRemoteAttackHitLocal;
 
     private GameObject _visualRoot;
@@ -64,6 +65,8 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
     private float _actionFacing = 1f;
     private bool _actionPhaseFired;
     private bool _diveLanded;
+    private Vector3 _remotePrevPos;
+    private float _remoteActionLockUntil;
 
     private static AudioClip _cachedRoarClip;
     private static AudioClip _cachedFlameClip;
@@ -73,7 +76,7 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
         Renderer refBody,
         bool isLocal,
         Action<BossAttackSlot, Vector2, float> onLocalAction,
-        Action<int> onRemoteHitReceived,
+        Action<int, uint, float> onRemoteHitReceived,
         Action<int, Vector2> onRemoteAttackHitLocal) {
         End(false);
         if (!host) return;
@@ -91,9 +94,11 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
         _remoteTeleportInvulnUntil = 0f;
         _activeAction = 0;
         _currentAnim = null;
+        _remotePrevPos = host.position;
+        _remoteActionLockUntil = 0f;
 
         bool hasSprite = BrawlBossCommon.TryAttachPreloadVisual(
-            PreloadScene, PreloadPath, _host, _refBody, new Vector3(0f, 0.55f, 0f),
+            PreloadScene, PreloadPath, _host, _refBody, new Vector3(0f, 0.88f, 0f),
             out _visualRoot, out _overlayGo, out _bossSprite, out _bossAnim, out _overlayFlare);
 
         // Safety: NEVER hide the host Knight renderer if Grimm's sprite failed to preload.
@@ -106,13 +111,13 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
             _remoteHitbox = BrawlBossCommon.CreateBossHurtbox(
                 _host, new Vector2(1.45f, 2.45f), new Vector2(0f, 0.25f), 1.08f,
                 isInvulnerable: () => Time.unscaledTime < _remoteTeleportInvulnUntil,
-                onHit: dmg => {
+                onHit: (dmg, burstId, sentAt) => {
                     _hitFlash = 1f;
-                    _onRemoteHitReceived?.Invoke(dmg);
+                    _onRemoteHitReceived?.Invoke(dmg, burstId, sentAt);
                 });
         }
 
-        PlayAnim("Roar", "Roar Antic", "Bow", "Idle");
+        PlayAnim("Roar", "Bow", "Balloon", "Idle");
         GrimmTeleportPlumeFx.Spawn(_host.position, _refBody);
         NativeFx.SpawnFocusBurst(_host.position, 1.25f, 1.2f);
         PlayRoarSfx();
@@ -135,6 +140,20 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
         } else {
             float sx = _host.localScale.x;
             if (Abs(sx) > 0.01f) _facing = sx < 0f ? 1f : -1f;
+            Vector3 curPos = _host.position;
+            if (!roarLocked && Time.time >= _remoteActionLockUntil && dt > 0.0001f) {
+                float vx = Abs(curPos.x - _remotePrevPos.x) / dt;
+                float vy = (curPos.y - _remotePrevPos.y) / dt;
+                bool grounded = BrawlBossCommon.IsNearFloor(curPos, 1.45f) && Abs(vy) < 1.5f;
+                if (!grounded) {
+                    PlayAnimIfChanged("Evade", "Tele In", "Idle");
+                } else if (vx > 0.8f) {
+                    PlayAnimIfChanged("Evade", "Slash", "Idle");
+                } else {
+                    PlayAnimIfChanged("Idle");
+                }
+            }
+            _remotePrevPos = curPos;
         }
 
         UpdateVisualOrientation();
@@ -150,7 +169,8 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
 
         switch (slot) {
             case BossAttackSlot.GroundAttack:
-                PlayAnim("Dash", "Dash Antic", "Idle");
+                _remoteActionLockUntil = Time.time + 0.58f;
+                PlayAnim("Uppercut Antic", "Uppercut", "Slash Antic", "Slash", "Idle");
                 NativeFx.PlaySfx(NativeFx.TryGetShadowDashClip(), 0.62f, 1.22f);
                 BrawlBossCommon.SharedRemoteStrikeZone.Spawn(
                     _host, new Vector2(_facing * 0.85f, 0.35f), new Vector2(2.5f, 2.7f),
@@ -161,7 +181,8 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
                 break;
 
             case BossAttackSlot.AirAttack:
-                PlayAnim("Dash", "Evade", "Idle");
+                _remoteActionLockUntil = Time.time + 0.52f;
+                PlayAnim("Air Dash", "Slash", "Evade", "Idle");
                 NativeFx.PlaySfx(NativeFx.TryGetDashClip(), 0.65f, 1.32f);
                 BrawlBossCommon.SharedRemoteStrikeZone.Spawn(
                     _host, new Vector2(_facing * 0.55f, -0.30f), new Vector2(2.4f, 2.1f),
@@ -170,20 +191,23 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
                 break;
 
             case BossAttackSlot.GroundSpell:
-                PlayAnim("Cast", "Cast Antic", "Idle");
+                _remoteActionLockUntil = Time.time + 0.42f;
+                PlayAnim("Cast", "Cast Antic", "Spike Attack", "Idle");
                 PlayFlameSfx();
                 SpawnFirebatsVolley(pos, _facing, harmLocalHero: true);
                 break;
 
             case BossAttackSlot.AirSpell:
-                PlayAnim("Flame Pillar", "Cast", "Roar", "Idle");
+                _remoteActionLockUntil = Time.time + 0.60f;
+                PlayAnim("Balloon", "Spike Attack", "Cast", "Roar", "Idle");
                 PlayFlameSfx();
                 SpawnFlamePillarsVolley(pos, _facing, harmLocalHero: true);
                 break;
 
             case BossAttackSlot.Backstep:
+                _remoteActionLockUntil = Time.time + 0.24f;
                 _remoteTeleportInvulnUntil = Time.unscaledTime + TeleportInvulnSeconds;
-                PlayAnim("Evade", "Bow", "Idle");
+                PlayAnim("Tele Out", "Tele In", "Evade", "Bow", "Idle");
                 GrimmTeleportPlumeFx.Spawn(_host.position, _refBody);
                 GrimmTeleportPlumeFx.Spawn(pos, _refBody);
                 NativeFx.PlaySfx(NativeFx.TryGetShadowDashClip(), 0.52f, 1.38f);
@@ -226,7 +250,7 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
     private void TickLocalControl(float dt, bool roarLocked) {
         var hero = HeroController.SilentInstance;
         var input = GameManager.UnsafeInstance?.inputHandler?.inputActions;
-        if (!hero || input == null) return;
+        if (!hero || input == null || BrawlBossCommon.IsBossLocalInputBlocked()) return;
 
         var body = hero.GetComponent<Rigidbody2D>();
         if (roarLocked) {
@@ -306,7 +330,7 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
                 _actionDuration = 0.58f;
                 _actionFacing = _facing;
                 _actionPhaseFired = false;
-                PlayAnim("Dash Antic", "Dash", "Idle");
+                PlayAnim("Uppercut Antic", "Uppercut", "Slash Antic", "Slash", "Idle");
                 NativeFx.PlaySfx(NativeFx.TryGetShadowDashClip(), 0.65f, 1.22f);
                 _onLocalAction?.Invoke(BossAttackSlot.GroundAttack, origin, _facing);
                 return;
@@ -318,7 +342,7 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
                 _actionDuration = 0.52f;
                 _actionFacing = _facing;
                 _diveLanded = false;
-                PlayAnim("Dash", "Evade", "Idle");
+                PlayAnim("Air Dash", "Slash", "Evade", "Idle");
                 NativeFx.PlaySfx(NativeFx.TryGetDashClip(), 0.65f, 1.32f);
                 _onLocalAction?.Invoke(BossAttackSlot.AirAttack, origin, _facing);
                 return;
@@ -333,7 +357,7 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
                 _actionTimer = 0f;
                 _actionDuration = 0.42f;
                 _actionFacing = _facing;
-                PlayAnim("Cast Antic", "Cast", "Idle");
+                PlayAnim("Cast Antic", "Cast", "Spike Attack", "Idle");
                 PlayFlameSfx();
                 SpawnFirebatsVolley(origin, _facing, harmLocalHero: false);
                 _onLocalAction?.Invoke(BossAttackSlot.GroundSpell, origin, _facing);
@@ -346,7 +370,7 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
                 _actionDuration = 0.60f; // Clear startup + recovery lock prevents hit-and-run cheese.
                 _actionFacing = _facing;
                 FreezeLocalGravity(body);
-                PlayAnim("Flame Pillar", "Cast", "Roar", "Idle");
+                PlayAnim("Balloon", "Spike Attack", "Cast", "Roar", "Idle");
                 PlayFlameSfx();
 
                 Transform opponent = BrawlBossCommon.FindRemotePartnerTransform();
@@ -372,7 +396,7 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
                 BrawlBossCommon.SetVelocity(body, new Vector2(0f, Max(0f, BrawlBossCommon.GetVelocity(body).y)));
             }
             GrimmTeleportPlumeFx.Spawn(dest, _refBody);
-            PlayAnim("Evade", "Bow", "Idle");
+            PlayAnim("Tele Out", "Tele In", "Evade", "Bow", "Idle");
             NativeFx.PlaySfx(NativeFx.TryGetShadowDashClip(), 0.56f, 1.38f);
             _onLocalAction?.Invoke(BossAttackSlot.Backstep, dest, _facing);
         }
@@ -428,9 +452,9 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
 
     private void UpdateLocomotionAnim(HeroController hero, Rigidbody2D body, float moveX) {
         if (!hero.cState.onGround) {
-            PlayAnimIfChanged("Evade", "Idle");
+            PlayAnimIfChanged("Evade", "Tele In", "Idle");
         } else if (Abs(moveX) > 0.1f) {
-            PlayAnimIfChanged("Dash", "Evade", "Idle");
+            PlayAnimIfChanged("Evade", "Slash", "Idle");
         } else {
             PlayAnimIfChanged("Idle");
         }

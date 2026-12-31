@@ -491,6 +491,154 @@ Gameplay.Run(Check);
         Check(ascending && pillarsFrame && mirrorBenchClear && dialMatches && xs[0] >= -12.0f && xs[^1] <= 11.0f,
             $"prep layout ({bossCount} bosses): strictly ordered, zero overlap (minGap={minGap:F2}), pillars frame arena");
     }
+
+    // ---- Zero-Base Audit P1/P2 Regression Suite ----
+    // 1) HybridTransportRelay single-source-of-truth filter (adapter calls HybridTransportRelay.ShouldAcceptPacketType)
+    foreach (HybridPacketId pid in Enum.GetValues(typeof(HybridPacketId))) {
+        Check(HybridTransportRelay.ShouldAcceptPacketType((byte)pid),
+            $"transport relay accepts {pid} ({(byte)pid})");
+    }
+    Check(!HybridTransportRelay.ShouldAcceptPacketType(209), "transport relay rejects unallocated 209");
+
+    // 2) Grimm Banishment Carefree Melody preservation (grimmChildLevel == 5 MUST keep gotCharm_40)
+    Check(GrimmBanishPolicy.ShouldRemoveGrimmchild(1) && GrimmBanishPolicy.ShouldRemoveGrimmchild(4),
+        "grimm banish policy: removes Grimmchild at levels 1-4");
+    Check(!GrimmBanishPolicy.ShouldRemoveGrimmchild(5),
+        "grimm banish policy: preserves Carefree Melody (grimmChildLevel == 5) on restore");
+
+    // 3) PickupRewardResolver preserves exact reward kind even for ambiguous scene pickup IDs
+    var savedRewards = new Dictionary<string, int> { ["Crossroads_01|Shiny Item"] = 3 };
+    int resolvedStored = PickupRewardResolver.Resolve("Crossroads_01|Shiny Item", savedRewards, 4, _ => true);
+    int resolvedLegacy = PickupRewardResolver.Resolve("Crossroads_02|Shiny Item", null, 4, r => r == 2);
+    Check(resolvedStored == 3 && resolvedLegacy == 2,
+        "pickup reward resolver: uses persisted reward kind (3) over first-match (0) and supports legacy fallback");
+
+    // 4) HostConfig MonotonicSequenceGate rejects late out-of-order packets
+    var seqGate = new MonotonicSequenceGate();
+    Check(seqGate.TryAccept(1) && seqGate.TryAccept(3) && !seqGate.TryAccept(2) && !seqGate.TryAccept(3) && seqGate.TryAccept(4),
+        "host config sequence gate: drops stale/duplicate sequence numbers cleanly");
+    seqGate.Reset();
+    Check(seqGate.TryAccept(1), "host config sequence gate: accepts fresh sequence after disconnect reset");
+
+    // 5) ShadeEpisodeTracker distinguishes same-scene re-deaths so stale proxy-clear packets are ignored
+    var shadeTracker = new ShadeEpisodeTracker();
+    uint firstShadeId = shadeTracker.Observe("Crossroads_04", 10f, 5f);
+    shadeTracker.NotifyLocalDeath();
+    uint secondShadeId = shadeTracker.Observe("Crossroads_04", 10f, 5f);
+    Check(secondShadeId != firstShadeId &&
+          !shadeTracker.MatchesActiveShade("Crossroads_04", firstShadeId) &&
+          shadeTracker.MatchesActiveShade("Crossroads_04", secondShadeId),
+        "shade episode tracker: rejects stale clear packet after same-scene re-death");
+
+    // 6) TrialArmorBucket + TrialCastBurstTracker jitter-immune 40% single-cast cap (30 x 4 with mid-cast delay)
+    var jitterTracker = new EasyHKMP.HybridCoop.TrialOfRivals.TrialCastBurstTracker();
+    uint shriekCastId = jitterTracker.StampHit(isSpell: true, 1.00f);
+    uint shriekCastId2 = jitterTracker.StampHit(isSpell: true, 1.04f);
+    uint shriekCastId3 = jitterTracker.StampHit(isSpell: true, 1.08f);
+    uint shriekCastId4 = jitterTracker.StampHit(isSpell: true, 1.12f);
+    Check(shriekCastId == shriekCastId2 && shriekCastId2 == shriekCastId3 && shriekCastId3 == shriekCastId4,
+        "cast burst tracker: groups 4 local Abyss Shriek ticks into one burstId");
+    var jitterBucket = new EasyHKMP.HybridCoop.TrialOfRivals.TrialArmorBucket();
+    jitterBucket.Reset(136);
+    // Simulate severe 0.36s mid-cast network arrival jitter between tick 2 and tick 3:
+    int j1 = jitterBucket.ApplyDamage(30, 1.00f, shriekCastId);
+    int j2 = jitterBucket.ApplyDamage(30, 1.04f, shriekCastId2);
+    int j3 = jitterBucket.ApplyDamage(30, 1.40f, shriekCastId3);
+    int j4 = jitterBucket.ApplyDamage(30, 1.44f, shriekCastId4);
+    Check(j1 + j2 + j3 + j4 == 54 && jitterBucket.CurrentHp == 82,
+        "armor bucket: same spell burstId stays strictly capped at 40% (54) even with 0.36s arrival jitter");
+
+    // Quick Slash + Strength nail swings get distinct burstIds -> never clipped
+    var qsJitterBucket = new EasyHKMP.HybridCoop.TrialOfRivals.TrialArmorBucket();
+    qsJitterBucket.Reset(136);
+    uint n1 = jitterTracker.StampHit(isSpell: false, 2.00f);
+    uint n2 = jitterTracker.StampHit(isSpell: false, 2.25f);
+    uint n3 = jitterTracker.StampHit(isSpell: false, 2.50f);
+    uint n4 = jitterTracker.StampHit(isSpell: false, 2.75f);
+    Check(n1 != n2 && n2 != n3 && n3 != n4 &&
+          qsJitterBucket.ApplyDamage(32, 2.00f, n1) == 32 &&
+          qsJitterBucket.ApplyDamage(32, 2.25f, n2) == 32 &&
+          qsJitterBucket.ApplyDamage(32, 2.50f, n3) == 32 &&
+          qsJitterBucket.ApplyDamage(32, 2.75f, n4) == 32,
+        "armor bucket: distinct nail swings with Quick Slash + Strength stay unclipped (4 x 32 = 128)");
+
+    // 7) TrialSeriesState.VoidMatch prevents voided/aborted rounds from leaving phantom wins & blocks double-scoring
+    var voidSeries = new EasyHKMP.HybridCoop.TrialOfRivals.TrialSeriesState();
+    voidSeries.SetTarget(2);
+    voidSeries.RecordRoundWin(hostWon: true, matchGen: 7);
+    voidSeries.RecordRoundWin(hostWon: true, matchGen: 7); // Duplicate on same matchGen ignored
+    Check(voidSeries.HostWins == 1, "series state: duplicate RecordRoundWin on same matchGen is ignored");
+    voidSeries.VoidMatch(7);
+    Check(voidSeries.HostWins == 0 && !voidSeries.PendingAwardAnimation,
+        "series state: VoidMatch rolls back tentative win on MatchAbort");
+    voidSeries.RecordRoundWin(hostWon: true, matchGen: 7);
+    Check(voidSeries.HostWins == 0, "series state: late RecordRoundWin on voided matchGen is rejected");
+
+    // 8) TrialMatchConfig.Revision advances on toggles & syncs
+    var revCfg = new EasyHKMP.HybridCoop.TrialOfRivals.TrialMatchConfig();
+    revCfg.Reset(threeBossMask);
+    uint r0 = revCfg.Revision;
+    revCfg.ApplyToggle(EasyHKMP.HybridCoop.TrialOfRivals.TrialConfigTarget.Stocks, 0, threeBossMask);
+    uint r1 = revCfg.Revision;
+    Check(r1 > r0, "TrialMatchConfig: Revision increments on config toggle for Ready validation");
+
+    // 9) TrialJarState sender timestamp handles arrival bunching while blocking spam
+    var jitterJar = new EasyHKMP.HybridCoop.TrialOfRivals.TrialJarState();
+    jitterJar.ScheduleNext(0f, 1f);
+    jitterJar.TrySpawn(2f, false, 100f);
+    jitterJar.TryRegisterHit(jitterJar.JarId, 1, 3.00f, out bool jh1, senderNow: 10.00f);
+    // Legitimate 0.25s sender hit arriving 0.12s after previous due to network bunching -> accepted!
+    jitterJar.TryRegisterHit(jitterJar.JarId, 1, 3.12f, out bool jh2, senderNow: 10.26f);
+    // Spoofed rapid burst (0.04s host gap) -> rejected!
+    jitterJar.TryRegisterHit(jitterJar.JarId, 1, 3.16f, out bool jh3, senderNow: 10.60f);
+    Check(jh1 && jh2 && !jh3 && jitterJar.HitsRemaining == 2,
+        "jar state: sender clock accepts bunched legitimate 0.25s hits while blocking rapid spam");
+
+    // 10) CoopInput chat-blocking, same-frame accept dedupe, G tap-vs-hold, and QuickMap combo guard
+    try {
+        CoopInput.ResetForTests();
+        UnityEngine.Input.key = UnityEngine.KeyCode.Y;
+        UnityEngine.Time.frameCount = 42;
+        CoopInput.TextInputActiveProvider = () => true;
+        Check(!CoopInput.AcceptPressed(UnityEngine.KeyCode.Y),
+            "CoopInput: blocks Accept hotkey while chat or text input is open");
+        CoopInput.TextInputActiveProvider = () => false;
+        Check(CoopInput.AcceptPressed(UnityEngine.KeyCode.Y), "CoopInput: accepts Y when chat is closed");
+        CoopInput.ConsumeAccept();
+        Check(!CoopInput.AcceptPressed(UnityEngine.KeyCode.Y),
+            "CoopInput: same-frame ConsumeAccept prevents double firing overlapping prompts");
+
+        // Tap vs Hold G separation for Carry vs EmoteWheel
+        CoopInput.UseTapReleaseForCarryKey = true;
+        UnityEngine.Time.unscaledTime = 10.0f;
+        UnityEngine.Input.key = UnityEngine.KeyCode.G;
+        UnityEngine.Input.keyUp = UnityEngine.KeyCode.None;
+        Check(!CoopInput.CarryPressed(), "CoopInput: initial G press does not immediately trigger Carry in tap mode");
+        UnityEngine.Time.unscaledTime = 10.30f; // Held >= 0.22s (EmoteWheel hold)
+        UnityEngine.Input.key = UnityEngine.KeyCode.None;
+        UnityEngine.Input.keyUp = UnityEngine.KeyCode.G;
+        Check(!CoopInput.CarryPressed(), "CoopInput: G held >= 0.22s does not trigger Carry");
+        UnityEngine.Time.unscaledTime = 11.0f;
+        UnityEngine.Input.key = UnityEngine.KeyCode.G;
+        UnityEngine.Input.keyUp = UnityEngine.KeyCode.None;
+        CoopInput.CarryPressed();
+        UnityEngine.Time.unscaledTime = 11.10f; // Short tap < 0.22s
+        UnityEngine.Input.key = UnityEngine.KeyCode.None;
+        UnityEngine.Input.keyUp = UnityEngine.KeyCode.G;
+        Check(CoopInput.CarryPressed(), "CoopInput: short G tap (<0.22s) triggers Carry cleanly");
+
+        // QuickMap combo guard for gamepad Down+LB bench warp
+        var gm = new GameManager();
+        GameManager.instance = gm;
+        gm.inputActions.down.IsPressed = true;
+        gm.inputActions.quickMap.IsPressed = true;
+        Check(CoopInput.IsQuickMapComboActive(),
+            "CoopInput: Down+QuickMap reports combo active so CanQuickMap suppresses map open");
+    } finally {
+        CoopInput.ResetForTests();
+        UnityEngine.Input.key = UnityEngine.KeyCode.None;
+        UnityEngine.Input.keyUp = UnityEngine.KeyCode.None;
+    }
 }
 
 static void Check(bool condition, string name) {

@@ -38,11 +38,16 @@ namespace EasyHKMP.HybridCoop.Exploration
         private float _nextPosition;
         private string _lastShadeScene;
         private Vector2 _lastShadePosition;
+        private uint _lastPublishedShadeId;
+        private readonly ShadeEpisodeTracker _shadeTracker = new();
         private GameManager _destGame;
         private string _destScene;
         private Vector2 _destPosition;
         private ProxyShade _proxyShade;
         private string _pendingShadeClear;
+        private uint _pendingShadeClearId;
+
+        internal bool IsChanneling => _phase is WarpPhase.AwaitingStart or WarpPhase.Channeling or WarpPhase.AwaitingConfirm;
 
         public void Initialize(IHybridTransport transport, HybridPacketRouter router, HostConfigSettings config)
         {
@@ -51,8 +56,20 @@ namespace EasyHKMP.HybridCoop.Exploration
             _config = config;
             _router.RegisterHandler(HybridPacketId.PartnerWarp, HandleWarpPacket);
             On.HeroController.TakeDamage += OnHeroTakeDamage;
+            On.HeroController.Die += OnHeroDie;
             On.GameManager.FindEntryPoint += OnFindEntryPoint;
             _transport.OnPartnerDisconnected += OnPartnerDisconnect;
+        }
+
+        private System.Collections.IEnumerator OnHeroDie(On.HeroController.orig_Die orig, HeroController self)
+        {
+            var routine = orig(self);
+            if (HybridCoopManager.Instance?.Downed?.IsDowned != true &&
+                HybridCoopManager.Instance?.TrialOfRivals?.IsMatchActive != true)
+            {
+                _shadeTracker.NotifyLocalDeath();
+            }
+            return routine;
         }
 
         private void Update()
@@ -63,8 +80,16 @@ namespace EasyHKMP.HybridCoop.Exploration
             ObserveBench();
             if (_phase == WarpPhase.Loading)
             {
-                if (Time.unscaledTime >= _deadline)
+                // Never drop target warp coordinates while Unity is still actively loading the destination scene.
+                var loadingGame = GameManager.UnsafeInstance;
+                if (loadingGame && loadingGame.IsInSceneTransition)
+                {
+                    _deadline = Mathf.Max(_deadline, Time.unscaledTime + 5f);
+                }
+                else if (Time.unscaledTime >= _deadline)
+                {
                     Cancel(CoopText.Pick("Warp failed.", "워프가 완료되지 않았습니다."));
+                }
             }
             else if (_transport.IsConnected && HeroController.SilentInstance)
             {
@@ -83,8 +108,10 @@ namespace EasyHKMP.HybridCoop.Exploration
                 if (game && !game.IsInSceneTransition && game.gameState == GameState.PLAYING && HeroController.SilentInstance)
                 {
                     string pending = _pendingShadeClear;
+                    uint pendingId = _pendingShadeClearId;
                     _pendingShadeClear = null;
-                    RecoverLocalShade(pending);
+                    _pendingShadeClearId = 0;
+                    RecoverLocalShade(pending, pendingId);
                 }
             }
 
@@ -113,7 +140,7 @@ namespace EasyHKMP.HybridCoop.Exploration
                 return;
             }
 
-            if (_proxyShade && _proxyShade.ShadeScene != currentScene)
+            if (_proxyShade && (_proxyShade.ShadeScene != currentScene || _proxyShade.ShadeId != map.PartnerShadeId))
             {
                 Destroy(_proxyShade.gameObject);
                 _proxyShade = null;
@@ -121,19 +148,25 @@ namespace EasyHKMP.HybridCoop.Exploration
 
             if (!_proxyShade && hero.TryGetComponent<Renderer>(out var body))
             {
-                _proxyShade = ProxyShade.Spawn(currentScene, map.PartnerShadePosition, body, OnPartnerShadeDefeated);
+                _proxyShade = ProxyShade.Spawn(currentScene, map.PartnerShadeId, map.PartnerShadePosition, body, OnPartnerShadeDefeated);
             }
         }
 
-        private void OnPartnerShadeDefeated(string scene)
+        private void OnPartnerShadeDefeated(string scene, uint shadeId)
         {
             _proxyShade = null;
             HybridCoopManager.Instance?.MapPins?.ClearPartnerShade();
             if (_transport.IsConnected && !string.IsNullOrEmpty(scene))
-                Send(WarpPacketType.PartnerShadeCleared, writer => writer.Write(scene));
+            {
+                Send(WarpPacketType.PartnerShadeCleared, writer =>
+                {
+                    writer.Write(scene);
+                    writer.Write(shadeId);
+                });
+            }
         }
 
-        private void RecoverLocalShade(string clearedScene)
+        private void RecoverLocalShade(string clearedScene, uint clearedShadeId)
         {
             if (string.IsNullOrEmpty(clearedScene)) return;
             var game = GameManager.UnsafeInstance;
@@ -142,10 +175,14 @@ namespace EasyHKMP.HybridCoop.Exploration
             if (!game || game.IsInSceneTransition || game.gameState != GameState.PLAYING || !hero)
             {
                 _pendingShadeClear = clearedScene;
+                _pendingShadeClearId = clearedShadeId;
                 return;
             }
             if (data == null || string.IsNullOrEmpty(data.shadeScene) || data.shadeScene == "None" ||
                 data.shadeScene != clearedScene)
+                return;
+            _shadeTracker.Observe(data.shadeScene, data.shadePositionX, data.shadePositionY);
+            if (!_shadeTracker.MatchesActiveShade(clearedScene, clearedShadeId))
                 return;
 
             if (data.geoPool > 0)
@@ -161,8 +198,9 @@ namespace EasyHKMP.HybridCoop.Exploration
             data.shadePositionY = 0f;
             data.shadeMapZone = "";
             _lastShadeScene = "";
+            _shadeTracker.Clear();
 
-            PlayMakerFSM.BroadcastEvent("END SOUL LIMITER");
+            PlayMakerFSM.BroadcastEvent("SOUL LIMITER DOWN");
             GameCameras.instance?.soulOrbFSM?.SendEvent("MP GAIN");
 
             var liveShade = GameObject.Find("Hollow Shade(Clone)");
@@ -413,10 +451,13 @@ namespace EasyHKMP.HybridCoop.Exploration
                 return;
             string shadeScene = string.IsNullOrEmpty(data.shadeScene) || data.shadeScene == "None" ? "" : data.shadeScene;
             var shade = shadeScene.Length > 0 ? new Vector2(data.shadePositionX, data.shadePositionY) : Vector2.zero;
-            if (_lastShadeScene == shadeScene && (shadeScene.Length == 0 || _lastShadePosition == shade))
+            uint shadeId = _shadeTracker.Observe(shadeScene, shade.x, shade.y);
+            if (_lastShadeScene == shadeScene &&
+                (shadeScene.Length == 0 || (_lastShadePosition == shade && _lastPublishedShadeId == shadeId)))
                 return;
             _lastShadeScene = shadeScene;
             _lastShadePosition = shade;
+            _lastPublishedShadeId = shadeId;
             Vector2? projectedShade = null;
             if (shadeScene.Length > 0)
             {
@@ -430,6 +471,7 @@ namespace EasyHKMP.HybridCoop.Exploration
                 writer.Write(projectedShade.HasValue);
                 if (projectedShade.HasValue)
                     WritePosition(writer, projectedShade.Value);
+                writer.Write(shadeId);
             });
         }
 
@@ -450,8 +492,9 @@ namespace EasyHKMP.HybridCoop.Exploration
             if (type == WarpPacketType.PartnerShadeCleared)
             {
                 string clearedScene = reader.ReadString();
+                uint clearedShadeId = buffer.Position + 4 <= buffer.Length ? reader.ReadUInt32() : 0u;
                 if (buffer.Position == buffer.Length && clearedScene.Length is > 0 and <= 80)
-                    RecoverLocalShade(clearedScene);
+                    RecoverLocalShade(clearedScene, clearedShadeId);
                 return;
             }
 
@@ -512,11 +555,16 @@ namespace EasyHKMP.HybridCoop.Exploration
             Vector2? projected = reader.ReadBoolean() ? ReadPosition(reader) : (Vector2?)null;
             string bench = null;
             uint generation = 0;
+            uint shadeId = 0;
             if (type == WarpPacketType.PartnerPosition && reader.BaseStream.Position < reader.BaseStream.Length)
             {
                 bench = reader.ReadString();
                 generation = reader.ReadUInt32();
                 if (bench.Length > 256) return;
+            }
+            else if (type == WarpPacketType.PartnerShade && reader.BaseStream.Position + 4 <= reader.BaseStream.Length)
+            {
+                shadeId = reader.ReadUInt32();
             }
             if (reader.BaseStream.Position != reader.BaseStream.Length ||
                 (type == WarpPacketType.PartnerPosition && scene.Length is 0 or > 80) ||
@@ -535,7 +583,7 @@ namespace EasyHKMP.HybridCoop.Exploration
                 map?.UpdatePartnerTransform(scene, position, grounded, projected);
             }
             else
-                map?.UpdatePartnerShade(scene, position, projected);
+                map?.UpdatePartnerShade(scene, position, projected, shadeId);
         }
 
         private void ExecuteWarp(GameManager game, string scene, Vector2 position)
@@ -724,6 +772,7 @@ namespace EasyHKMP.HybridCoop.Exploration
         private void OnDestroy()
         {
             On.HeroController.TakeDamage -= OnHeroTakeDamage;
+            On.HeroController.Die -= OnHeroDie;
             On.GameManager.FindEntryPoint -= OnFindEntryPoint;
             if (_transport != null)
                 _transport.OnPartnerDisconnected -= OnPartnerDisconnect;

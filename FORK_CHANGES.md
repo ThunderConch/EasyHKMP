@@ -7,6 +7,21 @@ The Steam networking (`HKMP/Networking`) and the ban command changes come from
 [HKMP pull request 152](https://github.com/Extremelyd1/HKMP/pull/152) by sysHashira. The other features of that pull
 request are not included.
 
+## ThunderConch/EasyHKMP Fork Additions (HybridCoop · Shade Revive · Trial of Rivals · 1-Click Installer)
+
+Built on top of EasyHKMP (`v3.0.0-easy24`, Hollow Knight `1.5.12620` + Modding API `v78`):
+
+- **HybridCoop Exploration & Dedicated Co-op Profiles**: Isolated co-op profile store (`HybridCoop/user*.dat` + `hybrid_coop_slot*.json`), automatic SaveBackup coverage, shared key progression/charms/fragments/unique pickups (with persisted reward kinds), personal Geo ownership, NPC branch voting (preserving Carefree Melody after Grimm Troupe banishment), host `F10` Ink & Soul settings menu, and disconnect progress saving.
+- **Field Enemy Sharing & 4-Stage Boss Aggro**: Field mobs shared at `1.0x` HP with personal Geo drops (`F10` toggle applied from next room, Lifeblood Cocoons kept local), Boss HP default `1.5x`, and a 4-stage Boss Aggro Evaluator (2.0s lock, 3s burst threat cap 25, 6–8s fatigue with `-8/s` decay, heal pressure & 2s post-revive protection, including Flukenest/cloud/minion attribution).
+- **Shade Revive & Remote Shade Proxy Kill**: Boss downed state with vanilla death motion (`~0.8s`), parabolic shell bounce + ceramic settle (`0.35s + 0.12s`), vanilla Hollow Shade sprite & HP/attack escalation, tapered revive masks (Joni's Blessing & Shell Binding aware), `0.45s` SoulReturn ribbon sync, King's Pass first-encounter awakening, and cross-scene partner Shade proxy kill with episode-ID validation.
+- **Trial of Rivals (PvP Boss Brawl, Phase 1 & 2)**: Colosseum lobby 4th Soul Signpost + solo in-game connect overlay, lossless standardized loadout (9 masks, Pure Nail 21, 40 charms, 11 notches, 0 starting Soul), 3/5 stock system, Collector Boss Soul Jar 4-hit last-hit race, 3 playable bosses (**Hornet**, **False Knight**, **Troupe Master Grimm**) with `0.70s` Roar Lock and jitter-immune `40%` burst armor cap, zero-text diegetic Prep Room tablets/levers, Filling Soul Vessel series pillars (`∞` / First-to-2 / First-to-3), and Skin Mirror Statue (`DuoAppearance` integration).
+- **3-OS 1-Click Installer & Vanilla Restore**: Windows `.exe`, macOS `.command`, and Linux/Steam Deck `.sh` supporting `[1] Install / Update` and `[2] Uninstall & Restore Vanilla` (`--uninstall`) with validated PE vanilla DLL backups, Steam-update protection, Lumafly cleanup, and strict player save/backup preservation.
+- **Privacy & Aesthetics**: Upstream `UserCount` telemetry disabled (`Check for Updates` toggle in ModMenu pointing to `ThunderConch/EasyHKMP`), Ink & Soul unified HUD/VFX/audio headroom (`0.54f` co-op takeHit attenuation), `On.InputHandler.OnGUI` cursor visibility fix for API v78, and Korean/English localization.
+
+---
+
+## Upstream Easy HKMP Base Changes (December 2026)
+
 Changes made in December 2026:
 
 - Connect over Steam, without a VPN or port forwarding, by choosing a friend, accepting an invite or entering a join code.

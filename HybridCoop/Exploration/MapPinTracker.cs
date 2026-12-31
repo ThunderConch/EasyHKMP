@@ -26,6 +26,7 @@ namespace EasyHKMP.HybridCoop.Exploration
                 ? _groundPosition : null;
         public string PartnerShadeScene { get; private set; }
         public Vector3 PartnerShadePosition { get; private set; }
+        public uint PartnerShadeId { get; private set; }
 
         public void Initialize(IHybridTransport transport)
         {
@@ -48,7 +49,7 @@ namespace EasyHKMP.HybridCoop.Exploration
             UpdatePins();
         }
 
-        public void UpdatePartnerShade(string scene, Vector3 pos, Vector2? mapPosition = null)
+        public void UpdatePartnerShade(string scene, Vector3 pos, Vector2? mapPosition = null, uint shadeId = 0)
         {
             if (string.IsNullOrEmpty(scene) || scene == "None")
             {
@@ -57,6 +58,7 @@ namespace EasyHKMP.HybridCoop.Exploration
             }
             PartnerShadeScene = scene;
             PartnerShadePosition = pos;
+            PartnerShadeId = shadeId;
             _shadeMapPosition = mapPosition;
             UpdatePins();
         }
@@ -64,6 +66,7 @@ namespace EasyHKMP.HybridCoop.Exploration
         internal void ClearPartnerShade()
         {
             PartnerShadeScene = null;
+            PartnerShadeId = 0;
             _shadeMapPosition = null;
             UpdatePins();
         }

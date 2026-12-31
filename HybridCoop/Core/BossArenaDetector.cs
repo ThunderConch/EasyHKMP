@@ -92,6 +92,40 @@ namespace EasyHKMP.HybridCoop.Core
             return _liveRegularBoss;
         }
 
+        // Detects both active and dormant/waiting regular bosses (e.g. Mantis Lords seated on thrones,
+        // Watcher Knights before waking, Collector before dropping) without lighting up defeated rooms.
+        internal static bool HasUnbeatenRegularBoss(Scene scene)
+        {
+            if (HasLiveRegularBoss(scene)) return true;
+            if (!scene.IsValid() || string.IsNullOrEmpty(scene.name)) return false;
+            if (DormantBossDefeatedFlag.TryGetValue(scene.name, out string defeatedBool))
+            {
+                var data = PlayerData.instance;
+                if (data != null && !data.GetBoolInternal(defeatedBool)) return true;
+            }
+            return false;
+        }
+
+        private static readonly Dictionary<string, string> DormantBossDefeatedFlag = new(StringComparer.Ordinal)
+        {
+            ["Crossroads_10"] = nameof(PlayerData.killedFalseKnight),
+            ["Fungus1_04"] = nameof(PlayerData.hornet1Defeated),
+            ["Fungus2_15"] = nameof(PlayerData.defeatedMantisLords),
+            ["Ruins1_24"] = nameof(PlayerData.mageLordDefeated),
+            ["Ruins2_03"] = nameof(PlayerData.killedBlackKnight),
+            ["Ruins2_11"] = nameof(PlayerData.collectorDefeated),
+            ["Waterways_05"] = nameof(PlayerData.defeatedDungDefender),
+            ["Deepnest_East_Hornet"] = nameof(PlayerData.hornetOutskirtsDefeated),
+            ["Mines_18"] = nameof(PlayerData.defeatedMegaBeamMiner),
+            ["Mines_32"] = nameof(PlayerData.defeatedMegaBeamMiner2),
+            ["Hive_05"] = nameof(PlayerData.killedHiveKnight),
+            ["Abyss_19"] = nameof(PlayerData.killedInfectedKnight),
+            ["Fungus3_23"] = nameof(PlayerData.killedTraitorLord),
+            ["Fungus3_archive_02"] = nameof(PlayerData.killedMegaJellyfish),
+            ["Grimm_Main_Tent"] = nameof(PlayerData.killedGrimm),
+            ["Room_Final_Boss_Core"] = nameof(PlayerData.killedHollowKnight)
+        };
+
         private static bool HasBossInRoom(Scene room, bool liveOnly)
         {
             if (!room.IsValid() || string.IsNullOrEmpty(room.name)) return false;

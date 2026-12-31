@@ -16,6 +16,14 @@ namespace EasyHKMP.HybridCoop.Infra
         private float _shownAt;
         private Action _onAccept;
         private Action _onDecline;
+        private string _outcomeText;
+        private float _outcomeUntil;
+
+        internal void ShowOutcome(string text)
+        {
+            _outcomeText = text;
+            _outcomeUntil = Time.unscaledTime + 2.4f;
+        }
 
         public void ShowVote(string description, float timeoutSeconds, Action onAccept, Action onDecline)
         {
@@ -56,11 +64,13 @@ namespace EasyHKMP.HybridCoop.Infra
 
             if (Core.CoopInput.AcceptPressed(acceptKey))
             {
+                Core.CoopInput.ConsumeAccept();
                 _visible = false;
                 _onAccept?.Invoke();
             }
             else if (Core.CoopInput.DeclinePressed(declineKey))
             {
+                Core.CoopInput.ConsumeDecline();
                 _visible = false;
                 _onDecline?.Invoke();
             }
@@ -68,19 +78,31 @@ namespace EasyHKMP.HybridCoop.Infra
 
         private void OnGUI()
         {
-            if (!_visible) return;
+            if (!_visible)
+            {
+                if (!string.IsNullOrEmpty(_outcomeText) && Time.unscaledTime < _outcomeUntil)
+                {
+                    float age = 2.4f - (_outcomeUntil - Time.unscaledTime);
+                    Hkmp.Ui.CoopHud.Whisper(_outcomeText, age);
+                }
+                return;
+            }
             float elapsed = Time.unscaledTime - _shownAt;
             float urgency = 1f - Mathf.Clamp01(_remainingSeconds / _timeoutSeconds);
             float s = Hkmp.Ui.CoopHud.Scale;
-            Hkmp.Ui.CoopHud.Beacon(new Vector2(Screen.width * 0.5f - 110f * s, 38f * s), elapsed, urgency, _description, captionLeft: false);
+            float yOffset = Core.HybridCoopManager.Instance?.BossSummonUI?.IsVisible == true ? 82f * s : 38f * s;
+            Hkmp.Ui.CoopHud.Beacon(new Vector2(Screen.width * 0.5f - 110f * s, yOffset), elapsed, urgency, _description, captionLeft: false);
 
             var cfg = Core.HybridCoopManager.Instance?.Config;
             KeyCode acc = cfg?.AcceptKey ?? KeyCode.Y;
             KeyCode dec = cfg?.DeclineKey ?? KeyCode.N;
-            Hkmp.Ui.CoopHud.DelayedWhisper(
-                Hkmp.Ui.CoopText.Pick($"[{acc} / ↑+Map] Accept  ·  [{dec} / ↓+Map] Decline",
-                    $"[{acc} / ↑+지도] 동의  ·  [{dec} / ↓+지도] 거절"),
-                elapsed, 3.5f);
+            if (Core.HybridCoopManager.Instance?.BossSummonUI?.IsVisible != true)
+            {
+                Hkmp.Ui.CoopHud.DelayedWhisper(
+                    Hkmp.Ui.CoopText.Pick($"[{acc} / ↑+Map] Accept  ·  [{dec} / ↓+Map] Decline",
+                        $"[{acc} / ↑+지도] 동의  ·  [{dec} / ↓+지도] 거절"),
+                    elapsed, 3.5f);
+            }
         }
     }
 }

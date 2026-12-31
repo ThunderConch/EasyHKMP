@@ -98,7 +98,7 @@ internal static class SaveBackup {
             File.WriteAllBytes(Path.Combine(folder.FullName, main.Name), content);
         }
 
-        foreach (var name in new[] { main.Name, $"user{slot}.modded.json" }) {
+        foreach (var name in new[] { main.Name, $"user{slot}.modded.json", $"hybrid_coop_slot{slot}.json" }) {
             var file = Path.Combine(saves, name);
             if (File.Exists(file) && (content == null || name != main.Name)) {
                 File.Copy(file, Path.Combine(folder.FullName, name), true);

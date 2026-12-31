@@ -283,11 +283,32 @@ internal class UiManager : IUiManager {
     private bool _soloConnectOverlayOpen;
     private bool _resumeSoloInput;
     private int _lastBackFrame = -1;
+    private bool _cursorGuiHookRegistered;
+
+    private static bool NeedsUnlockedCursor =>
+        (Instance != null && Instance._soloConnectOverlayOpen) ||
+        SkinPicker.AnyOpen ||
+        HybridCoopManager.Instance?.HostConfig?.IsVisible == true;
+
+    private void EnsureCursorGuiHook() {
+        if (_cursorGuiHookRegistered) return;
+        _cursorGuiHookRegistered = true;
+        On.InputHandler.OnGUI += OnInputHandlerGui;
+    }
+
+    private static void OnInputHandlerGui(On.InputHandler.orig_OnGUI orig, InputHandler self) {
+        orig(self);
+        if (NeedsUnlockedCursor) {
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+        }
+    }
 
     public UiManager(ModSettings modSettings, NetClient netClient) {
         Instance = this;
         _modSettings = modSettings;
         _netClient = netClient;
+        EnsureCursorGuiHook();
     }
 
     internal void OpenSoloConnectOverlay() {
@@ -650,12 +671,17 @@ internal class UiManager : IUiManager {
     
     /// <summary>
     /// Return to the main menu from in-game. Used whenever the player disconnects from the current server.
+    /// When <paramref name="saveProgress"/> is true, persists the player's progress since the last bench
+    /// after disconnecting and restoring any temporary Trial loadout.
     /// </summary>
-    public void ReturnToMainMenuFromGame() {
+    public void ReturnToMainMenuFromGame(bool saveProgress = false) {
         IH.StopUIInput();
-        
+
+        var saveMode = saveProgress
+            ? GameManager.ReturnToMainMenuSaveModes.SaveAndContinueOnFail
+            : GameManager.ReturnToMainMenuSaveModes.DontSave;
         UM.StartCoroutine(GM.ReturnToMainMenu(
-            GameManager.ReturnToMainMenuSaveModes.DontSave,
+            saveMode,
             _ => {
                 IH.StartUIInput();
                 UM.returnMainMenuPrompt.HighlightDefault();

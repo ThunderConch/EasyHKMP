@@ -1005,11 +1005,17 @@ internal class ClientManager : IClientManager {
         if (message != null) {
             UiManager.InternalChatBox.AddMessage(message);
         }
-        
-        _uiManager.ReturnToMainMenuFromGame();
 
-        // Disconnect without sending the server that we disconnect, because the server knows that already
+        bool wasTrialOnly = EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession;
+        bool saveCoopProgress = IsHybridRoom && !wasTrialOnly &&
+            EasyHKMP.HybridCoop.Core.HybridCoopManager.Instance?.SaveManager?.HasLoadedSlot == true;
+
+        // Disconnect FIRST so Trial loadout/state restores cleanly before saving or staying in-world.
         InternalDisconnect();
+
+        if (!wasTrialOnly) {
+            _uiManager.ReturnToMainMenuFromGame(saveProgress: saveCoopProgress);
+        }
     }
 
     /// <summary>
@@ -1758,11 +1764,18 @@ internal class ClientManager : IClientManager {
             return;
         }
         
-        _uiManager.ReturnToMainMenuFromGame();
-        
         UiManager.InternalChatBox.AddMessage(message);
 
+        bool wasTrialOnly = EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession;
+        bool saveCoopProgress = IsHybridRoom && !wasTrialOnly &&
+            EasyHKMP.HybridCoop.Core.HybridCoopManager.Instance?.SaveManager?.HasLoadedSlot == true;
+
+        // Disconnect FIRST so Trial loadout/state restores cleanly before saving or staying in-world.
         Disconnect();
+
+        if (!wasTrialOnly) {
+            _uiManager.ReturnToMainMenuFromGame(saveProgress: saveCoopProgress);
+        }
     }
 
     /// <summary>

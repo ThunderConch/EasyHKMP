@@ -17,7 +17,8 @@ namespace EasyHKMP.HybridCoop.Exploration
     {
         PlayerBool, PlayerInt, ScenePersistentBool, UniquePickupId,
         ShopPurchaseRequest, ShopPurchaseConfirm, ShopPurchaseReject, ShopPurchaseCommit, ShopPurchaseAbort,
-        ShopPurchaseCompleted
+        ShopPurchaseCompleted,
+        RequestSnapshot
     }
 
     public class ItemFlagSyncManager
@@ -53,6 +54,7 @@ namespace EasyHKMP.HybridCoop.Exploration
         public readonly HashSet<string> SharedBoolFlags = new(StringComparer.Ordinal);
         public readonly HashSet<string> SharedSceneFlags = new(StringComparer.Ordinal);
         public readonly Dictionary<string, int> SharedIntFlags = new(StringComparer.Ordinal);
+        public IReadOnlyDictionary<string, int> PickupRewards => _pickupRewards;
 
         internal event Action<SyncPayloadKind, string, ushort, int> OnShopPurchasePacket;
         internal Func<string, bool> IsLocalShopPurchase;
@@ -74,6 +76,7 @@ namespace EasyHKMP.HybridCoop.Exploration
             || HybridCoopManager.Instance?.SaveManager?.HasLoadedSlot == true;
 
         private bool CanApplyProgress => !EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession
+            && HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive != true
             && (_transport is not EasyHKMPTransportAdapter
                 || (HasCoopSlot && GameManager.UnsafeInstance && GameManager.instance.gameState == GameState.PLAYING
                     && !GameManager.instance.IsInSceneTransition));
@@ -236,8 +239,6 @@ namespace EasyHKMP.HybridCoop.Exploration
 
         private void HandleSyncPacket(ushort senderId, byte[] payload)
         {
-            if (EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession)
-                return;
             if (!_transport.IsConnected || senderId != _transport.PartnerPlayerId || payload.Length < 7)
                 return;
 
@@ -248,6 +249,19 @@ namespace EasyHKMP.HybridCoop.Exploration
             int value = reader.ReadInt32();
             if (key.Length == 0 || key.Length > MaxKeyLength || stream.Position != stream.Length)
                 return;
+
+            if (EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession)
+            {
+                if (kind == SyncPayloadKind.ShopPurchaseRequest && IsShopStockKey(key))
+                    SendFlag(SyncPayloadKind.ShopPurchaseReject, key, value);
+                return;
+            }
+
+            if (kind == SyncPayloadKind.RequestSnapshot)
+            {
+                ResendProgress();
+                return;
+            }
 
             if (kind is >= SyncPayloadKind.ShopPurchaseRequest and <= SyncPayloadKind.ShopPurchaseCompleted)
             {
@@ -319,7 +333,8 @@ namespace EasyHKMP.HybridCoop.Exploration
         }
 
         public void RestoreProgress(IEnumerable<string> flags, IEnumerable<string> pickups,
-            IDictionary<string, int> ints = null, IEnumerable<string> scenes = null)
+            IDictionary<string, int> ints = null, IEnumerable<string> scenes = null,
+            IDictionary<string, int> pickupRewards = null)
         {
             if (EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession)
                 return;
@@ -332,15 +347,12 @@ namespace EasyHKMP.HybridCoop.Exploration
                 {
                     if (string.IsNullOrEmpty(pickup) || !TryGetSceneKey(pickup, out var item))
                         continue;
-                    for (int reward = 0; reward < CountedPickups.Length; reward++)
-                    {
-                        if (!IsKnownPickup(item, reward))
-                            continue;
-                        CollectedUniquePickups.Add(pickup);
-                        _pickupRewards[pickup] = reward;
-                        ApplySceneFlag(item, true);
-                        break;
-                    }
+                    int reward = PickupRewardResolver.Resolve(pickup, pickupRewards, CountedPickups.Length,
+                        r => IsKnownPickup(item, r));
+                    if (reward < 0) continue;
+                    CollectedUniquePickups.Add(pickup);
+                    _pickupRewards[pickup] = reward;
+                    ApplySceneFlag(item, true);
                 }
 
                 if (ints != null)
@@ -354,6 +366,13 @@ namespace EasyHKMP.HybridCoop.Exploration
                     ApplySceneFlag(item, false);
                 }
             });
+        }
+
+        public void RequestPartnerSnapshot()
+        {
+            if (EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession || !_transport.IsConnected)
+                return;
+            SendFlag(SyncPayloadKind.RequestSnapshot, "_", 1);
         }
 
         public void ResendProgress()
@@ -386,14 +405,15 @@ namespace EasyHKMP.HybridCoop.Exploration
             }
         }
 
-        public void ResetProgress()
+        public void ResetProgress(bool keepPending = false)
         {
             SharedBoolFlags.Clear();
             SharedIntFlags.Clear();
             SharedSceneFlags.Clear();
             CollectedUniquePickups.Clear();
             _pickupRewards.Clear();
-            _pendingChanges.Clear();
+            if (!keepPending)
+                _pendingChanges.Clear();
             _snapshotToSend.Clear();
         }
 
@@ -427,6 +447,21 @@ namespace EasyHKMP.HybridCoop.Exploration
                 data.SetBoolInternal("newCharm_" + name.Substring("gotCharm_".Length), true);
                 data.hasCharm = true;
                 data.CountCharms();
+            }
+            else if (name is "gotQueenFragment" or "gotKingFragment")
+            {
+                if (data.royalCharmState < 3)
+                {
+                    data.royalCharmState = data.gotQueenFragment && data.gotKingFragment ? 3
+                        : data.gotQueenFragment ? 1 : 2;
+                    if (data.royalCharmState == 3)
+                        data.charmCost_36 = 5;
+                }
+                data.SetBoolInternal("gotCharm_36", true);
+                data.SetBoolInternal("newCharm_36", true);
+                data.hasCharm = true;
+                data.CountCharms();
+                DerivedData.UpdateVoidHeart();
             }
             else if (name is "hasCyclone" or "hasDashSlash" or "hasUpwardSlash")
             {

@@ -223,13 +223,37 @@ function Test-IsModdedGameDll([string] $GameDll) {
     }
 }
 
-function Backup-VanillaGameDll([string] $Managed, [string] $GameDll) {
-    $vanillaBak = Join-Path $Managed 'Assembly-CSharp.dll.vanilla.bak'
-    if (Test-Path -LiteralPath $vanillaBak) { return }
-    if (Test-IsModdedGameDll $GameDll) { return }
+# Validates that a candidate Assembly-CSharp.dll is a non-empty, valid PE binary (>= 1 MB, 'MZ' header)
+# and is NOT already patched by the Modding API. Prevents 0-byte or corrupt backups from destroying the game.
+function Test-IsValidVanillaGameDll([string] $Path) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
     try {
-        Copy-Item -LiteralPath $GameDll -Destination $vanillaBak -Force
+        $info = Get-Item -LiteralPath $Path
+        if ($info.Length -lt 1048576) { return $false }
+        $fs = [IO.File]::OpenRead($Path)
+        try {
+            $b0 = $fs.ReadByte()
+            $b1 = $fs.ReadByte()
+        } finally {
+            $fs.Dispose()
+        }
+        if ($b0 -ne 0x4D -or $b1 -ne 0x5A) { return $false }
+        return -not (Test-IsModdedGameDll $Path)
     } catch {
+        return $false
+    }
+}
+
+function Backup-VanillaGameDll([string] $Managed, [string] $GameDll) {
+    if (-not (Test-IsValidVanillaGameDll $GameDll)) { return }
+    $vanillaBak = Join-Path $Managed 'Assembly-CSharp.dll.vanilla.bak'
+    $tmpBak = "$vanillaBak.tmp"
+    try {
+        # Always refresh the backup when installing over a vanilla DLL so Steam updates never leave a stale backup.
+        Copy-Item -LiteralPath $GameDll -Destination $tmpBak -Force
+        Move-Item -LiteralPath $tmpBak -Destination $vanillaBak -Force
+    } catch {
+        Remove-Item -LiteralPath $tmpBak -Force -ErrorAction SilentlyContinue
         Write-Host "Note: could not save vanilla Assembly-CSharp.dll backup ($($_.Exception.Message))." -ForegroundColor Yellow
     }
 }
@@ -453,17 +477,24 @@ function Install-Everything {
     $backup = $null
     foreach ($root in @($BackupRoot, $env:USERPROFILE) | Where-Object { $_ } | Select-Object -Unique) {
         $folder = Join-Path $root $backupName
+        for ($suffix = 2; Test-Path -LiteralPath $folder; $suffix++) {
+            $folder = Join-Path $root "$backupName ($suffix)"
+        }
+        $createdFolder = $false
         try {
-            New-Item -ItemType Directory -Path $folder -Force | Out-Null
+            New-Item -ItemType Directory -Path $folder -ErrorAction Stop | Out-Null
+            $createdFolder = $true
             $test = Join-Path $folder 'test.txt'
             [IO.File]::WriteAllText($test, 'test')
             Remove-Item -LiteralPath $test
-            if ($hasSaves) { Copy-Item -LiteralPath $SavePath -Destination (Join-Path $folder 'Saves') -Recurse }
+            if ($hasSaves) { Copy-Item -LiteralPath $SavePath -Destination (Join-Path $folder 'Saves') -Recurse -ErrorAction Stop }
             $backup = $folder
             break
         } catch {
             $backupError = $_.Exception.Message
-            Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue
+            if ($createdFolder) {
+                Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction SilentlyContinue
+            }
         }
     }
     if (-not $backup) { throw "Could not copy your saves, so nothing was changed. $backupError" }
@@ -488,6 +519,7 @@ function Install-Everything {
     if ((Get-Sha256 $gameDll) -eq $version.ApiGameHash) {
         Write-Host 'Already installed.'
     } else {
+        $wasVanillaBeforeApi = Test-IsValidVanillaGameDll $gameDll
         Backup-VanillaGameDll $managed $gameDll
         $temp = Join-Path ([IO.Path]::GetTempPath()) ('EasyHKMP-' + [guid]::NewGuid())
         New-Item -ItemType Directory -Path $temp | Out-Null
@@ -500,10 +532,31 @@ function Install-Everything {
 
             $files = Join-Path $temp 'files'
             Expand-Archive -LiteralPath $zip -DestinationPath $files
+            $manifestPath = Join-Path $managed 'EasyHKMP-api-added.txt'
+            $recordedAdded = New-Object System.Collections.Generic.HashSet[string] ([StringComparer]::OrdinalIgnoreCase)
+            if (Test-Path -LiteralPath $manifestPath) {
+                foreach ($line in Get-Content -LiteralPath $manifestPath -Encoding UTF8 -ErrorAction SilentlyContinue) {
+                    if ($line.Trim()) { [void]$recordedAdded.Add($line.Trim()) }
+                }
+            }
             # The game's main file goes last: it is how the check above knows that everything was copied
-            Get-ChildItem -LiteralPath $files -File | Where-Object { $_.Extension -in '.dll', '.xml' } |
-                Sort-Object { $_.Name -eq 'Assembly-CSharp.dll' } |
-                ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $managed -Force }
+            $apiFiles = @(Get-ChildItem -LiteralPath $files -File | Where-Object { $_.Extension -in '.dll', '.xml' } |
+                Sort-Object { $_.Name -eq 'Assembly-CSharp.dll' })
+            foreach ($apiFile in $apiFiles) {
+                $dest = Join-Path $managed $apiFile.Name
+                if ($apiFile.Name -ne 'Assembly-CSharp.dll') {
+                    if (-not (Test-Path -LiteralPath $dest)) {
+                        [void]$recordedAdded.Add($apiFile.Name)
+                    } elseif ($wasVanillaBeforeApi) {
+                        $sibBak = "$dest.vanilla.bak"
+                        Copy-Item -LiteralPath $dest -Destination $sibBak -Force -ErrorAction SilentlyContinue
+                    }
+                }
+                Copy-Item -LiteralPath $apiFile.FullName -Destination $managed -Force
+            }
+            if ($recordedAdded.Count -gt 0) {
+                [IO.File]::WriteAllLines($manifestPath, [string[]]$recordedAdded, (New-Object Text.UTF8Encoding $false))
+            }
         } finally {
             Remove-Item -LiteralPath $temp -Recurse -Force
         }
@@ -595,31 +648,80 @@ function Uninstall-Everything {
 
     Write-Step 'Restoring vanilla Assembly-CSharp.dll (Modding API removal)'
     $restoredVanilla = $false
-    $usedOwnBak = $false
-    $candidates = @(
-        (Join-Path $managed 'Assembly-CSharp.dll.vanilla.bak'),
-        (Join-Path $managed 'Assembly-CSharp.dll.v'),
-        (Join-Path $managed 'Assembly-CSharp.dll.bak')
-    )
-    foreach ($cand in $candidates) {
-        if (-not (Test-Path -LiteralPath $cand)) { continue }
-        if (Test-IsModdedGameDll $cand) { continue }
-        $expectedHash = Get-Sha256 $cand
-        Copy-Item -LiteralPath $cand -Destination $gameDll -Force
-        if ((Get-Sha256 $gameDll) -ne $expectedHash) { throw 'Failed to verify restored Assembly-CSharp.dll.' }
+    $ownBakPath = Join-Path $managed 'Assembly-CSharp.dll.vanilla.bak'
+    if (Test-IsValidVanillaGameDll $gameDll) {
+        Write-Host 'Assembly-CSharp.dll is already vanilla (skipped restore to preserve your current game version).' -ForegroundColor Green
+        if (Test-Path -LiteralPath $ownBakPath) { Remove-Item -LiteralPath $ownBakPath -Force -ErrorAction SilentlyContinue }
         $restoredVanilla = $true
-        $usedOwnBak = $cand -eq $candidates[0]
-        if ($usedOwnBak) { Remove-Item -LiteralPath $cand -Force -ErrorAction SilentlyContinue }
-        Write-Host "Restored vanilla Assembly-CSharp.dll from $(Split-Path $cand -Leaf)." -ForegroundColor Green
-        break
-    }
-    if (-not $restoredVanilla) {
-        if (Test-IsModdedGameDll $gameDll) {
-            Write-Host '순정 Assembly-CSharp.dll 백업 파일이 없어 Modding API는 자동 원복하지 못했습니다.' -ForegroundColor Yellow
+    } else {
+        $candidates = @(
+            $ownBakPath,
+            (Join-Path $managed 'Assembly-CSharp.dll.v'),
+            (Join-Path $managed 'Assembly-CSharp.dll.bak')
+        )
+        $sawInvalidBak = $false
+        foreach ($cand in $candidates) {
+            if (-not (Test-Path -LiteralPath $cand -PathType Leaf)) { continue }
+            if (-not (Test-IsValidVanillaGameDll $cand)) {
+                $sawInvalidBak = $true
+                Write-Host "Skipping invalid or modded backup: $(Split-Path $cand -Leaf)" -ForegroundColor Yellow
+                continue
+            }
+            $expectedHash = Get-Sha256 $cand
+            $restoreTmp = "$gameDll.restore.tmp"
+            Copy-Item -LiteralPath $cand -Destination $restoreTmp -Force
+            if ((Get-Sha256 $restoreTmp) -ne $expectedHash) {
+                Remove-Item -LiteralPath $restoreTmp -Force -ErrorAction SilentlyContinue
+                throw 'Failed to verify restored Assembly-CSharp.dll.'
+            }
+            Move-Item -LiteralPath $restoreTmp -Destination $gameDll -Force
+            $restoredVanilla = $true
+            if ($cand -eq $ownBakPath) { Remove-Item -LiteralPath $cand -Force -ErrorAction SilentlyContinue }
+            Write-Host "Restored vanilla Assembly-CSharp.dll from $(Split-Path $cand -Leaf)." -ForegroundColor Green
+            break
+        }
+        if (-not $restoredVanilla) {
+            if ($sawInvalidBak) {
+                Write-Host '백업 파일이 손상되었거나 비어 있어 안전을 위해 Assembly-CSharp.dll을 교체하지 않았습니다.' -ForegroundColor Yellow
+                Write-Host 'Backup file was damaged or empty; left Assembly-CSharp.dll untouched for safety.' -ForegroundColor Yellow
+            } else {
+                Write-Host '순정 Assembly-CSharp.dll 백업 파일이 없어 Modding API는 자동 원복하지 못했습니다.' -ForegroundColor Yellow
+            }
             Write-Host 'Steam > 할로우 나이트 속성 > 설치된 파일 > "게임 파일 무결성 검사"를 실행하면 Modding API까지 완전히 순정으로 복구됩니다.' -ForegroundColor Yellow
-            Write-Host 'No vanilla Assembly-CSharp.dll backup was found. Run Steam > Hollow Knight > Properties > Installed Files > "Verify integrity of game files" to remove the Modding API completely.' -ForegroundColor Yellow
-        } else {
-            Write-Host 'Assembly-CSharp.dll is already vanilla.'
+            Write-Host 'Run Steam > Hollow Knight > Properties > Installed Files > "Verify integrity of game files" to remove the Modding API completely.' -ForegroundColor Yellow
+        }
+    }
+
+    if ($restoredVanilla) {
+        # Restore any sibling vanilla DLLs backed up during Modding API installation and remove API-added files.
+        foreach ($sibBak in @(Get-ChildItem -LiteralPath $managed -Filter '*.vanilla.bak' -File -ErrorAction SilentlyContinue)) {
+            if ($sibBak.Name -eq 'Assembly-CSharp.dll.vanilla.bak') { continue }
+            if ($sibBak.Length -lt 1024) { continue }
+            $origPath = $sibBak.FullName.Substring(0, $sibBak.FullName.Length - '.vanilla.bak'.Length)
+            try {
+                Move-Item -LiteralPath $sibBak.FullName -Destination $origPath -Force
+            } catch { }
+        }
+        $manifestPath = Join-Path $managed 'EasyHKMP-api-added.txt'
+        if (Test-Path -LiteralPath $manifestPath) {
+            foreach ($name in Get-Content -LiteralPath $manifestPath -Encoding UTF8 -ErrorAction SilentlyContinue) {
+                $trimmed = $name.Trim()
+                if (-not $trimmed -or $trimmed -eq 'Assembly-CSharp.dll' -or $trimmed.Contains('\') -or $trimmed.Contains('/') -or $trimmed.Contains('..')) { continue }
+                $apiTarget = Join-Path $managed $trimmed
+                if (Test-Path -LiteralPath $apiTarget -PathType Leaf) {
+                    Remove-Item -LiteralPath $apiTarget -Force -ErrorAction SilentlyContinue
+                }
+            }
+            Remove-Item -LiteralPath $manifestPath -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    $modsRoot = Join-Path $managed 'Mods'
+    if (Test-Path -LiteralPath $modsRoot) {
+        $otherMods = @(Get-ChildItem -LiteralPath $modsRoot -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin 'HKMP', 'Disabled' })
+        if ($otherMods.Count -gt 0 -and $restoredVanilla) {
+            Write-Host "`nNote: 순정 복원으로 Modding API가 제거되어 다른 모드($($otherMods.Count)개)도 함께 비활성화됩니다(파일은 삭제되지 않음)." -ForegroundColor Yellow
+            Write-Host "Note: Restoring vanilla removes the Modding API, so $($otherMods.Count) other mod(s) will not load until Modding API is reinstalled (their files were not deleted)." -ForegroundColor Yellow
         }
     }
 

@@ -69,6 +69,45 @@ internal static class CoopHud {
         return GUILayout.Toggle(value, "  " + text, style);
     }
 
+    // Ink & Soul horizontal slider (Void track + Soul fill + luminous ivory thumb, zero default Unity grey bar).
+    internal static float Slider(float value, float min, float max, float step = 0.1f) {
+        float s = Scale;
+        var rect = GUILayoutUtility.GetRect(1f, 20f * s, GUILayout.ExpandWidth(true));
+        int id = GUIUtility.GetControlID(FocusType.Passive, rect);
+        float t = Mathf.Clamp01((value - min) / Mathf.Max(0.0001f, max - min));
+        var ev = Event.current;
+        if (ev != null) {
+            if (ev.type == EventType.MouseDown && rect.Contains(ev.mousePosition)) {
+                GUIUtility.hotControl = id;
+                t = Mathf.Clamp01((ev.mousePosition.x - rect.x) / Mathf.Max(1f, rect.width));
+                ev.Use();
+            } else if (ev.type == EventType.MouseDrag && GUIUtility.hotControl == id) {
+                t = Mathf.Clamp01((ev.mousePosition.x - rect.x) / Mathf.Max(1f, rect.width));
+                ev.Use();
+            } else if (ev.type == EventType.MouseUp && GUIUtility.hotControl == id) {
+                GUIUtility.hotControl = 0;
+                ev.Use();
+            }
+        }
+
+        float trackH = Mathf.Max(3f, 3.5f * s);
+        float cy = rect.y + rect.height * 0.5f;
+        var old = GUI.color;
+        GUI.color = new Color(0.88f, 0.94f, 1f, 0.22f);
+        GUI.DrawTexture(new Rect(rect.x, cy - trackH * 0.5f, rect.width, trackH), Texture2D.whiteTexture);
+        GUI.color = new Color(0.88f, 0.96f, 1f, 0.88f);
+        GUI.DrawTexture(new Rect(rect.x, cy - trackH * 0.5f, rect.width * t, trackH), Texture2D.whiteTexture);
+        float thumbR = 6.5f * s;
+        float tx = rect.x + rect.width * t;
+        GUI.color = new Color(0.95f, 0.99f, 1f, 0.96f);
+        GUI.DrawTexture(new Rect(tx - thumbR, cy - thumbR, thumbR * 2f, thumbR * 2f), GetGlowTex());
+        GUI.color = old;
+
+        float raw = Mathf.Lerp(min, max, t);
+        if (step > 0f) raw = Mathf.Round(raw / step) * step;
+        return Mathf.Clamp(raw, min, max);
+    }
+
     // Draws a Hollow Knight Void-ink translucent panel with a crisp 1px Soul-ivory border matching PanelStyle.
     internal static void DrawPanel(Rect rect) {
         var old = GUI.color;

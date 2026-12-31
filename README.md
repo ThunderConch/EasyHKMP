@@ -18,7 +18,7 @@
 
 | 기능 | 설명 |
 |---|---|
-| **HybridCoop 탐험 & 전용 프로필** | 각자 개인 세이브를 건드리지 않는 코옵 전용 프로필, 중요 아이템·지오·NPC 투표 동기화, `F10` 호스트 설정창(Ink & Soul 스타일) |
+| **HybridCoop 탐험 & 전용 프로필** | 각자 개인 세이브를 건드리지 않는 코옵 전용 프로필, 중요 아이템·NPC 투표 동기화(지오·부적은 개인 소유), `F10` 호스트 설정창(Ink & Soul 스타일) |
 | **그림자 부활 (Shade Revive)** | 보스전 빈사 시 원작 죽음 연출 직후 바닥 껍질에서 원작 그림자(`Hollow Shade`)가 빠져나와 동료와 교전 — 제압 시 순백 영혼 실크 리본 귀환과 함께 부활(회차별 체력 체감·3~4회차 보이드 영혼 탄 폭주). `F10`으로 일반 필드 빈사 ON/OFF 지원 |
 | **원격 원작 그림자 대리 처치** | 일반 필드 사망 후 남은 파트너의 원작 그림자를 대신 처치해 어느 방에 있든 깨진 영혼 그릇과 지오를 원격 복구 |
 | **4단계 보스 어그로 & 보스방 소환** | 보스방 입구 엘든링식 영혼 빛기둥 소환(`B` / `G`), 최소 2초 유지·폭딜 위협도·지속 피로도·힐 견제/부활 보호 4단계 보스 어그로, 보스 체력 기본 `1.5x` |
@@ -36,7 +36,7 @@
 
 - **Windows**: `EasyHKMP-Installer.exe` 다운로드 후 더블클릭 실행 *(Windows 10/11 기본 내장 .NET 4.7.2 사용)*
   - 서명되지 않은 커뮤니티 모드이므로 Windows SmartScreen 파란 경고창이 뜨면 **`추가 정보(More info)` → `실행(Run anyway)`** 을 클릭하세요.
-- **macOS**: `EasyHKMP-Installer.command` 다운로드 후 **우클릭 → 열기(Open)** *(Gatekeeper 경고가 뜨면 `시스템 설정 > 개인정보 보호 및 보안`에서 열기 허용)*
+- **macOS**: `EasyHKMP-Installer.command` 다운로드 후 **우클릭 → 열기(Open)** *(Gatekeeper 경고가 뜨면 `시스템 설정 > 개인정보 보호 및 보안`에서 열기 허용; 브라우저 다운로드로 실행 권한이 빠졌다면 터미널에서 `bash EasyHKMP-Installer.command` 로 실행하거나 권한이 유지되는 `EasyHKMP.zip`을 이용하세요)*
 - **Linux / Steam Deck**: `EasyHKMP-Installer.sh` 다운로드 후 터미널에서 `chmod +x EasyHKMP-Installer.sh && ./EasyHKMP-Installer.sh` *(또는 파일 관리자에서 실행 권한 부여 후 더블클릭)*
 
 ### 원클릭 완전 순정 복원 / 제거 (Uninstall & Restore Vanilla)
@@ -68,12 +68,14 @@
   - [그림자 부활 & 첫 조우 GDD](docs/design/02-shade-revive/shade-revive-gdd.md) · [미감 & 검증](docs/design/02-shade-revive/aesthetic-and-verification.md)
   - [3-OS 1-Click 설치기 사양](docs/design/03-one-click-installer/installer-spec.md)
   - [결투의 시련 (Trial of Rivals) GDD](docs/design/04-trial-of-rivals/boss-brawl-gdd.md)
-  - [기획 · 배포 의사결정 기록 (`D-01`~`D-18`)](docs/design/open-design-decisions.md)
-- **인게임 통합 QA 가이드 (`QA-01`~`QA-47`)**: [docs/qa/in-game-qa-guide.md](docs/qa/in-game-qa-guide.md) · [로컬 2인 회귀 기록](docs/qa/local-duo-regression.md) · [결투 연출 & 2인 음향 검증](docs/qa/trial-feel.md)
+  - [기획 · 배포 의사결정 기록 (`D-01`~`D-22`)](docs/design/open-design-decisions.md)
+- **인게임 통합 QA 가이드 (`QA-01`~`QA-55`)**: [docs/qa/in-game-qa-guide.md](docs/qa/in-game-qa-guide.md) · [로컬 2인 회귀 기록](docs/qa/local-duo-regression.md) · [결투 연출 & 2인 음향 검증](docs/qa/trial-feel.md)
 - **HKMP 명령어 · 서버 설정 · 커스텀 스킨 · 개발 빌드 가이드**: [docs/HKMP.md](docs/HKMP.md) · [FORK_CHANGES.md](FORK_CHANGES.md)
 - **개인정보 / 텔레메트리**: 이 포크(`ThunderConch/EasyHKMP`)는 플레이어 수 집계 텔레메트리를 비활성화했으며, 게임 시작 시 GitHub 최신 릴리스 버전 확인만 수행합니다(`설정 > HKMP`에서 끌 수 있습니다).
-- **1-Click 패키징 명령**:
+- **1-Click 패키징 명령** *(사전 요구사항: .NET 9 SDK + Python 3 + Hollow Knight `1.5.12620` `Managed` 참조 경로; 깨끗한 저장소에서는 최초 1회 NuGet 복원 후 빌드)*:
   ```bash
+  dotnet restore HKMP/HKMP.csproj
+  dotnet restore installer/OneClickInstaller/OneClickInstaller.csproj
   python installer/package.py REFERENCES_1.5.12620
   ```
 
