@@ -133,9 +133,14 @@ internal class PantheonSync {
     /// Callback method for when our player dies.
     /// </summary>
     private IEnumerator OnDie(On.HeroController.orig_Die orig, HeroController self) {
-        _deathRoom = BossSceneController.Instance;
-
-        return orig(self);
+        // Run orig first so HybridCoop's DownedController can convert death into a revivable Downed state;
+        // only record a permanent Godhome death room if the player truly died (not Downed/revive-protected).
+        var routine = orig(self);
+        var downed = EasyHKMP.HybridCoop.Core.HybridCoopManager.Instance?.Downed;
+        if (downed == null || (!downed.IsDowned && !downed.IsReviveProtected)) {
+            _deathRoom = BossSceneController.Instance;
+        }
+        return routine;
     }
 
     /// <summary>

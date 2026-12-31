@@ -138,6 +138,9 @@ internal class HelperHits {
         orig(self);
 
         if (damage > 0) {
+            if (healthManager && HeroController.SilentInstance) {
+                EnemyTargeting.RecordBossThreat(healthManager.gameObject, HeroController.SilentInstance.gameObject, damage);
+            }
             Send(healthManager, damage);
         }
     }

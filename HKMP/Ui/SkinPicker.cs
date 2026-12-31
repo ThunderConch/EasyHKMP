@@ -561,16 +561,20 @@ internal class SkinPicker {
         }
 
         IsOpen = false;
+        AnyOpen = false;
         _view.SetActive(false);
         _previews.Stop();
         _releaseTime = Time.unscaledTime + MaxReleaseTime;
         ModHooks.CursorHook -= ShowCursor;
     }
 
+    internal static bool AnyOpen { get; private set; }
+
     /// <summary>
     /// Let the buttons control the panel instead of the knight.
     /// </summary>
     private void TakeControl() {
+        AnyOpen = true;
         _releaseTime = null;
         UiManager.InternalChatBox.IsBlocked = true;
         InputHandler.Instance.PreventPause();

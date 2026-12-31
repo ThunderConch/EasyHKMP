@@ -1,7 +1,7 @@
 # EasyHKMP 기획 · 배포 의사결정 확정 기록 (Decisions Log)
 
-> **최종 갱신**: 2026-12-31 (Phase 2 풀패키지: 거짓 기사·그림·선승제 기둥·스킨 거울·원클릭 순정 복원 반영 완료)<br>
-> **버전 체계**: `easy-hkmp` / `feat/trial-of-rivals` = `3.0.0-easy24-hybrid16` (`trial-9`) · `feat/shade-revive` = `3.0.0-easy24-hybrid14` (`shade-6`)
+> **최종 갱신**: 2026-12-31 (제로베이스 전수 감사 P1/P2 전량 수정 및 신규 의사결정 `D-19`~`D-22` 반영)<br>
+> **버전 체계**: `easy-hkmp` / `feat/trial-of-rivals` = `3.0.0-easy24-hybrid17` (`trial-10`) · `feat/shade-revive` = `3.0.0-easy24-hybrid14` (`shade-7`)
 
 ---
 
@@ -11,7 +11,7 @@
 - **결정**: `[x] B안 전환 확정 (통합 완료)` — 2인 실기 회귀·음향 검증(`codex/duo-audio-qa`, `codex/duo-mix-integration`) 및 Phase 2 풀패키지까지 **HybridCoop + 그림자 부활 + 결투의 시련(호넷·거짓 기사·그림·선승제·스킨 거울) + 2인 오디오 믹스 + 설치기 순정 복원** 전체를 기본 브랜치 `easy-hkmp`(`3.0.0-easy24-hybrid16`, 프로토콜 `trial-9`)에 단일 통합 완료. (`feat/shade-revive`는 `3.0.0-easy24-hybrid14` / `shade-6` 스냅샷으로 보존.)
 
 ### `D-02` GitHub Releases 바이너리 업로드 시점 (404 해소)
-- **결정**: `[x] A안 확정` — 2인 원격 Steam 인게임 QA 통과 직후 첫 태그(`v3.0.0-easy24-hybrid16`)로 통합 `easy-hkmp` 기반 `EasyHKMP-Installer.exe`, `.command`, `.sh`, `EasyHKMP.zip` 일괄 업로드.
+- **결정**: `[x] A안 확정` — 2인 원격 Steam 인게임 QA(`QA-01`~`QA-55`) 통과 직후 첫 태그(`v3.0.0-easy24-hybrid17`)로 통합 `easy-hkmp` 기반 `EasyHKMP-Installer.exe`, `.command`, `.sh`, `EasyHKMP.zip` 일괄 업로드.
 
 ### `D-03` 구버전 Hollow Knight (`1.5.78`) 병행 지원 여부
 - **결정**: `[x] A안 확정 (반영 완료)` — v1은 `1.5.12620` 단독 지원 유지. `install.ps1`/`install-linux.sh`/`install-mac.sh`의 미지원 구버전 안내와 `README-manual.txt` 모두 `1.5.78` 파일이 없는 단독 패키지에서 `'None' (1.5.12620)`을 권장하도록 통일 완료.
@@ -75,3 +75,26 @@
 
 ### `D-18` 2인 멀티플레이 피격 헤드룸 (`HitHeadroom = 0.54f`) 정책
 - **결정**: `[x] 현행 유지 (실기 청감 검증 완료)` — 연결된 2인 HybridCoop 방에서 본편 `HeroAudioController.takeHit` 소스에 일시적으로 `54%`(`-5.3 dB`) 헤드룸을 적용해 동시 피격·빈사·스톡 소진 시 디지털 클리핑(0 dBFS 초과)을 제거하고, 재생 종료·일시정지·연결 해제 시 원래 볼륨으로 자동 복원(솔로/비연결 상태는 100% 원작 그대로 유지).
+
+---
+
+## 5. 제로베이스 전수 감사 신규 의사결정 (`D-19` ~ `D-22`)
+
+### `D-19` 벤치 착석 중 보스 소환 수락 정책 (`BossSummonManager`)
+- **배경**: 벤치 착석 상태에서는 원작 `Bench Control` FSM이 `Rigidbody2D.isKinematic = true`를 걸어두므로, 앉은 채 즉시 씬 워프하면 무중력/무충돌 상태로 보스방에 도착할 수 있음.
+- **결정**: `[x] A안 기본 적용 (검토/조정 가능)` — 벤치에 앉아 있어도 소환 배너는 정상 수신하되, 앉은 채 `Y`를 누르면 거절하지 않고 **"벤치에서 일어난 뒤 합류해 주세요"** 속삭임을 띄우며 제안을 유지 → `↓` 기립 직후 `Y`로 안전 수락.
+- **대안 (B안)**: 수락 즉시 강제로 `Bench Control` FSM을 중단하고 워프(애니메이션/FSM 간섭 위험 있음).
+
+### `D-20` macOS 원클릭 설치기(`.command`) 브라우저 다운로드 실행 권한 배포 형태
+- **배경**: 브라우저로 `.command` 단일 파일을 직접 내려받으면 macOS가 실행 권한(`+x`)을 제거하고 quarantine 속성을 붙여 Finder `우클릭 → 열기`가 실패할 수 있음.
+- **현재 적용 (A안)**: 단일 `.command` 유지 + `README.md`에 터미널 `bash EasyHKMP-Installer.command` 1줄 실행법 및 권한이 보존되는 `EasyHKMP.zip` 대안 명시.
+- **미확정 검토안 (B안)**: 실제 Mac 검증(`QA-55`)에서 일반 유저 진입 장벽이 크면, 릴리스 에셋에 `0755` 권한이 보존된 `EasyHKMP-Installer-macOS.zip`(내부에 `.command` 1개)을 추가 제공. *(실기 Mac 테스트 후 확정)*
+
+### `D-21` 솔로 표지판(`Trial-Only`) 호스트 방에 일반 Co-op 게스트가 입장할 때 정책
+- **배경**: 호스트가 솔로 표지판 오버레이로 방을 연 상태(`IsTrialOnlySession`)에 게스트가 일반 Co-op 프로필로 참가하면 호스트는 솔로 세이브 보호를 위해 상점/NPC/진행 동기화를 차단함.
+- **결정**: `[x] A안 기본 적용` — `Trial-Only` 호스트는 상점 요청 시 즉시 `ShopPurchaseReject`를 회신하고 진행/투표 패킷을 차단한 채 결투 초대를 자동 발송해 솔로 세이브 오염을 원천 방지.
+- **대안 (B안)**: 서버 핸드셰이크에 `TrialOnly` 방 플래그를 추가해 일반 Co-op 입장 자체를 안내 메시지와 함께 차단.
+
+### `D-22` 호스트 강제 종료/타임아웃 시 게스트 진행 보존 & `Trial-Only` 잔류 정책
+- **배경**: 기존 HKMP는 연결 종료 시 `DontSave`로 타이틀에 복귀해 게스트의 마지막 벤치 이후 진행이 유실되고, 솔로 표지판 결투 도중 단절돼도 타이틀로 쫓겨나는 문제가 있었음.
+- **결정**: `[x] A안 적용 완료` — 연결 정리 및 결투 평준화 복원을 먼저 수행한 뒤, 일반 Co-op 게스트는 `SaveAndContinueOnFail`로 진행을 저장하며 타이틀로 복귀하고, 솔로 표지판(`Trial-Only`) 세션은 타이틀로 이동하지 않고 원래 월드(`Room_Colosseum_01`)에 안전 잔류.

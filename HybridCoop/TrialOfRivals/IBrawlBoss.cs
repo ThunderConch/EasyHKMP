@@ -9,13 +9,14 @@ internal interface IBrawlBoss {
     float ArmorMultiplier { get; }
     float MaxDuration { get; }
     bool IsActive { get; }
+    bool IsInAttackAction { get; }
 
     void Begin(
         Transform host,
         Renderer refBody,
         bool isLocal,
         Action<BossAttackSlot, Vector2, float> onLocalAction,
-        Action<int> onRemoteHitReceived,
+        Action<int, uint, float> onRemoteHitReceived,
         Action<int, Vector2> onRemoteAttackHitLocal);
 
     void Tick(float dt, float remainingSeconds, float armorRatio, float roarElapsed);

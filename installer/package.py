@@ -60,10 +60,14 @@ for folder, (version, references) in builds.items():
 
     build = root / "HKMP" / "bin" / version
     (build / "HKMP.dll").unlink(missing_ok=True)
-    result = subprocess.run([
+    hkmp_assets = root / "HKMP" / "obj" / "project.assets.json"
+    build_cmd = [
         dotnet, "build", str(root / "HKMP" / "HKMP.csproj"), "-c", "Release", "-v", "q", "-nologo", "--no-incremental",
-        "--no-restore", f"-p:References={references}", f"-p:OutputDirectory={build}"
-    ])
+        f"-p:References={references}", f"-p:OutputDirectory={build}"
+    ]
+    if hkmp_assets.exists():
+        build_cmd.append("--no-restore")
+    result = subprocess.run(build_cmd)
     if result.returncode != 0:
         sys.exit(f"Not packaged: the build for {version} failed.")
 
@@ -107,10 +111,14 @@ with zipfile.ZipFile(win_payload_zip, "w", zipfile.ZIP_DEFLATED) as wz:
         wz.write(path, name)
 
 win_proj = installer_dir / "OneClickInstaller" / "OneClickInstaller.csproj"
-win_build = subprocess.run([
+win_assets = installer_dir / "OneClickInstaller" / "obj" / "project.assets.json"
+win_cmd = [
     dotnet, "build", str(win_proj), "-c", "Release", "-v", "q", "-nologo",
     f"-p:PayloadZip={win_payload_zip}"
-])
+]
+if win_assets.exists():
+    win_cmd.append("--no-restore")
+win_build = subprocess.run(win_cmd)
 if win_build.returncode != 0:
     sys.exit("Not packaged: OneClickInstaller build failed.")
 

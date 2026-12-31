@@ -53,6 +53,8 @@ namespace EasyHKMP.HybridCoop.BossInstance
         private string _wipeScene;
         private bool _showingEntranceSign;
         private float _entranceSignAt;
+        private string _statusWhisper;
+        private float _statusWhisperUntil;
 
         private float _fightStartedAt = float.NegativeInfinity;
 
@@ -140,8 +142,12 @@ namespace EasyHKMP.HybridCoop.BossInstance
             {
                 if (summon.Phase != Phase.Fighting && Time.realtimeSinceStartup >= summon.Deadline)
                 {
+                    bool guestRoomTimeout = summon.PartnerStartedInRoom || summon.StartedInRoom;
                     SendEvent(BossInstanceEvent.Cancel, summon.Id);
                     CancelPendingRequest("Boss summon timed out.");
+                    ShowStatusWhisper(guestRoomTimeout
+                        ? Hkmp.Ui.CoopText.Pick("Boss summon timed out — partner did not arrive in time.", "보스 소환 시간이 초과되었습니다.")
+                        : Hkmp.Ui.CoopText.Pick("Boss summon timed out.", "보스 소환 응답 시간이 초과되었습니다."));
                     return;
                 }
 
@@ -185,7 +191,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
             if (entranceGate != null)
             {
                 ShowEntranceSign();
-                if (Input.GetKeyDown(KeyCode.B) || CoopInput.CarryPressed())
+                if ((!CoopInput.IsTextInputActive && Input.GetKeyDown(KeyCode.B)) || CoopInput.CarryPressed())
                 {
                     _learnedEntranceSummon = true;
                     HideEntranceSign();
@@ -195,7 +201,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
             }
 
             HideEntranceSign();
-            if (!Input.GetKeyDown(KeyCode.B))
+            if (CoopInput.IsTextInputActive || !Input.GetKeyDown(KeyCode.B))
                 return;
 
             Vector3 position = HeroController.instance.transform.position;
@@ -227,7 +233,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
             var activeScene = UnitySceneManager.GetActiveScene();
             string scene = activeScene.name;
             if (!OrdinaryBossDestinations.Contains(scene) || IsPartnerInLocalScene() ||
-                !BossArenaDetector.HasLiveRegularBoss(activeScene)) return null;
+                !BossArenaDetector.HasUnbeatenRegularBoss(activeScene)) return null;
 
             Vector3 position = HeroController.instance.transform.position;
             TransitionPoint nearest = null;
@@ -258,13 +264,20 @@ namespace EasyHKMP.HybridCoop.BossInstance
             if (_summon == null) HybridCoopManager.Instance?.Effects?.EndSummon();
         }
 
-        private bool CanTransition()
+        private bool CanTransition(bool allowBenchSeated = false)
         {
             var game = GameManager.instance;
             var hero = HeroController.SilentInstance;
-            return game && hero && PlayerData.instance != null && !_downed.IsDowned && !hero.cState.dead &&
+            return game && hero && PlayerData.instance != null && (allowBenchSeated || !PlayerData.instance.atBench) &&
+                !_downed.IsDowned && !hero.cState.dead &&
                 !hero.cState.transitioning && game.gameState == GameState.PLAYING && !game.IsInSceneTransition &&
                 game.inputHandler != null && game.inputHandler.acceptingInput;
+        }
+
+        private void ShowStatusWhisper(string text)
+        {
+            _statusWhisper = text;
+            _statusWhisperUntil = Time.unscaledTime + 2.5f;
         }
 
         private static bool IsBossDestination(string scene)
@@ -330,6 +343,12 @@ namespace EasyHKMP.HybridCoop.BossInstance
 
         private void OnGUI()
         {
+            if (!string.IsNullOrEmpty(_statusWhisper) && Time.unscaledTime < _statusWhisperUntil)
+            {
+                float age = 2.5f - (_statusWhisperUntil - Time.unscaledTime);
+                Hkmp.Ui.CoopHud.Whisper(_statusWhisper, age);
+            }
+
             var summon = _summon;
             if (summon != null && summon.Phase == Phase.OutgoingOffer)
             {
@@ -405,7 +424,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
                 FacingRight = reader.ReadBoolean()
             };
             bool partnerStartedInRoom = reader.BaseStream.Position < reader.BaseStream.Length && reader.ReadBoolean();
-            if (!IsValidDestination(scene, gate) || !CanTransition() || BossArenaDetector.IsReviveRuleScene() ||
+            if (!IsValidDestination(scene, gate) || !CanTransition(allowBenchSeated: true) || BossArenaDetector.IsReviveRuleScene() ||
                 (_summon != null && (_summon.Phase != Phase.OutgoingOffer || _transport.IsHost)))
             {
                 SendEvent(BossInstanceEvent.SummonDecline, id);
@@ -423,17 +442,35 @@ namespace EasyHKMP.HybridCoop.BossInstance
                 Deadline = Time.realtimeSinceStartup + SummonTimeoutSeconds
             };
             _summon = summon;
-            _ui.ShowRequest(scene, SummonTimeoutSeconds, () =>
+            void ShowOfferPrompt()
             {
-                if (_summon != summon || !CanTransition())
+                float remaining = Mathf.Max(1f, summon.Deadline - Time.realtimeSinceStartup);
+                _ui.ShowRequest(scene, remaining, () =>
                 {
-                    DeclineOffer(summon);
-                    return;
-                }
+                    if (_summon != summon)
+                    {
+                        DeclineOffer(summon);
+                        return;
+                    }
+                    // Block accepting while seated on a bench (bench sets isKinematic=true); keep offer alive so
+                    // the player can stand up and immediately accept without zero-gravity/collision corruption!
+                    if (PlayerData.instance?.atBench == true)
+                    {
+                        ShowStatusWhisper(Hkmp.Ui.CoopText.Pick("Stand up from the bench first to join.", "벤치에서 일어난 뒤 합류해 주세요."));
+                        ShowOfferPrompt();
+                        return;
+                    }
+                    if (!CanTransition())
+                    {
+                        DeclineOffer(summon);
+                        return;
+                    }
 
-                SendEvent(BossInstanceEvent.SummonAccept, id);
-                StartSummon(summon);
-            }, () => DeclineOffer(summon));
+                    SendEvent(BossInstanceEvent.SummonAccept, id);
+                    StartSummon(summon);
+                }, () => DeclineOffer(summon));
+            }
+            ShowOfferPrompt();
         }
 
         private void DeclineOffer(Summon summon)

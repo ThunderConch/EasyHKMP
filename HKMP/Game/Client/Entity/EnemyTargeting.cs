@@ -120,6 +120,7 @@ internal class EnemyTargeting {
         On.EnemyWakeRegion.OnTriggerExit2D += OnWakeRegionExit;
         On.HealthManager.TakeDamage += OnHealthManagerTakeDamage;
         On.HealthManager.ApplyExtraDamage += OnHealthManagerApplyExtraDamage;
+        On.SpellFluke.DoDamage += OnSpellFlukeDoDamage;
     }
 
     public void DeregisterHooks() {
@@ -132,6 +133,7 @@ internal class EnemyTargeting {
         On.EnemyWakeRegion.OnTriggerExit2D -= OnWakeRegionExit;
         On.HealthManager.TakeDamage -= OnHealthManagerTakeDamage;
         On.HealthManager.ApplyExtraDamage -= OnHealthManagerApplyExtraDamage;
+        On.SpellFluke.DoDamage -= OnSpellFlukeDoDamage;
 
         Clear();
     }
@@ -372,6 +374,24 @@ internal class EnemyTargeting {
             : (HeroController.SilentInstance ? HeroController.SilentInstance.gameObject : null);
         if (attacker) {
             RecordBossThreat(self.gameObject, attacker, damageAmount);
+        }
+    }
+
+    private void OnSpellFlukeDoDamage(On.SpellFluke.orig_DoDamage orig, SpellFluke self,
+        GameObject obj, int upwardRecursionAmount, bool burst) {
+        var hm = obj ? obj.GetComponent<HealthManager>() : null;
+        int beforeHp = hm ? hm.hp : 0;
+        orig(self, obj, upwardRecursionAmount, burst);
+        if (!hm || !BossHealth.IsBossObject(hm.gameObject)) return;
+        int dealt = beforeHp - hm.hp;
+        if (dealt <= 0) return;
+
+        var remote = self ? self.GetComponent<RemoteNail>() : null;
+        var attacker = ActiveRemoteAttacker
+            ?? (remote ? remote.OwnerPlayer : null)
+            ?? (HeroController.SilentInstance ? HeroController.SilentInstance.gameObject : null);
+        if (attacker) {
+            RecordBossThreat(hm.gameObject, attacker, dealt);
         }
     }
 

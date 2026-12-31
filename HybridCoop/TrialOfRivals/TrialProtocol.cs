@@ -56,6 +56,7 @@ public sealed class TrialMatchConfig {
     public byte JarFrequencyTier { get; private set; } = 1; // 0: Rare (35-40s), 1: Default (20-25s), 2: Mayhem (10-12s)
     public ulong EnabledBossMask { get; private set; }
     public byte WinsTarget { get; private set; } // 0: Infinite free rematch, 2: First-to-2 (Bo3), 3: First-to-3 (Bo5)
+    public uint Revision { get; private set; }
 
     public bool IsPureKnightMode => EnabledBossMask == 0UL;
 
@@ -75,13 +76,21 @@ public sealed class TrialMatchConfig {
         JarFrequencyTier = 1;
         EnabledBossMask = registeredBossMask;
         WinsTarget = 0;
+        Revision++;
     }
 
-    public void ApplySync(byte maxStocks, byte jarFrequencyTier, ulong enabledBossMask, byte winsTarget = 0) {
-        MaxStocks = maxStocks >= 5 ? (byte)5 : (byte)3;
-        JarFrequencyTier = (byte)(jarFrequencyTier % 3);
+    public void ApplySync(byte maxStocks, byte jarFrequencyTier, ulong enabledBossMask, byte winsTarget = 0, uint? revision = null) {
+        byte nextStocks = maxStocks >= 5 ? (byte)5 : (byte)3;
+        byte nextTier = (byte)(jarFrequencyTier % 3);
+        byte nextWins = NormalizeWinsTarget(winsTarget);
+        bool changed = nextStocks != MaxStocks || nextTier != JarFrequencyTier ||
+            enabledBossMask != EnabledBossMask || nextWins != WinsTarget;
+        MaxStocks = nextStocks;
+        JarFrequencyTier = nextTier;
         EnabledBossMask = enabledBossMask;
-        WinsTarget = NormalizeWinsTarget(winsTarget);
+        WinsTarget = nextWins;
+        if (revision.HasValue) Revision = revision.Value;
+        else if (changed) Revision++;
     }
 
     public bool IsBossEnabled(BrawlBossKind kind) {
@@ -93,10 +102,12 @@ public sealed class TrialMatchConfig {
         switch (target) {
             case TrialConfigTarget.Stocks:
                 MaxStocks = MaxStocks == 3 ? (byte)5 : (byte)3;
+                Revision++;
                 break;
 
             case TrialConfigTarget.JarFrequency:
                 JarFrequencyTier = (byte)((JarFrequencyTier + 1) % 3);
+                Revision++;
                 break;
 
             case TrialConfigTarget.BossBit: {
@@ -104,12 +115,14 @@ public sealed class TrialMatchConfig {
                 ulong bit = BitFor(kind);
                 if (bit != 0UL && (registeredBossMask & bit) != 0UL) {
                     EnabledBossMask ^= bit;
+                    Revision++;
                 }
                 break;
             }
 
             case TrialConfigTarget.WinsTarget:
                 WinsTarget = CycleWinsTarget(WinsTarget);
+                Revision++;
                 break;
         }
     }
@@ -135,9 +148,39 @@ public sealed class TrialMatchConfig {
     }
 }
 
-// 2-float leaky bucket (0.14s hold) enforcing a 40% single-cast burst damage cap on Boss Armor.
+// Groups local multi-hit spell bursts (e.g. Abyss Shriek 4 hits, Flukenest volley) into a single
+// attacker-stamped burstId so network arrival jitter can never let one cast bypass the 40% cap.
+public sealed class TrialCastBurstTracker {
+    public const float SpellBurstWindowSeconds = 0.22f;
+
+    private uint _nextBurstId = 1;
+    private uint _activeSpellBurstId;
+    private float _lastSpellHitAt = float.NegativeInfinity;
+
+    public uint StampHit(bool isSpell, float localNow) {
+        if (!isSpell) {
+            uint id = _nextBurstId++;
+            if (_nextBurstId == 0) _nextBurstId = 1;
+            return id;
+        }
+        if (_activeSpellBurstId == 0 || localNow - _lastSpellHitAt > SpellBurstWindowSeconds) {
+            _activeSpellBurstId = _nextBurstId++;
+            if (_nextBurstId == 0) _nextBurstId = 1;
+        }
+        _lastSpellHitAt = localNow;
+        return _activeSpellBurstId;
+    }
+
+    public void Reset() {
+        _activeSpellBurstId = 0;
+        _lastSpellHitAt = float.NegativeInfinity;
+    }
+}
+
+// 2-float leaky bucket (0.14s hold) + per-cast burstId cap enforcing a strict 40% single-cast burst
+// damage cap on Boss Armor even under arbitrary network arrival jitter.
 // Drains at cap / 0.14s after the hold window so Quick Slash + Unbreakable Strength (32 dmg / 0.25s)
-// never gets clipped, while multi-hit spell bursts (Abyss Shriek / Flukenest) stay capped at 40%.
+// never gets clipped, while multi-hit spell bursts (Abyss Shriek / Flukenest) stay strictly capped at 40%.
 public sealed class TrialArmorBucket {
     public const float HoldSeconds = 0.14f;
     public const float DrainWindowSeconds = 0.14f;
@@ -147,6 +190,8 @@ public sealed class TrialArmorBucket {
     public int CurrentHp { get; private set; }
     private float _recentBurst;
     private float _lastHitAt = float.NegativeInfinity;
+    private readonly Dictionary<uint, int> _castDamageByBurstId = new();
+    private readonly Queue<uint> _castOrder = new();
 
     public float Ratio => MaxHp > 0 ? Math.Max(0f, Math.Min(1f, CurrentHp / (float)MaxHp)) : 0f;
     public bool IsBroken => CurrentHp <= 0;
@@ -156,12 +201,25 @@ public sealed class TrialArmorBucket {
         CurrentHp = MaxHp;
         _recentBurst = 0f;
         _lastHitAt = float.NegativeInfinity;
+        _castDamageByBurstId.Clear();
+        _castOrder.Clear();
     }
 
-    public int ApplyDamage(int rawDamage, float now) {
+    public int ApplyDamage(int rawDamage, float now, uint burstId = 0) {
         if (rawDamage <= 0 || CurrentHp <= 0) return 0;
 
         float cap = Math.Max(1f, MaxHp * BurstCapFraction);
+        int intCap = Math.Max(1, (int)Math.Floor(cap + 0.0001f));
+
+        // 1) Strict per-cast cap (jitter-immune): all hits from the same attacker castId share one 40% cap.
+        int castRemaining = rawDamage;
+        if (burstId != 0) {
+            _castDamageByBurstId.TryGetValue(burstId, out int already);
+            castRemaining = Math.Max(0, intCap - already);
+            if (castRemaining <= 0) return 0;
+        }
+
+        // 2) Time-based leaky bucket (defends untagged/rapid overlapping attacks while preserving Quick Slash).
         if (float.IsNegativeInfinity(_lastHitAt)) {
             _recentBurst = 0f;
         } else {
@@ -174,12 +232,23 @@ public sealed class TrialArmorBucket {
         _lastHitAt = now;
 
         float room = Math.Max(0f, cap - _recentBurst);
-        int applied = (int)Math.Floor(Math.Min(rawDamage, room) + 0.0001f);
+        int applied = (int)Math.Floor(Math.Min(Math.Min(rawDamage, castRemaining), room) + 0.0001f);
         if (applied <= 0) return 0;
 
         applied = Math.Min(applied, CurrentHp);
         _recentBurst += applied;
         CurrentHp -= applied;
+
+        if (burstId != 0) {
+            if (!_castDamageByBurstId.ContainsKey(burstId)) {
+                _castOrder.Enqueue(burstId);
+                while (_castOrder.Count > 16) {
+                    _castDamageByBurstId.Remove(_castOrder.Dequeue());
+                }
+            }
+            _castDamageByBurstId.TryGetValue(burstId, out int prev);
+            _castDamageByBurstId[burstId] = prev + applied;
+        }
         return applied;
     }
 }
@@ -201,11 +270,13 @@ public sealed class TrialJarState {
     public float NextSpawnAt { get; private set; }
     public float SpawnX { get; private set; }
     private readonly Dictionary<ushort, float> _lastHitByPlayer = new();
+    private readonly Dictionary<ushort, float> _lastSenderClockByPlayer = new();
 
     public void ScheduleNext(float now, float offsetSeconds) {
         Active = false;
         HitsRemaining = 0;
         _lastHitByPlayer.Clear();
+        _lastSenderClockByPlayer.Clear();
         NextSpawnAt = now + Math.Max(1f, offsetSeconds);
     }
 
@@ -216,6 +287,7 @@ public sealed class TrialJarState {
         HitsRemaining = MaxHits;
         SpawnedAt = now;
         _lastHitByPlayer.Clear();
+        _lastSenderClockByPlayer.Clear();
         SpawnX = spawnX;
         return true;
     }
@@ -227,17 +299,30 @@ public sealed class TrialJarState {
     }
 
     // Returns true if this hit broke the jar (caller becomes the single authoritative boss winner).
-    public bool TryRegisterHit(int jarId, ushort playerId, float now, out bool accepted) {
+    // Optional senderNow prevents network arrival bunching from falsely rejecting valid >= 0.25s hits
+    // while still clamping against host elapsed time to prevent speed/clock spoofing.
+    public bool TryRegisterHit(int jarId, ushort playerId, float now, out bool accepted, float? senderNow = null) {
         accepted = false;
         if (!Active || jarId != JarId || HitsRemaining <= 0) return false;
         float age = now - SpawnedAt;
         if (age < LandingDelaySeconds || age >= LandingDelaySeconds + DespawnSeconds) return false;
-        if (_lastHitByPlayer.TryGetValue(playerId, out float lastAt) && now - lastAt < HitCooldown) {
+
+        bool hasPrevHost = _lastHitByPlayer.TryGetValue(playerId, out float lastHostAt);
+        if (senderNow.HasValue) {
+            bool hasPrevSender = _lastSenderClockByPlayer.TryGetValue(playerId, out float lastSenderAt);
+            if (hasPrevSender) {
+                float senderDelta = senderNow.Value - lastSenderAt;
+                float hostDelta = hasPrevHost ? now - lastHostAt : HitCooldown;
+                // Require senderDelta >= HitCooldown AND guard against spoofed jumps (hostDelta must be >= 0.08s).
+                if (senderDelta < HitCooldown || hostDelta < 0.08f) return false;
+            }
+        } else if (hasPrevHost && now - lastHostAt < HitCooldown) {
             return false;
         }
 
         accepted = true;
         _lastHitByPlayer[playerId] = now;
+        if (senderNow.HasValue) _lastSenderClockByPlayer[playerId] = senderNow.Value;
         HitsRemaining--;
         if (HitsRemaining == 0) {
             Active = false;
@@ -340,7 +425,27 @@ public sealed class TrialSeriesState {
     }
 
     // Records a round victory. Returns true when this win completes the series.
-    public bool RecordRoundWin(bool hostWon) {
+    // Guarded by matchGen so a single round can NEVER be scored twice and voided/aborted matches never score.
+    private uint _lastScoredMatchGen;
+    private uint _voidedMatchGen;
+
+    public void VoidMatch(uint matchGen) {
+        if (matchGen == 0) return;
+        _voidedMatchGen = matchGen;
+        if (_lastScoredMatchGen == matchGen) {
+            // Roll back tentative host win if the match was mutually aborted before returning to prep.
+            if (LastWinnerIsHost && HostWins > 0) HostWins--;
+            else if (!LastWinnerIsHost && GuestWins > 0) GuestWins--;
+            PendingAwardAnimation = false;
+            HasLastWinner = false;
+        }
+    }
+
+    public bool RecordRoundWin(bool hostWon, uint matchGen = 0) {
+        if (matchGen != 0 && (matchGen == _voidedMatchGen || matchGen == _lastScoredMatchGen)) {
+            return false;
+        }
+        if (matchGen != 0) _lastScoredMatchGen = matchGen;
         if (WinsTarget == 0) {
             HasLastWinner = true;
             LastWinnerIsHost = hostWon;
@@ -356,6 +461,11 @@ public sealed class TrialSeriesState {
         LastWinnerIsHost = hostWon;
         PendingAwardAnimation = true;
         return IsSeriesComplete;
+    }
+
+    public void ResetMatchGuards() {
+        _lastScoredMatchGen = 0;
+        _voidedMatchGen = 0;
     }
 
     public void ConsumeAwardAnimation() => PendingAwardAnimation = false;

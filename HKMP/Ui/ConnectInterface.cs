@@ -301,8 +301,7 @@ internal class ConnectInterface {
     private void ShowUpdateButton(string version) {
         _updateButton.SetText(CoopText.Pick($"Update to {version}", $"{version} 버전으로 업데이트"));
         _updateGroup.SetActive(true);
-        _pageBottoms[_homePage] -= LineSpacing * 2f + ButtonComponent.DefaultHeight;
-
+        RepositionHomeFooter();
         UpdateLayout();
     }
 
@@ -321,7 +320,7 @@ internal class ConnectInterface {
     public void OnSuccessfulConnect() {
         _busy = false;
         _currentJoin = null;
-        SetFeedbackText(Color.green, CoopText.Pick("Connected!", "연결됨"));
+        SetFeedbackText(PanelStyle.PositiveColor, CoopText.Pick("Connected!", "연결됨"));
         UserCount.CountDay();
     }
 
@@ -521,6 +520,7 @@ internal class ConnectInterface {
         _firstItems[_homePage] = _pageButtons[_hostPage];
         y += Spacing;
 
+        _homeBaseBottom = y;
         _pageBottoms[_homePage] = y;
 
         // Dynamically shown as soon as Room_Colosseum_01 has been reached (no game restart needed).
@@ -533,11 +533,29 @@ internal class ConnectInterface {
         _pageButtons[_trialPage] = trialBtn;
 
         _updateGroup = new ComponentGroup(false, _homePage);
-        float updateY = CreateLine(_updateGroup, trialY - ButtonComponent.DefaultHeight - Spacing);
-        _updateButton = CreateButtonComponent(_updateGroup, updateY, InnerWidth, "", OnUpdatePressed);
+        _updateLine = PanelStyle.CreateLine(_updateGroup, new Vector2(CenterX, y - LineSpacing), InnerWidth);
+        _updateButton = CreateButtonComponent(_updateGroup, y - LineSpacing * 2f, InnerWidth, "", OnUpdatePressed);
         _updateButton.SetTextColor(PanelStyle.PositiveColor);
 
         RefreshTrialUnlockButton();
+        RepositionHomeFooter();
+    }
+
+    private float _homeBaseBottom;
+    private ImageComponent _updateLine;
+
+    private void RepositionHomeFooter() {
+        float y = _homeBaseBottom;
+        if (_trialShown) {
+            y -= ButtonComponent.DefaultHeight + Spacing;
+        }
+        if (_updateGroup != null && _updateGroup.IsActive()) {
+            _updateLine?.SetPosition(new Vector2(CenterX, y - LineSpacing));
+            float btnTop = y - LineSpacing * 2f;
+            _updateButton?.SetPosition(new Vector2(CenterX, btnTop - ButtonComponent.DefaultHeight * 0.5f));
+            y = btnTop - ButtonComponent.DefaultHeight;
+        }
+        _pageBottoms[_homePage] = y;
     }
 
     private void RefreshTrialUnlockButton() {
@@ -546,7 +564,7 @@ internal class ConnectInterface {
         }
         _trialShown = true;
         _trialGroup.SetActive(true);
-        _pageBottoms[_homePage] -= ButtonComponent.DefaultHeight + Spacing;
+        RepositionHomeFooter();
     }
 
     private void CreateTrialPage() {

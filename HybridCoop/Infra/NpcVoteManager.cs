@@ -17,7 +17,8 @@ namespace EasyHKMP.HybridCoop.Infra
         Accept,
         Decline,
         Cancel,
-        Commit
+        Commit,
+        SyncDecision
     }
 
     public class NpcVoteManager : MonoBehaviour
@@ -123,7 +124,15 @@ namespace EasyHKMP.HybridCoop.Infra
             RequestBranchAgreement(branch, Choices[branch], () =>
             {
                 if (owner && owner.isActiveAndEnabled && fsm.ActiveStateName == state)
+                {
+                    if (branch == GrimmRitual)
+                    {
+                        // Grimm ritual entry transitions to boss fight instead of writing defeatedNightmareGrimm immediately;
+                        // consume the permit so it cannot remain orphaned if the fight is exited.
+                        _localPermits.Remove(branch);
+                    }
                     fsm.ProcessEvent(fsmEvent);
+                }
                 else if (_localPermits.TryGetValue(branch, out int vote))
                 {
                     _localPermits.Remove(branch);
@@ -188,10 +197,12 @@ namespace EasyHKMP.HybridCoop.Infra
             if (accepted)
             {
                 _localPermits[vote.Branch] = vote.Number;
+                _ui?.ShowOutcome(CoopText.Pick("Partner agreed.", "동료가 동의했습니다."));
                 vote.Commit?.Invoke();
             }
             else
             {
+                _ui?.ShowOutcome(CoopText.Pick("Partner declined.", "동료가 거절했습니다."));
                 vote.Cancel?.Invoke();
             }
         }
@@ -251,6 +262,10 @@ namespace EasyHKMP.HybridCoop.Infra
                             ApplyDecision(vote.Branch);
                         }
                         break;
+                    case NpcVoteEvent.SyncDecision:
+                        if (!ConflictsWithDecision(vote.Branch))
+                            ApplyDecision(vote.Branch);
+                        break;
                 }
             }
         }
@@ -299,6 +314,17 @@ namespace EasyHKMP.HybridCoop.Infra
             }
         }
 
+        internal void BroadcastDecisions()
+        {
+            if (!_transport.IsConnected || EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession)
+                return;
+            foreach (string branch in _decisions)
+            {
+                if (Choices.ContainsKey(branch))
+                    Send(NpcVoteEvent.SyncDecision, new Vote { Number = 0, Branch = branch });
+            }
+        }
+
         internal void RestoreDecisions(IEnumerable<string> branches)
         {
             _decisions.Clear();
@@ -324,12 +350,23 @@ namespace EasyHKMP.HybridCoop.Infra
                 player.nymmInTown = true;
                 player.troupeInTown = false;
                 player.divineInTown = false;
-                player.gotCharm_40 = false;
+                // Only remove Grimmchild (levels 1-4); preserve Carefree Melody (grimmChildLevel == 5) earned from Nymm!
+                if (GrimmBanishPolicy.ShouldRemoveGrimmchild(player.grimmChildLevel))
+                {
+                    player.gotCharm_40 = false;
+                    if (player.equippedCharm_40)
+                    {
+                        player.SetBoolInternal("equippedCharm_40", false);
+                        player.equippedCharms?.Remove(40);
+                        player.CalculateNotchesUsed();
+                        HeroController.SilentInstance?.CharmUpdate();
+                    }
+                }
             }
             else if (branch == GrimmRitual)
             {
                 player.troupeInTown = false;
-                player.grimmChildLevel = 4;
+                player.grimmChildLevel = Math.Max(player.grimmChildLevel, 4);
             }
         }
 
@@ -340,6 +377,7 @@ namespace EasyHKMP.HybridCoop.Infra
                 Send(NpcVoteEvent.Cancel, _outgoing);
                 ClearOutgoing(false);
             }
+            _localPermits.Remove(GrimmRitual);
         }
 
         private void OnDestroy()

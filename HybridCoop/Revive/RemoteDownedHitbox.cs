@@ -73,19 +73,27 @@ namespace EasyHKMP.HybridCoop.Revive
             _router.SendReliable(HybridPacketId.ReviveState, packet.Serialize());
         }
 
-        // Uses real Hollow Knight attack damage (nail upgrades, Strength, Nail Arts, Spells, Shaman Stone).
+        // Uses real Hollow Knight attack damage (nail upgrades, Strength, Nail Arts, Elegy Beam, Spells, Flukenest).
+        // Strictly ignores RemoteNail copies so a partner's replicated attacks never count as local hits.
         // King's Pass first encounter stays a clean 1-hit awakening.
         internal static int GetReviveHitDamage(HitInstance hit, bool awakening)
         {
             var hero = HeroController.instance;
             if (hit.IsExtraDamage || !hit.Source || !hero) return 0;
+            if (hit.Source.GetComponentInParent<Hkmp.Animation.RemoteNail>() != null) return 0;
 
             bool valid = false;
             if (hit.AttackType == AttackTypes.Spell)
             {
                 valid = hit.Source.transform.IsChildOf(hero.transform) ||
+                    hit.Source.GetComponentInParent<SpellFluke>() != null ||
                     hit.Source.name.Contains("Fireball") || hit.Source.name.Contains("Quake") ||
-                    hit.Source.name.Contains("Scream");
+                    hit.Source.name.Contains("Scream") || hit.Source.name.Contains("Fluke");
+            }
+            else if (hit.AttackType == AttackTypes.NailBeam)
+            {
+                // Grubberfly's Elegy beam (already confirmed non-RemoteNail above).
+                valid = true;
             }
             else if (hit.AttackType == AttackTypes.Nail)
             {

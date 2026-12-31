@@ -173,9 +173,16 @@ internal class EmoteWheel {
                 _icons[i].color = new Color(1f, 1f, 1f, index < 0 || i == index ? 1f : 0.55f);
             }
 
-            _name.text = index < 0 ? "Emotes" : Emotes[index] switch {
-                Emote.Help => "Help!",
-                Emote.Here => "Over here!",
+            _name.text = index < 0 ? CoopText.Pick("Emotes", "감정 표현") : Emotes[index] switch {
+                Emote.Happy => CoopText.Pick("Happy", "기쁨"),
+                Emote.Laugh => CoopText.Pick("Laugh", "웃음"),
+                Emote.Love => CoopText.Pick("Love", "사랑"),
+                Emote.Surprised => CoopText.Pick("Surprised", "놀람"),
+                Emote.Help => CoopText.Pick("Help!", "도와줘!"),
+                Emote.Here => CoopText.Pick("Over here!", "이쪽이야!"),
+                Emote.Sad => CoopText.Pick("Sad", "슬픔"),
+                Emote.Angry => CoopText.Pick("Angry", "화남"),
+                Emote.Sleep => CoopText.Pick("Sleep", "졸림"),
                 var emote => emote.ToString()
             };
         }

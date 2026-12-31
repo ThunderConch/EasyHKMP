@@ -71,7 +71,7 @@ internal class HealthList {
     public void SetPlayerTwo(PlayerHealth health, MaskLook look, int soul, int reserveSoul) {
         var opacity = health != null ? HudVisibility.GetOpacity() : 0f;
         if (opacity > 0.01f) {
-            _playerTwo.Show("Player 2", health, look, true, opacity);
+            _playerTwo.Show(CoopText.Pick("Player 2", "플레이어 2"), health, look, true, opacity);
             _playerTwo.ShowSoul(soul, reserveSoul, opacity);
         } else {
             _playerTwo.Hide();

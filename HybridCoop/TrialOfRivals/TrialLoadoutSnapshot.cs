@@ -21,6 +21,7 @@ internal sealed class TrialLoadoutSnapshot {
     private int _mpCharge;
     private int _mpReserve;
     private int _mpReserveMax;
+    private int _maxMp;
     private int _nailDamage;
     private int _nailSmithUpgrades;
     private int _charmSlots;
@@ -60,6 +61,7 @@ internal sealed class TrialLoadoutSnapshot {
         _mpCharge = data.MPCharge;
         _mpReserve = data.MPReserve;
         _mpReserveMax = data.MPReserveMax;
+        _maxMp = data.maxMP;
         _nailDamage = data.nailDamage;
         _nailSmithUpgrades = data.nailSmithUpgrades;
         _charmSlots = data.charmSlots;
@@ -99,6 +101,7 @@ internal sealed class TrialLoadoutSnapshot {
         data.nailDamage = 21;
         data.nailSmithUpgrades = 4;
         data.charmSlots = 11;
+        data.maxMP = 99;
         data.MPReserveMax = 99;
         data.fireballLevel = 2;
         data.quakeLevel = 2;
@@ -108,7 +111,6 @@ internal sealed class TrialLoadoutSnapshot {
         data.hasSpell = true;
         data.royalCharmState = Mathf.Max(data.royalCharmState, 4); // Void Heart so slot 36 is complete in early saves.
         data.grimmChildLevel = Mathf.Max(data.grimmChildLevel, 4); // Mature Grimmchild so slot 40 is usable in early saves.
-        data.overcharmed = false; // Clear overcharmed state on entry so PvP starts cleanly at 11 notches.
         data.brokenCharm_23 = false;
         data.brokenCharm_24 = false;
         data.brokenCharm_25 = false;
@@ -124,6 +126,9 @@ internal sealed class TrialLoadoutSnapshot {
         for (int i = 1; i <= 40; i++) {
             data.SetBoolInternal($"gotCharm_{i}", true);
         }
+        // Recalculate notch fill honestly so entering with >11 notches keeps the vanilla 2x Overcharmed penalty.
+        data.CalculateNotchesUsed();
+        data.overcharmed = data.charmSlotsFilled > data.charmSlots;
 
         hero.CharmUpdate();
         RefreshMaskSlots();
@@ -171,6 +176,7 @@ internal sealed class TrialLoadoutSnapshot {
         data.charmSlots = _charmSlots;
         data.royalCharmState = _royalCharmState;
         data.grimmChildLevel = _grimmChildLevel;
+        data.maxMP = _maxMp > 0 ? _maxMp : 99;
         data.MPReserveMax = _mpReserveMax;
         data.fireballLevel = _fireballLevel;
         data.quakeLevel = _quakeLevel;

@@ -189,5 +189,28 @@ class Gameplay {
         h.Tick();g.Tick();
         check(!g.hero.controlReqlinquished && g.hero.gameObject.body.simulated && h.coop.drops==1 && g.coop.drops==1,
             "airborne HopOff dismounts immediately without waiting for landing");
+
+        // Regression 4 (R2-P1-14): Accepting Boss Summon while seated on a bench blocks warp without declining,
+        // and lets the player accept cleanly once they stand up (atBench = false).
+        TransitionPoint.TransitionPoints.Clear();
+        TransitionPoint.TransitionPoints.Add(new TransitionPoint{name="left1",targetScene="Town",entryPoint="right1"});
+        h=new(true);g=new(false);h.net.other=g.net;g.net.other=h.net;
+        h.scene="Crossroads_10";g.scene="Town";
+        h.net.remote.IsInLocalScene=false;g.net.remote.IsInLocalScene=false;
+        PlayerData.instance.atBench=false;
+        h.Tick(KeyCode.B);
+        PlayerData.instance.atBench=true;
+        g.Tick();
+        check(g.ui.accept!=null,"bench-seated partner still receives boss summon offer");
+        g.Select();g.ui.accept();
+        PlayerData.instance.atBench=false;
+        h.Tick();
+        PlayerData.instance.atBench=true;
+        g.Tick();
+        check(g.game.pending==null && g.ui.accept!=null,"accepting boss summon while seated on bench blocks travel and keeps offer open");
+        PlayerData.instance.atBench=false;
+        g.Select();g.ui.accept();h.Tick();g.Tick();
+        Time.realtimeSinceStartup+=1.1f;g.Tick();
+        check(g.game.pending?.SceneName=="Crossroads_10","standing up from bench lets player cleanly accept and travel to boss");
     }
 }

@@ -21,6 +21,13 @@ internal sealed class TrialSignpost : MonoBehaviour {
     private Action _onInteract;
     private float _nextPromptAt;
     private bool _wasNearby;
+    private string _noticeText;
+    private float _noticeUntil;
+
+    internal void ShowNotice(string text) {
+        _noticeText = text;
+        _noticeUntil = Time.unscaledTime + 2.8f;
+    }
 
     internal static void RegisterSceneHook() {
         if (_sceneHookRegistered) return;
@@ -51,8 +58,14 @@ internal sealed class TrialSignpost : MonoBehaviour {
 
         _activeSignpost = SpawnInLobby(refBody, () => {
             var mgr = HybridCoopManager.Instance?.TrialOfRivals;
+            var adapter = HybridCoopManager.Instance?.Transport as EasyHKMPTransportAdapter;
             if (mgr != null && HybridCoopManager.Instance.Transport?.IsConnected == true) {
                 mgr.RequestEntry();
+            } else if (adapter != null && adapter.IsServerConnected) {
+                // Connected to a room alone with no partner yet -> show clean diegetic whisper.
+                _activeSignpost?.ShowNotice(Hkmp.Ui.CoopText.Pick(
+                    "Waiting for a partner to join the room before starting Trial of Rivals.",
+                    "동료가 방에 참가하면 결투의 시련을 시작할 수 있습니다."));
             } else {
                 // Solo play: safely persist the current solo save once before opening the in-game
                 // Trial-Only multiplayer overlay HUD (without returning to Main Menu or touching co-op slots).
@@ -123,6 +136,13 @@ internal sealed class TrialSignpost : MonoBehaviour {
             NativeFx.SpawnFocusBurst(transform.position + Vector3.up * 1.1f, 0.9f, 1.0f);
             NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.65f, 1.12f);
             _onInteract?.Invoke();
+        }
+    }
+
+    private void OnGUI() {
+        if (!string.IsNullOrEmpty(_noticeText) && Time.unscaledTime < _noticeUntil) {
+            float age = 2.8f - (_noticeUntil - Time.unscaledTime);
+            Hkmp.Ui.CoopHud.Whisper(_noticeText, age);
         }
     }
 

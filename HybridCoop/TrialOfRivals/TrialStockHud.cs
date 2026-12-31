@@ -77,6 +77,8 @@ internal sealed class TrialStockHud : MonoBehaviour {
 
     private void OnGUI() {
         if (Event.current.type != EventType.Repaint) return;
+        var gm = GameManager.UnsafeInstance;
+        if (gm && (gm.isPaused || Hkmp.Ui.Chat.ChatBox.IsInventoryOpen())) return;
 
         float s = CoopHud.Scale;
         var old = GUI.color;
@@ -86,7 +88,8 @@ internal sealed class TrialStockHud : MonoBehaviour {
             CoopHud.DelayedWhisper(_prepPrompt, Time.unscaledTime - _promptShownAt, delay: 0.25f);
         }
 
-        if (!Active) {
+        float hudOpacity = HudVisibility.GetOpacity();
+        if (!Active || hudOpacity < 0.05f) {
             GUI.color = old;
             return;
         }
@@ -94,14 +97,19 @@ internal sealed class TrialStockHud : MonoBehaviour {
         _diamondTex ??= BuildDiamond(true);
         _diamondHollowTex ??= BuildDiamond(false);
 
+        // Align with Hollow Knight's 16:9 HUD safe area on 21:9 ultrawide monitors.
+        float safeInsetX = Max(0f, (Screen.width - Screen.height * (16f / 9f)) * 0.5f);
+
         // Top-left: local stock diamonds directly below the native mask row (Geo slot).
-        float lx = 112f * s;
+        float lx = safeInsetX + 112f * s;
         float ly = 86f * s;
         float dSize = 18f * s;
         float dGap = 24f * s;
         for (int i = 0; i < MaxStocks; i++) {
             bool lit = i < LocalStocks;
-            GUI.color = lit ? new Color(0.95f, 0.99f, 1f, 0.92f) : new Color(0.72f, 0.84f, 0.95f, 0.32f);
+            GUI.color = lit
+                ? new Color(0.95f, 0.99f, 1f, 0.92f * hudOpacity)
+                : new Color(0.72f, 0.84f, 0.95f, 0.32f * hudOpacity);
             GUI.DrawTexture(new Rect(lx + i * dGap, ly, dSize, dSize), lit ? _diamondTex : _diamondHollowTex);
         }
 
@@ -117,9 +125,9 @@ internal sealed class TrialStockHud : MonoBehaviour {
                 : 9;
             float shieldW = Clamp(totalMasks * 27.5f + 14f, 140f, 620f) * s;
             float pulse = 0.65f + 0.35f * Sin(Time.unscaledTime * 6f);
-            var shieldRect = new Rect(102f * s, 26f * s, shieldW, 48f * s);
+            var shieldRect = new Rect(safeInsetX + 102f * s, 26f * s, shieldW, 48f * s);
             float b = Max(1.5f, 2f * s);
-            GUI.color = new Color(0.92f, 0.98f, 1f, 0.78f * pulse);
+            GUI.color = new Color(0.92f, 0.98f, 1f, 0.78f * pulse * hudOpacity);
             GUI.DrawTexture(new Rect(shieldRect.x, shieldRect.y, shieldRect.width, b), Texture2D.whiteTexture);
             GUI.DrawTexture(new Rect(shieldRect.x, shieldRect.yMax - b, shieldRect.width, b), Texture2D.whiteTexture);
             GUI.DrawTexture(new Rect(shieldRect.x, shieldRect.y, b, shieldRect.height), Texture2D.whiteTexture);
@@ -127,7 +135,7 @@ internal sealed class TrialStockHud : MonoBehaviour {
         }
 
         // Top-right: opponent stock diamonds ONLY (mirrored right-to-left).
-        float rx = Screen.width - 30f * s;
+        float rx = Screen.width - safeInsetX - 30f * s;
         float ry = 36f * s;
         float flashT = Clamp01(_shatterTimer / 0.45f);
         bool opponentCritical = RemoteMasks is >= 1 and <= 2 && RemoteStocks > 0;
@@ -142,7 +150,7 @@ internal sealed class TrialStockHud : MonoBehaviour {
                 y += Cos(Time.unscaledTime * 63f) * 1.3f * s;
             }
 
-            float baseAlpha = lit ? Lerp(0.55f, 1.0f, flashT) : 0.22f;
+            float baseAlpha = (lit ? Lerp(0.55f, 1.0f, flashT) : 0.22f) * hudOpacity;
             GUI.color = lit
                 ? new Color(0.96f, 0.99f, 1f, baseAlpha)
                 : new Color(0.75f, 0.85f, 0.95f, baseAlpha);
@@ -152,7 +160,7 @@ internal sealed class TrialStockHud : MonoBehaviour {
                 float p = 1f - flashT;
                 float shardSize = dSize * (0.48f * flashT);
                 float spread = p * 26f * s;
-                GUI.color = new Color(1f, 1f, 1f, flashT);
+                GUI.color = new Color(1f, 1f, 1f, flashT * hudOpacity);
                 GUI.DrawTexture(new Rect(x - 3f * s, y - 3f * s, dSize + 6f * s, dSize + 6f * s), _diamondTex);
                 for (int k = 0; k < 4; k++) {
                     float ang = k * (PI * 0.5f) + 0.65f;
