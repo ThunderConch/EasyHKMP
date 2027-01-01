@@ -219,8 +219,8 @@ ask_folder() {
     step 'I could not find Hollow Knight by myself'
     if ! { : < /dev/tty; } 2> /dev/null; then
         fail "Install Hollow Knight in Steam first. If you have it already, download EasyHKMP-Installer.command (or extract EasyHKMP.zip) from $RELEASE_PAGE and run:
-  Single-file: bash EasyHKMP-Installer.command \"/path/to/Hollow Knight\"
-  From ZIP:    bash install-mac.sh \"/path/to/Hollow Knight\""
+  Single-file: bash EasyHKMP-Installer.command --$action \"/path/to/Hollow Knight\"
+  From ZIP:    bash install-mac.sh --$action \"/path/to/Hollow Knight\""
     fi
     echo 'If you have the game, type or paste the path of its folder.'
     echo 'To find it in Steam: right-click Hollow Knight, then Manage > Browse local files.'
@@ -508,7 +508,7 @@ EOF
 
 verify_payload_checksums() { # FILES_ROOT FOLDER
     local cfile="$1/checksums.tsv" folder=$2 req rel fsize fsha found exp_size exp_sha actual_size actual_sha
-    [ -f "$cfile" ] || return 0
+    [ -f "$cfile" ] || fail 'Missing files/checksums.tsv. Re-extract or re-download EasyHKMP.'
     for req in HKMP.dll BouncyCastle.Cryptography.dll; do
         found=0 exp_size='' exp_sha=''
         while IFS=$'\t' read -r rel fsize fsha; do
@@ -651,25 +651,11 @@ manifest_del() { # KIND RELPATH
     } > "$tmp" && mv -f -- "$tmp" "$mf"
 }
 
-# Chooses an owned backup relative path under EasyHKMP-backups/ without EVER overwriting any third-party *.vanilla.bak.
-# Sets global RESOLVED_BAK_REL.
-resolve_owned_backup_rel() { # KIND RELPATH
-    local prior prior_before prior_after prior_bak rel idx=2
-    RESOLVED_BAK_REL=''
-    if prior=$(manifest_get "$1" "$2" 2> /dev/null); then
-        IFS=$'\t' read -r prior_before prior_after prior_bak <<< "$prior"
-        case $prior_bak in
-            '' | - | *..*) ;;
-            *)
-                if [ -f "$MANAGED/$prior_bak" ] && [ "$(sha256 "$MANAGED/$prior_bak")" = "$prior_before" ]; then
-                    RESOLVED_BAK_REL=$prior_bak
-                    return 0
-                fi ;;
-        esac
-    fi
-    rel="EasyHKMP-backups/$2.vanilla.bak"
-    while [ -e "$MANAGED/$rel" ]; do
-        rel="EasyHKMP-backups/$2.$idx.vanilla.bak"
+# Only allocate unused paths. Repair must not turn damaged bytes into a new restore point.
+allocate_backup_rel() { # FILE_NAME SUFFIX
+    local rel="EasyHKMP-backups/$1.$2" idx=2
+    while [ -e "$MANAGED/$rel" ] || [ -L "$MANAGED/$rel" ]; do
+        rel="EasyHKMP-backups/$1.$idx.$2"
         idx=$((idx + 1))
     done
     RESOLVED_BAK_REL=$rel
@@ -682,6 +668,7 @@ backup_owned_file() { # SRC BAK_FULL
     [ -f "$src" ] || return 1
     parent=${bak%/*}
     mkdir -p -- "$parent" || return 1
+    [ ! -e "$bak" ] && [ ! -L "$bak" ] && [ ! -L "$bak$NEW" ] || return 1
     [ ! -e "$bak$NEW" ] || [ -f "$bak$NEW" ] || return 1
     expected=$(sha256 "$src") || return 1
     case $expected in
@@ -756,7 +743,7 @@ backup_saves() {
 tx_begin() {
     local mf orig_sha
     TX_DIR="$TEMP/tx-rollback"
-    TX_ACTIVE=1
+    TX_ACTIVE=0
     TX_COMMITTED=0
     TX_SNAP_IDX=0
     TX_MANIFEST_EXISTED=0
@@ -768,11 +755,14 @@ tx_begin() {
     mkdir -p -- "$TX_DIR/files" || fail 'Could not prepare rollback snapshot directory.'
     mf=$(manifest_file)
     if [ -f "$mf" ]; then
+        TX_MANIFEST_EXISTED=1
         orig_sha=$(sha256 "$mf") || fail 'Could not hash existing EasyHKMP install manifest.'
+        [ -n "$orig_sha" ] || fail 'Could not read existing EasyHKMP install manifest.'
         cp -p -- "$mf" "$TX_DIR/manifest.orig" || fail 'Could not snapshot existing EasyHKMP install manifest.'
         [ "$(sha256 "$TX_DIR/manifest.orig")" = "$orig_sha" ] || fail 'Failed to verify snapshot of EasyHKMP install manifest.'
-        TX_MANIFEST_EXISTED=1
     fi
+    # Before this point no game file has changed, and rollback has no verified snapshot.
+    TX_ACTIVE=1
 }
 
 tx_record_target() { # DEST_PATH
@@ -839,8 +829,26 @@ tx_commit() {
     TX_ACTIVE=0
 }
 
+valid_original_backup() { # BACKUP_REL ORIGINAL_SHA
+    case $1 in '' | - | /* | *..*) return 1 ;; esac
+    [ -n "$2" ] && [ -f "$MANAGED/$1" ] && [ "$(sha256 "$MANAGED/$1")" = "$2" ]
+}
+
+save_new_backup() { # NAME SUFFIX
+    allocate_backup_rel "$1" "$2"
+    backup_owned_file "$MANAGED/$1" "$MANAGED/$RESOLVED_BAK_REL" ||
+        fail "Could not safely back up $1 before modifying game files."
+    TX_NEW_BACKUPS[${#TX_NEW_BACKUPS[@]}]="$MANAGED/$RESOLVED_BAK_REL"
+}
+
+preserve_conflict() { # NAME
+    [ -s "$MANAGED/$1" ] || return 0
+    save_new_backup "$1" conflict
+    hint "Kept the externally changed file in $MANAGED/$RESOLVED_BAK_REL"
+}
+
 install_api() { # RELEASE NAME HASH
-    local zip="$TEMP/api.zip" files="$TEMP/api" file base main_before='' main_bak_rel='' api_sha cur_sha prior prior_before prior_after prior_bak bak_existed
+    local zip="$TEMP/api.zip" files="$TEMP/api" file base main_before='' main_bak_rel='' api_sha cur_sha prior prior_before prior_after prior_bak
     local op action_op kind rel before after bak
     local -a new pending_ops
     new=()
@@ -857,13 +865,18 @@ install_api() { # RELEASE NAME HASH
     # ALL long-term vanilla backups inside EasyHKMP-backups/ BEFORE touching any file in Managed/.
     tx_record_target "$GAME_DLL" || fail 'Could not snapshot Assembly-CSharp.dll before modifying game files.'
     if is_valid_vanilla_dll "$GAME_DLL"; then
-        resolve_owned_backup_rel MAIN Assembly-CSharp.dll
-        main_bak_rel=$RESOLVED_BAK_REL
-        bak_existed=0; [ -f "$MANAGED/$main_bak_rel" ] && bak_existed=1
-        backup_owned_file "$GAME_DLL" "$MANAGED/$main_bak_rel" ||
-            fail 'Could not safely back up Assembly-CSharp.dll before modifying game files.'
-        [ "$bak_existed" = 1 ] || TX_NEW_BACKUPS[${#TX_NEW_BACKUPS[@]}]="$MANAGED/$main_bak_rel"
-        main_before=$BACKUP_SHA
+        if prior=$(manifest_get MAIN Assembly-CSharp.dll 2> /dev/null); then
+            IFS=$'\t' read -r prior_before prior_after prior_bak <<< "$prior"
+            if valid_original_backup "$prior_bak" "$prior_before" && cmp -s "$GAME_DLL" "$MANAGED/$prior_bak"; then
+                main_bak_rel=$prior_bak
+                main_before=$prior_before
+            fi
+        fi
+        if [ -z "$main_bak_rel" ]; then
+            save_new_backup Assembly-CSharp.dll vanilla.bak
+            main_bak_rel=$RESOLVED_BAK_REL
+            main_before=$BACKUP_SHA
+        fi
     fi
 
     # The game's main file goes last, so that the game stays unmodded if something goes wrong before
@@ -875,37 +888,34 @@ install_api() { # RELEASE NAME HASH
                 base=${file##*/}
                 tx_record_target "$MANAGED/$base" || fail "Could not snapshot $base before modifying game files."
                 api_sha=$(sha256 "$file") || fail "Could not hash downloaded $base."
-                if [ ! -e "$MANAGED/$base" ]; then
-                    if prior=$(manifest_get SIBLING "$base" 2> /dev/null); then
-                        IFS=$'\t' read -r prior_before prior_after prior_bak <<< "$prior"
-                        pending_ops[${#pending_ops[@]}]="SET|SIBLING|$base|$prior_before|$api_sha|$prior_bak"
-                    else
-                        pending_ops[${#pending_ops[@]}]="SET|API_ADDED|$base|-|$api_sha|-"
-                    fi
-                else
+                cur_sha=''
+                if [ -f "$MANAGED/$base" ]; then
                     cur_sha=$(sha256 "$MANAGED/$base") || fail "Could not hash existing $base."
-                    if prior=$(manifest_get SIBLING "$base" 2> /dev/null); then
-                        IFS=$'\t' read -r prior_before prior_after prior_bak <<< "$prior"
-                        if [ "$cur_sha" = "$api_sha" ] || [ "$cur_sha" = "$prior_after" ]; then
-                            pending_ops[${#pending_ops[@]}]="SET|SIBLING|$base|$prior_before|$api_sha|$prior_bak"
-                        else
-                            resolve_owned_backup_rel SIBLING "$base"
-                            bak_existed=0; [ -f "$MANAGED/$RESOLVED_BAK_REL" ] && bak_existed=1
-                            backup_owned_file "$MANAGED/$base" "$MANAGED/$RESOLVED_BAK_REL" ||
-                                fail "Could not safely back up $base before modifying game files."
-                            [ "$bak_existed" = 1 ] || TX_NEW_BACKUPS[${#TX_NEW_BACKUPS[@]}]="$MANAGED/$RESOLVED_BAK_REL"
-                            pending_ops[${#pending_ops[@]}]="DEL|API_ADDED|$base|-|-|-"
-                            pending_ops[${#pending_ops[@]}]="SET|SIBLING|$base|$BACKUP_SHA|$api_sha|$RESOLVED_BAK_REL"
-                        fi
-                    elif [ "$cur_sha" != "$api_sha" ]; then
-                        resolve_owned_backup_rel SIBLING "$base"
-                        bak_existed=0; [ -f "$MANAGED/$RESOLVED_BAK_REL" ] && bak_existed=1
-                        backup_owned_file "$MANAGED/$base" "$MANAGED/$RESOLVED_BAK_REL" ||
-                            fail "Could not safely back up $base before modifying game files."
-                        [ "$bak_existed" = 1 ] || TX_NEW_BACKUPS[${#TX_NEW_BACKUPS[@]}]="$MANAGED/$RESOLVED_BAK_REL"
-                        pending_ops[${#pending_ops[@]}]="DEL|API_ADDED|$base|-|-|-"
-                        pending_ops[${#pending_ops[@]}]="SET|SIBLING|$base|$BACKUP_SHA|$api_sha|$RESOLVED_BAK_REL"
+                    [ -n "$cur_sha" ] || fail "Could not read existing $base."
+                fi
+                if prior=$(manifest_get SIBLING "$base" 2> /dev/null); then
+                    IFS=$'\t' read -r prior_before prior_after prior_bak <<< "$prior"
+                    if ! valid_original_backup "$prior_bak" "$prior_before"; then
+                        # Only the exact pre-install bytes can replace a missing/corrupt original.
+                        [ -n "$cur_sha" ] && [ "$cur_sha" = "$prior_before" ] ||
+                            fail "The original backup for $base is missing or damaged. Left the current file unchanged."
+                        save_new_backup "$base" vanilla.bak
+                        prior_bak=$RESOLVED_BAK_REL
+                    elif [ "$cur_sha" != "$prior_before" ] && [ "$cur_sha" != "$api_sha" ] && [ "$cur_sha" != "$prior_after" ]; then
+                        preserve_conflict "$base"
                     fi
+                    pending_ops[${#pending_ops[@]}]="SET|SIBLING|$base|$prior_before|$api_sha|$prior_bak"
+                elif prior=$(manifest_get API_ADDED "$base" 2> /dev/null); then
+                    IFS=$'\t' read -r prior_before prior_after prior_bak <<< "$prior"
+                    if [ "$cur_sha" != "$api_sha" ] && [ "$cur_sha" != "$prior_after" ]; then
+                        preserve_conflict "$base"
+                    fi
+                    pending_ops[${#pending_ops[@]}]="SET|API_ADDED|$base|-|$api_sha|-"
+                elif [ -z "$cur_sha" ]; then
+                    pending_ops[${#pending_ops[@]}]="SET|API_ADDED|$base|-|$api_sha|-"
+                elif [ "$cur_sha" != "$api_sha" ]; then
+                    save_new_backup "$base" vanilla.bak
+                    pending_ops[${#pending_ops[@]}]="SET|SIBLING|$base|$BACKUP_SHA|$api_sha|$RESOLVED_BAK_REL"
                 fi
                 new[${#new[@]}]=$file ;;
         esac
@@ -997,9 +1007,9 @@ choose_game() { # MANIFESTS
     if ! { : < /dev/tty; } 2> /dev/null; then
         for manifest in "${@:2}"; do
             hint "There is another copy of the game: $(game_folder "$manifest")"
-            hint "To use the mod there, download EasyHKMP-Installer.command (or extract EasyHKMP.zip) from $RELEASE_PAGE and run:"
-            printf '  Single-file: bash EasyHKMP-Installer.command %q\n' "$(game_folder "$manifest")"
-            printf '  From ZIP:    bash install-mac.sh %q\n' "$(game_folder "$manifest")"
+            hint "To run the same operation there, download EasyHKMP-Installer.command (or extract EasyHKMP.zip) from $RELEASE_PAGE and run:"
+            printf '  Single-file: bash EasyHKMP-Installer.command --%s %q\n' "$action" "$(game_folder "$manifest")"
+            printf '  From ZIP:    bash install-mac.sh --%s %q\n' "$action" "$(game_folder "$manifest")"
         done
         return 0
     fi
@@ -1270,8 +1280,14 @@ uninstall_all() {
             fi
         fi
     elif [ -d "$hkmp_dir" ]; then
-        partial=1
-        hint "No EasyHKMP ownership manifest found; preserved existing $hkmp_dir (may belong to another HKMP install or user configs)."
+        # A retry after partial removal may have only API rows and user settings left.
+        for f in "$hkmp_dir"/*.[dD][lL][lL]; do
+            [ -f "$f" ] || continue
+            partial=1
+            hint "Preserved untracked DLL in $hkmp_dir. Check for another HKMP installation."
+            break
+        done
+        [ "$partial" != 0 ] || hint "Preserved user files in $hkmp_dir."
     else
         echo 'Mods/HKMP was already absent.'
     fi
@@ -1316,13 +1332,19 @@ uninstall_all() {
             {
                 printf '# EasyHKMP ownership manifest v2 (KIND\tRELPATH\tBEFORE_SHA256\tAFTER_SHA256\tBACKUP_REL)\n'
                 for f in "${keep_rows[@]}"; do printf '%s\n' "$f"; done
-            } > "$mf$NEW" && mv -f -- "$mf$NEW" "$mf" || true
+            } > "$mf$NEW" && mv -f -- "$mf$NEW" "$mf" || hint "Could not refresh $mf."
+        elif [ "$restored" = 1 ] && [ -f "$mf" ]; then
+            rm_checked "$mf" || hint "Could not remove $mf."
         fi
         hint '부분 복원 완료(일부 항목 미복원 또는 외부 파일 보존). 위 안내를 확인하세요. / Partial uninstall: some items could not be automatically restored.'
         exit 2
     fi
 
-    rm -f -- "$mf" "$MANAGED/EasyHKMP-api-added.txt" 2> /dev/null || true
+    if ! rm_checked "$mf"; then
+        hint "Could not remove $mf. Retry uninstall."
+        exit 2
+    fi
+    rm -f -- "$MANAGED/EasyHKMP-api-added.txt" 2> /dev/null || true
     printf '\n%s완료! 순정 복원 작업이 끝났습니다. / Done! Uninstall complete.%s\n' "$GREEN" "$PLAIN"
 }
 
@@ -1373,6 +1395,7 @@ main() {
         fi
     fi
 
+    [ "$action" != uninstall ] || FAIL_PREFIX='Uninstall failed'
     step 'Looking for Hollow Knight'
     if [ -z "$GAME" ]; then
         while IFS= read -r manifest; do
@@ -1494,7 +1517,7 @@ main() {
         legacy_entry=$(find_version_of "$GAME_DLL.vanilla.bak")
         legacy_game=${legacy_entry%%|*}
         if [ -n "$legacy_game" ] && [ "$legacy_game" = "$game" ]; then
-            resolve_owned_backup_rel MAIN Assembly-CSharp.dll
+            allocate_backup_rel Assembly-CSharp.dll vanilla.bak
             [ -f "$MANAGED/$RESOLVED_BAK_REL" ] && adopt_existed=1
             if backup_owned_file "$GAME_DLL.vanilla.bak" "$MANAGED/$RESOLVED_BAK_REL"; then
                 [ "$adopt_existed" = 1 ] || TX_NEW_BACKUPS[${#TX_NEW_BACKUPS[@]}]="$MANAGED/$RESOLVED_BAK_REL"

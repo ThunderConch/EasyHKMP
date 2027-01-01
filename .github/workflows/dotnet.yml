@@ -8,9 +8,13 @@ on:
   workflow_dispatch:
     inputs:
       verify_release_packages:
-        description: 'Run full HKMP/HKMPServer Release build & first-run packaging (requires HK_REFS_DIR)'
+        description: 'Verify first-run packages and server on the dedicated release runner'
         required: false
-        default: 'true'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
 
 jobs:
   verify:
@@ -60,9 +64,10 @@ jobs:
           bash -n installer/install-linux.sh
           bash -n installer/install-mac.sh
           bash -n tests/test_unix_installers.sh
+          bash -n tests/test_packaged_installer.sh
           python3 -c '
           import pathlib, re, sys
-          for p in ["installer/install-linux.sh", "installer/install-mac.sh", "installer/EasyHKMP-Linux.desktop", "tests/test_unix_installers.sh"]:
+          for p in ["installer/install-linux.sh", "installer/install-mac.sh", "installer/EasyHKMP-Linux.desktop", "tests/test_unix_installers.sh", "tests/test_packaged_installer.sh"]:
               if b"\r" in pathlib.Path(p).read_bytes():
                   sys.exit(f"CRLF detected in {p}")
           md_files = [pathlib.Path("README.md")] + list(pathlib.Path("docs").rglob("*.md"))
@@ -83,28 +88,58 @@ jobs:
       - name: Verify package.py syntax
         run: python3 -m py_compile installer/package.py
 
-  release-verify:
-    if: ${{ github.event_name == 'workflow_dispatch' || env.HK_REFS_DIR != '' }}
+  release-config:
+    if: github.event_name == 'workflow_dispatch' && inputs.verify_release_packages
     runs-on: ubuntu-latest
+    steps:
+      - name: Check protected branch and release configuration before requesting a private runner
+        env:
+          HK_REFS_DIR: ${{ vars.HK_REFS_DIR }}
+        run: |
+          if [[ "$GITHUB_REF_TYPE" != branch || "$GITHUB_REF_PROTECTED" != true ]]; then
+            echo "::error::Choose a protected release branch for package verification."
+            exit 1
+          fi
+          if [[ "$HK_REFS_DIR" != /* ]]; then
+            echo "::error::Set the repository variable HK_REFS_DIR to the absolute Managed path on the release runner."
+            exit 1
+          fi
+
+  release-verify:
+    needs: [verify, release-config]
+    if: github.event_name == 'workflow_dispatch' && inputs.verify_release_packages
+    environment: easyhkmp-release
+    runs-on: [self-hosted, linux, easyhkmp-release]
+    timeout-minutes: 30
+    env:
+      HK_REFS_DIR: ${{ vars.HK_REFS_DIR }}
 
     steps:
       - name: Checkout clean repository
         uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - name: Setup .NET 9
         uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 9.0.x
 
-      - name: Require HK_REFS_DIR for full Release & first-run packaging verification
+      - name: Check locally provisioned 1.5.12620 references and clean checkout
         run: |
-          if [ -z "${HK_REFS_DIR:-}" ] || [ ! -d "${HK_REFS_DIR}" ]; then
-            echo "ERROR: HK_REFS_DIR is not configured or missing. Cannot verify first-run packaging without Hollow Knight Managed references." >&2
+          for dll in Assembly-CSharp.dll TeamCherry.TK2D.dll MMHOOK_Assembly-CSharp.dll Newtonsoft.Json.dll; do
+            test -s "$HK_REFS_DIR/$dll" || { echo "::error::Missing reference $dll on the release runner"; exit 1; }
+          done
+          if [[ -e HKMP/obj/project.assets.json || -e installer/EasyHKMP.zip ]]; then
+            echo "::error::First-run packaging requires a fresh checkout."
             exit 1
           fi
 
       - name: First-run packaging on clean checkout (must succeed before any prior HKMP build)
         run: python3 installer/package.py "$HK_REFS_DIR"
 
+      - name: Install and restore the generated ZIP in isolated Linux and macOS fixtures
+        run: EASYHKMP_TEST_PACKAGE="$GITHUB_WORKSPACE/installer/EasyHKMP.zip" bash tests/test_unix_installers.sh
+
       - name: Verify HKMPServer Release build
-        run: dotnet build HKMPServer/HKMPServer.csproj -c Release --no-incremental -p:References="$HK_REFS_DIR"
+        run: dotnet build HKMPServer/HKMPServer.csproj -c Release --no-incremental "-p:References=$HK_REFS_DIR" "-p:OutputDirectory=$RUNNER_TEMP/hkmp-client"

@@ -81,6 +81,9 @@ try {
     New-Item -ItemType Directory -Path $apiStage -Force | Out-Null
     New-FakeDll (Join-Path $apiStage 'Assembly-CSharp.dll') 'API-MODDED-V78' $true
     New-ValidClrDll (Join-Path $apiStage 'Mono.Cecil.dll') 'API-CECIL'
+    foreach ($file in 'MMHOOK_Assembly-CSharp.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.dll') {
+        New-ValidClrDll (Join-Path $apiStage $file) $file
+    }
     [IO.File]::WriteAllText((Join-Path $apiStage 'ExtraApi.xml'), '<doc>api</doc>')
     $apiZip = Join-Path $root 'api.zip'
     Compress-Archive -Path (Join-Path $apiStage '*') -DestinationPath $apiZip
@@ -121,8 +124,11 @@ try {
 
     function Run-Inst($envObj, [switch]$Uninstall, [string]$ScriptPath = $testPs1) {
         $argsList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $ScriptPath,
+            '-SteamPath', (Join-Path $root 'nosteam'), '-StoreSavePath', (Join-Path $root 'nostore'),
+            '-StoreDrives', (Join-Path $root 'nostore'),
             '-GamePath', $envObj.Game, '-SavePath', $envObj.Saves, '-BackupRoot', $envObj.Backups, '-LumaflyPath', $envObj.Lumafly)
         if ($Uninstall) { $argsList += '-Uninstall' } else { $argsList += '-Install' }
+        $argsList = @($argsList | ForEach-Object { if ($_ -match '\s') { '"{0}"' -f $_ } else { $_ } })
         $p = Start-Process -FilePath 'powershell.exe' -ArgumentList $argsList -NoNewWindow -Wait -PassThru `
             -RedirectStandardOutput (Join-Path $root 'last.out') -RedirectStandardError (Join-Path $root 'last.err')
         return @{ Code = $p.ExitCode; Out = (Get-Content (Join-Path $root 'last.out') -Raw -ErrorAction SilentlyContinue); Err = (Get-Content (Join-Path $root 'last.err') -Raw -ErrorAction SilentlyContinue) }
@@ -185,6 +191,19 @@ try {
     $r = Run-Inst $c4 -ScriptPath (Join-Path $workTrunc 'install.ps1')
     if ($r.Code -eq 0) { throw "FAIL I-16 trunc-64: returned rc=0!" }
     if ((Get-Sha (Join-Path $c4.Managed 'Assembly-CSharp.dll')) -ne $van4) { throw "FAIL I-16 trunc-64: game DLL modified!" }
+    # Simulate an interrupted extraction after a complete HKMP.dll and a partial dependency.
+    Copy-Item (Join-Path $modDir 'HKMP.dll') (Join-Path $workTrunc 'HKMP-1.5.12620\HKMP.dll') -Force
+    $dep4 = Join-Path $workTrunc 'HKMP-1.5.12620\BouncyCastle.Cryptography.dll'
+    [IO.File]::WriteAllBytes($dep4, [byte[]]([IO.File]::ReadAllBytes($dep4)[0..4095]))
+    $r = Run-Inst $c4 -ScriptPath (Join-Path $workTrunc 'install.ps1')
+    if ($r.Code -ne 1 -or "$($r.Out) $($r.Err)" -notmatch 'checksums\.tsv' -or
+        (Get-Sha (Join-Path $c4.Managed 'Assembly-CSharp.dll')) -ne $van4 -or
+        (Test-Path (Join-Path $c4.Managed 'EasyHKMP-install-manifest.tsv')) -or
+        (Test-Path (Join-Path $c4.Managed 'Mods\HKMP\HKMP.dll'))) {
+        throw "FAIL I-16 missing checksums: rc=$($r.Code) $($r.Out) $($r.Err)"
+    }
+    Copy-Item (Join-Path $modDir 'BouncyCastle.Cryptography.dll') $dep4 -Force
+    Write-Host "PASS: Windows I-16 missing checksums.tsv rejects incomplete extraction before install"
     # Now valid CLR DLL but tampered against checksums.tsv
     New-ValidClrDll (Join-Path $workTrunc 'HKMP-1.5.12620\HKMP.dll') 'TAMPERED-CLR-DLL'
     Copy-Item (Join-Path $work 'checksums.tsv') (Join-Path $workTrunc 'checksums.tsv')
@@ -219,6 +238,8 @@ try {
     $c6 = New-GameCopy 'truncsib'
     $van6Sib = Get-Sha (Join-Path $c6.Managed 'Mono.Cecil.dll')
     $r = Run-Inst $c6; if ($r.Code -ne 0) { throw "CASE6 install failed" }
+    $config = Join-Path $c6.Managed 'Mods\HKMP\whitelist.json'
+    [IO.File]::WriteAllText($config, 'keep-user-settings')
     [IO.File]::WriteAllBytes((Join-Path $c6.Managed 'Mono.Cecil.dll'), (New-Object byte[] 0))
     $r = Run-Inst $c6 -Uninstall
     if ($r.Code -ne 2) { throw "FAIL I-13 truncated-sibling: expected rc=2, got $($r.Code): $($r.Out)" }
@@ -227,6 +248,22 @@ try {
     if ((Get-Sha (Join-Path $c6.Managed 'EasyHKMP-backups\Mono.Cecil.dll.vanilla.bak')) -ne $van6Sib) { throw "FAIL I-13: backup corrupted!" }
     if (-not (Test-Path (Join-Path $c6.Managed 'EasyHKMP-install-manifest.tsv'))) { throw "FAIL I-13: manifest was deleted!" }
     Write-Host "PASS: Windows I-13 truncated-sibling (0-byte) preserves backup + manifest and exits 2"
+    Remove-Item -LiteralPath (Join-Path $c6.Managed 'Mono.Cecil.dll')
+    foreach ($attempt in 2, 3) {
+        $r = Run-Inst $c6 -Uninstall
+        if ($r.Code -ne 0 -or (Test-Path (Join-Path $c6.Managed 'EasyHKMP-install-manifest.tsv')) -or
+            (Get-Sha (Join-Path $c6.Managed 'Mono.Cecil.dll')) -ne $van6Sib -or
+            [IO.File]::ReadAllText($config) -ne 'keep-user-settings') {
+            throw "FAIL I-21: uninstall $attempt did not finish while preserving configs. rc=$($r.Code) $($r.Out)"
+        }
+    }
+    $foreign = Join-Path $c6.Managed 'Mods\HKMP\HKMP.dll'
+    [IO.File]::WriteAllText($foreign, 'external-hkmp')
+    $r = Run-Inst $c6 -Uninstall
+    if ($r.Code -ne 2 -or [IO.File]::ReadAllText($foreign) -ne 'external-hkmp') {
+        throw "FAIL I-21: a remaining unowned DLL must be preserved and reported."
+    }
+    Write-Host "PASS: Windows I-21 partial uninstall retries finish, preserve config and refuse foreign DLLs"
 
     # CASE 7: I-17 adopt-old (1.5.78.11833 .vanilla.bak on 1.5.12620 game) MUST NOT be adopted or restored!
     $c7 = New-GameCopy 'adoptold'
@@ -279,6 +316,60 @@ try {
         throw "FAIL I-05: locked mod returned rc=$($r.Code)!"
     }
     Write-Host "PASS: Windows I-05 locked mod file preserves manifest and exits 2"
+
+    # CASE 11: A repair must never promote a truncated or replaced API file to the original backup.
+    $c11 = New-GameCopy 'repair-corrupt'
+    $sib11 = Join-Path $c11.Managed 'Mono.Cecil.dll'
+    $bak11 = Join-Path $c11.Managed 'EasyHKMP-backups\Mono.Cecil.dll.vanilla.bak'
+    $mf11 = Join-Path $c11.Managed 'EasyHKMP-install-manifest.tsv'
+    $van11 = Get-Sha $sib11
+    $api11 = Get-Sha (Join-Path $apiStage 'Mono.Cecil.dll')
+    $r = Run-Inst $c11; if ($r.Code -ne 0) { throw "CASE11 install failed" }
+    $originalRow = Get-Content $mf11 | Where-Object { $_ -like "SIBLING`tMono.Cecil.dll`t*" }
+    if (-not $originalRow -or ($originalRow -split "`t")[2] -ne $van11) { throw "CASE11 invalid baseline" }
+    $originalManifest = Get-Sha $mf11
+    [IO.File]::WriteAllBytes($sib11, [byte[]]@())
+    New-Item -ItemType Directory -Path "$mf11.tmp" | Out-Null
+    $r = Run-Inst $c11
+    if ($r.Code -ne 1 -or (Get-Sha $bak11) -ne $van11 -or (Get-Sha $mf11) -ne $originalManifest -or
+        (Get-Item $sib11).Length -ne 0) {
+        throw "FAIL I-13: failed repair did not preserve current file, original backup and manifest."
+    }
+    Remove-Item -LiteralPath "$mf11.tmp"
+    $r = Run-Inst $c11
+    if ($r.Code -ne 0 -or (Get-Sha $bak11) -ne $van11 -or (Get-Sha $sib11) -ne $api11 -or
+        $originalRow -notin (Get-Content $mf11)) {
+        throw "FAIL I-13 zero-byte repair: rc=$($r.Code) $($r.Out)"
+    }
+    [IO.File]::WriteAllText($sib11, 'external-content')
+    $externalSha = Get-Sha $sib11
+    $r = Run-Inst $c11
+    $conflict = Join-Path $c11.Managed 'EasyHKMP-backups\Mono.Cecil.dll.conflict'
+    if ($r.Code -ne 0 -or (Get-Sha $conflict) -ne $externalSha -or (Get-Sha $sib11) -ne $api11 -or
+        (Get-Sha $bak11) -ne $van11 -or $originalRow -notin (Get-Content $mf11)) {
+        throw "FAIL I-13 external repair: rc=$($r.Code) $($r.Out)"
+    }
+    $r = Run-Inst $c11 -Uninstall
+    if ($r.Code -ne 0 -or (Get-Sha $sib11) -ne $van11 -or (Get-Sha $conflict) -ne $externalSha) {
+        throw "FAIL I-13 repair/uninstall: original or external content lost."
+    }
+    Write-Host "PASS: Windows I-13 repair rollback, original backup, BEFORE hash and external conflicts"
+
+    # CASE 12: One identical pre-installed DLL has no row even when the other API files are tracked.
+    $c12 = New-GameCopy 'repair-untracked'
+    $sib12 = Join-Path $c12.Managed 'Mono.Cecil.dll'
+    Copy-Item -LiteralPath (Join-Path $apiStage 'Mono.Cecil.dll') -Destination $sib12 -Force
+    $r = Run-Inst $c12; if ($r.Code -ne 0) { throw "CASE12 install failed" }
+    $rows12 = Get-Content (Join-Path $c12.Managed 'EasyHKMP-install-manifest.tsv')
+    if (($rows12 -like "*`tMono.Cecil.dll`t*") -or -not ($rows12 -like "API_ADDED`t*")) {
+        throw "FAIL I-18: expected mixed tracked and untracked API dependencies."
+    }
+    Remove-Item -LiteralPath $sib12
+    $r = Run-Inst $c12
+    if ($r.Code -ne 0 -or (Get-Sha $sib12) -ne $api11) {
+        throw "FAIL I-18: untracked core dependency was not repaired."
+    }
+    Write-Host "PASS: Windows I-18 repair verifies untracked core DLLs alongside tracked API rows"
 
     Write-Host "`nALL WINDOWS INSTALLER TORTURE TESTS PASSED!" -ForegroundColor Green
 } finally {
