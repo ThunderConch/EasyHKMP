@@ -12,11 +12,10 @@ namespace EasyHKMP.HybridCoop.Exploration
         private const string CheckoutState = "Deduct Geo and set PD";
         private const string GateState = "HybridCoop Shop Reservation";
         private const float BuyWaitSeconds = 4f;
-        private const float ReserveSeconds = 8f;
 
         private readonly IHybridTransport _transport;
         private readonly ItemFlagSyncManager _itemSync;
-        private readonly Dictionary<string, Reservation> _hostReservations = new(StringComparer.Ordinal);
+        private readonly ShopReservationBook _hostReservations = new();
         private readonly HashSet<string> _completedPurchases = new(StringComparer.Ordinal);
         private Purchase _pending;
         private string _committingFlag;
@@ -116,20 +115,10 @@ namespace EasyHKMP.HybridCoop.Exploration
         {
             if (IsSold(key))
                 return false;
-            if (_hostReservations.TryGetValue(key, out var existing) && existing.Expires > Time.unscaledTime)
-                return existing.Owner == owner && existing.RequestId == request;
-
-            _hostReservations[key] = new Reservation(owner, request, Time.unscaledTime + ReserveSeconds);
-            return true;
-        }
-
-        private bool Release(string key, ushort owner, int request)
-        {
-            if (!_hostReservations.TryGetValue(key, out var reservation)
-                || reservation.Owner != owner || reservation.RequestId != request)
-                return false;
-            _hostReservations.Remove(key);
-            return true;
+            bool granted = _hostReservations.TryReserve(key, owner, request, Time.unscaledTime, out var query);
+            if (query.Request > 0 && query.Owner == _transport.PartnerPlayerId)
+                _itemSync.SendFlag(SyncPayloadKind.ShopPurchaseConfirm, key, query.Request);
+            return granted;
         }
 
         private void HandleShopPacket(SyncPayloadKind kind, string key, ushort sender, int request)
@@ -147,14 +136,14 @@ namespace EasyHKMP.HybridCoop.Exploration
                         if (!granted && IsSold(key))
                             _itemSync.SendFlag(SyncPayloadKind.ShopPurchaseCompleted, key, request);
                         break;
-                    case SyncPayloadKind.ShopPurchaseCommit when Release(key, sender, request):
+                    case SyncPayloadKind.ShopPurchaseCommit when _hostReservations.Release(key, sender, request):
                         _completedPurchases.Add(key);
                         _itemSync.ApplyShopPurchase(key, true);
                         _itemSync.SendFlag(SyncPayloadKind.ShopPurchaseCompleted, key, request);
                         MarkSoldInOpenShop(key);
                         break;
                     case SyncPayloadKind.ShopPurchaseAbort:
-                        Release(key, sender, request);
+                        _hostReservations.Release(key, sender, request);
                         break;
                 }
                 return;
@@ -172,6 +161,13 @@ namespace EasyHKMP.HybridCoop.Exploration
                     pending.Decision = PurchaseDecision.Granted;
                 else if (kind == SyncPayloadKind.ShopPurchaseReject)
                     pending.Decision = PurchaseDecision.Denied;
+            }
+            else if (kind == SyncPayloadKind.ShopPurchaseConfirm)
+            {
+                // A replay after checkout or cancellation asks for our final decision.
+                // Never enter checkout a second time for an old request.
+                _itemSync.SendFlag(IsSold(key) ? SyncPayloadKind.ShopPurchaseCommit
+                    : SyncPayloadKind.ShopPurchaseAbort, key, request);
             }
         }
 
@@ -192,7 +188,7 @@ namespace EasyHKMP.HybridCoop.Exploration
             if (_transport.IsHost)
             {
                 _completedPurchases.Add(purchase.Key);
-                Release(purchase.Key, _transport.LocalPlayerId, purchase.RequestId);
+                _hostReservations.Release(purchase.Key, _transport.LocalPlayerId, purchase.RequestId);
                 _itemSync.SendFlag(SyncPayloadKind.ShopPurchaseCompleted, purchase.Key, purchase.RequestId);
             }
             else
@@ -207,7 +203,7 @@ namespace EasyHKMP.HybridCoop.Exploration
                 _pending = null;
 
             if (_transport.IsHost)
-                Release(purchase.Key, _transport.LocalPlayerId, purchase.RequestId);
+                _hostReservations.Release(purchase.Key, _transport.LocalPlayerId, purchase.RequestId);
             else if (_transport.IsConnected)
                 _itemSync.SendFlag(SyncPayloadKind.ShopPurchaseAbort, purchase.Key, purchase.RequestId);
         }
@@ -256,20 +252,6 @@ namespace EasyHKMP.HybridCoop.Exploration
             public PurchaseDecision Decision;
         }
 
-        private sealed class Reservation
-        {
-            public readonly ushort Owner;
-            public readonly int RequestId;
-            public readonly float Expires;
-
-            public Reservation(ushort owner, int requestId, float expires)
-            {
-                Owner = owner;
-                RequestId = requestId;
-                Expires = expires;
-            }
-        }
-
         private sealed class CheckoutGate : FsmStateAction
         {
             public ShopSyncHooks Owner;
@@ -298,7 +280,8 @@ namespace EasyHKMP.HybridCoop.Exploration
 
                 // Stock and Geo are unchanged while the reservation is pending.
                 int cost = Fsm.Variables.FindFsmInt("Cost")?.Value ?? -1;
-                if (_purchase.Decision == PurchaseDecision.Granted && Owner._transport.IsConnected
+                if (_purchase.Decision == PurchaseDecision.Granted && Time.unscaledTime < _purchase.Expires
+                    && Owner._transport.IsConnected
                     && !Owner.IsSold(_purchase.Key) && PlayerData.instance != null && cost >= 0
                     && PlayerData.instance.geo >= cost)
                 {

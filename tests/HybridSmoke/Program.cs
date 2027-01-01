@@ -1066,6 +1066,11 @@ EntryRegression.Run(Check);
 SeriesRegression.Run(Check);
 BossRegression.Run(Check);
 PrepRegression.Run(Check);
+EntrySafetyRegression.Run(Check);
+PromptRegression.Run(Check);
+ShadeRecoveryRegression.Run(Check);
+SummonRegression.Run(Check);
+BossTimingRegression.Run(Check);
 static void Check(bool condition, string name) {
     if (!condition) throw new Exception(name);
     Console.WriteLine("PASS: " + name);

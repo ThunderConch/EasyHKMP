@@ -26,6 +26,10 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 $AppId = '367520'
+# I-23: only package.py's distribution files may become MOD_FILE rows, even on a reused extraction.
+$RequiredModFiles = @('HKMP.dll', 'BouncyCastle.Cryptography.dll')
+$ModPayloadNames = $RequiredModFiles + @('LICENSE.txt', 'FORK_CHANGES.md', 'BouncyCastle-LICENSE.md')
+$CoreApiFiles = @('MMHOOK_Assembly-CSharp.dll', 'Mono.Cecil.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.dll')
 # The versions of the game that the mod works with. The newest one is what Steam installs by itself.
 $Versions = @(
     @{
@@ -208,6 +212,16 @@ function Get-NormalPath([string] $Path) { [IO.Path]::GetFullPath(($Path -replace
 
 function Get-AssemblyName([string] $Path) { try { [Reflection.AssemblyName]::GetAssemblyName($Path).Name } catch { } }
 
+# I-26: hybrid16/17 replaced TeamCherry.Localization.dll without recording it, so only its contents tell that it is the API's copy.
+function Test-IsApiLocalizationDll([string] $Path) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    try {
+        return [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($Path)).IndexOf('MonoMod', [StringComparison]::Ordinal) -ge 0
+    } catch {
+        return $false
+    }
+}
+
 function Test-IsModdedGameDll([string] $GameDll) {
     if (-not (Test-Path -LiteralPath $GameDll)) { return $false }
     try {
@@ -315,8 +329,13 @@ function Test-ApiInstallComplete([string] $Managed, [hashtable] $ManifestRows, $
         if ((Get-Sha256 $f).ToLowerInvariant() -ne $row.AfterSha) { return $false }
     }
     # Identical pre-existing dependencies deliberately have no ownership row.
-    foreach ($core in @('MMHOOK_Assembly-CSharp.dll', 'Mono.Cecil.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.dll')) {
-        if (-not (Test-IsValidPeDll (Join-Path $Managed $core))) { return $false }
+    foreach ($core in $CoreApiFiles) {
+        $corePath = Join-Path $Managed $core
+        if (-not (Test-IsValidPeDll $corePath)) { return $false }
+        # I-28: unowned files have no stored hash. A PE header can survive truncation.
+        if (-not $ManifestRows.ContainsKey("SIBLING|$core") -and
+            -not $ManifestRows.ContainsKey("API_ADDED|$core") -and
+            -not (Get-AssemblyName $corePath)) { return $false }
     }
     return $true
 }
@@ -515,7 +534,7 @@ function Move-OtherHkmp([string] $Mods) {
 # Lumafly replaces the mods it installed from its list with their newest version when "Update all" is clicked or an add-on is
 # installed. If it has HKMP written down as one of those, it is written down as another version of HKMP instead: Lumafly's own
 # way of keeping such a version, which it then only replaces when the player clicks Update, Reset or Reinstall on HKMP.
-function Register-WithLumafly([string] $Managed, [string] $Backup) {
+function Register-WithLumafly([string] $Managed, [string] $Backup, [hashtable] $ManifestRows) {
     $list = Join-Path $LumaflyPath 'InstalledMods.json'
     $settings = Join-Path $LumaflyPath 'HKInstallerSettings.json'
     $read = { param($Path) Get-Content -LiteralPath $Path -Raw -Encoding UTF8 | ConvertFrom-Json }
@@ -538,6 +557,7 @@ function Register-WithLumafly([string] $Managed, [string] $Backup) {
         }
 
         Write-Step 'Telling Lumafly to keep Easy HKMP'
+        $originalHash = Get-Sha256 $list
         $mods = & $read $list
         New-Item -ItemType Directory -Path $Backup -Force | Out-Null
         Copy-Item -LiteralPath $list -Destination (Join-Path $Backup 'Lumafly InstalledMods.json')
@@ -550,15 +570,36 @@ function Register-WithLumafly([string] $Managed, [string] $Backup) {
         $entry = [pscustomobject] [ordered] @{ Installed = $true; ModlinksMod = $true; Enabled = $true; Pinned = $pinned }
         $mods.NotInModlinksMods | Add-Member -NotePropertyName HKMP -NotePropertyValue $entry -Force
 
-        [IO.File]::WriteAllText("$list.new", ($mods | ConvertTo-Json -Depth 20), (New-Object Text.UTF8Encoding $false))
-        Move-Item -LiteralPath "$list.new" -Destination $list -Force
-        Write-Host 'Done. Lumafly now lists HKMP as a custom version and leaves it alone when updating other mods.'
-        Write-Host "Its old list is in: $Backup"
-        return (Get-LumaflyEntrySignature $entry)
+        $updated = $mods | ConvertTo-Json -Depth 20
+        $sig = Get-LumaflyEntrySignature $entry
     } catch {
         Write-Host "Could not read or change Lumafly's list of mods. If you use Lumafly, don't click Update on HKMP there."
-        return $null
+        return
     }
+
+    # I-27: record ownership before publishing the new entry. If the manifest is
+    # unwritable, the original list stays intact and the next install can retry.
+    $staged = "$list.easyhkmp-$([guid]::NewGuid()).tmp"
+    $pending = $ManifestRows.Clone()
+    $pending['LUMAFLY|InstalledMods.json'] = [pscustomobject]@{
+        Kind = 'LUMAFLY'; RelPath = 'InstalledMods.json'; BeforeSha = '1'; AfterSha = (Get-NormalPath $Managed).ToLowerInvariant(); BackupRel = $sig
+    }
+    try {
+        [IO.File]::WriteAllText($staged, $updated, (New-Object Text.UTF8Encoding $false))
+        Write-InstallManifest $Managed $pending
+        try {
+            if ((Get-Sha256 $list) -ne $originalHash) { throw 'Lumafly settings changed during registration. Please retry.' }
+            [IO.File]::Replace($staged, $list, "$staged.previous")
+        } catch {
+            Write-InstallManifest $Managed $ManifestRows
+            throw
+        }
+    } finally {
+        Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue
+    }
+    Remove-Item -LiteralPath "$staged.previous" -Force -ErrorAction SilentlyContinue
+    Write-Host 'Done. Lumafly now lists HKMP as a custom version and leaves it alone when updating other mods.'
+    Write-Host "Its old list is in: $Backup"
 }
 
 function Install-Everything {
@@ -652,20 +693,19 @@ function Install-Everything {
     }
     Write-Host "Version: $($version.Game)"
     $source = Join-Path $PSScriptRoot $version.Folder
-    $requiredModFiles = @('HKMP.dll', 'BouncyCastle.Cryptography.dll')
     if (-not (Test-Path -LiteralPath (Join-Path $source 'HKMP.dll'))) {
         if ($version.Game -ne '1.5.12620' -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'HKMP-1.5.12620\HKMP.dll'))) {
             throw "이 설치 파일은 최신 할로우 나이트(1.5.12620)용입니다. 스팀에서 할로우 나이트 베타를 '없음(최신 1.5.12620)'으로 변경한 뒤 다시 실행해 주세요.`nThis installer is for Hollow Knight 1.5.12620. In Steam, set Hollow Knight Betas to 'None' (latest 1.5.12620) and run again."
         }
         throw "Mod files for Hollow Knight $($version.Game) were not found in: $source"
     }
-    foreach ($req in $requiredModFiles) {
+    foreach ($req in $RequiredModFiles) {
         $reqPath = Join-Path $source $req
         if (-not (Test-IsValidPeDll $reqPath)) {
             throw "Required mod file '$req' is missing, empty, or invalid in: $source"
         }
     }
-    Assert-PayloadChecksums $version.Folder $source $requiredModFiles
+    Assert-PayloadChecksums $version.Folder $source $RequiredModFiles
 
     $exeName = (Split-Path $data -Leaf) -replace '_Data$', ''
     $exe = Join-Path $GamePath "$exeName.exe"
@@ -841,6 +881,18 @@ function Install-Everything {
                     $mainBakFull = Join-Path $managed ($mainBakRel -replace '/', '\')
                     $mainBeforeSha = Backup-OwnedFile $gameDll $mainBakFull
                     $txNewBackups.Add($mainBakFull)
+                } else {
+                    # I-24: the transaction directory disappears after success. Keep an independent
+                    # copy when a different modding tool has replaced the main assembly.
+                    $mainSnap = $txSnapshots[$gameDll.ToLowerInvariant()]
+                    $priorMain = $manifestRows['MAIN|Assembly-CSharp.dll']
+                    if ($mainSnap -and $mainSnap.Sha -notin @($version.ApiGameHash, $priorMain.AfterSha)) {
+                        $conflictRel = New-BackupRelativePath $managed 'Assembly-CSharp.dll' 'conflict'
+                        $conflictFull = Join-Path $managed ($conflictRel -replace '/', '\')
+                        [void](Backup-OwnedFile $mainSnap.Snap $conflictFull)
+                        $txNewBackups.Add($conflictFull)
+                        Write-Host "Kept an external copy of Assembly-CSharp.dll at $conflictFull"
+                    }
                 }
 
                 $pendingRows = @{}
@@ -854,6 +906,12 @@ function Install-Everything {
                         $addKey = "API_ADDED|$($apiFile.Name)"
                         $snap = $txSnapshots[$dest.ToLowerInvariant()]
                         $prior = if ($pendingRows.ContainsKey($sibKey)) { $pendingRows[$sibKey] } else { $pendingRows[$addKey] }
+                        # I-28: don't promote a broken, previously identical DLL to a vanilla
+                        # backup. Leave the repaired file unowned and keep the damaged copy separately.
+                        $damagedUnowned = -not $prior -and $snap -and $snap.Sha -ne $apiSha -and
+                            $apiFile.Name -in $CoreApiFiles -and $manifestRows.ContainsKey('MOD_FILE|Mods/HKMP/HKMP.dll') -and
+                            $manifestRows['MAIN|Assembly-CSharp.dll'].AfterSha -eq $version.ApiGameHash -and
+                            -not (Get-AssemblyName $dest)
                         if ($prior -and $prior.Kind -eq 'SIBLING') {
                             # A repair owns only the new API bytes. Its source is never a new vanilla baseline.
                             if (-not $prior.BackupRel -or $prior.BackupRel.Contains('..') -or [IO.Path]::IsPathRooted($prior.BackupRel)) {
@@ -868,14 +926,14 @@ function Install-Everything {
                             $pendingRows[$sibKey] = [pscustomobject]@{ Kind = 'SIBLING'; RelPath = $apiFile.Name; BeforeSha = $prior.BeforeSha; AfterSha = $apiSha; BackupRel = $prior.BackupRel }
                         } elseif ($prior -or -not $snap) {
                             $pendingRows[$addKey] = [pscustomobject]@{ Kind = 'API_ADDED'; RelPath = $apiFile.Name; BeforeSha = '-'; AfterSha = $apiSha; BackupRel = '-' }
-                        } elseif ($snap.Sha -ne $apiSha) {
+                        } elseif (-not $damagedUnowned -and $snap.Sha -ne $apiSha) {
                             $sibBakRel = New-BackupRelativePath $managed $apiFile.Name
                             $sibBakFull = Join-Path $managed ($sibBakRel -replace '/', '\')
                             $sibBakSha = Backup-OwnedFile $snap.Snap $sibBakFull
                             $txNewBackups.Add($sibBakFull)
                             $pendingRows[$sibKey] = [pscustomobject]@{ Kind = 'SIBLING'; RelPath = $apiFile.Name; BeforeSha = $sibBakSha; AfterSha = $apiSha; BackupRel = $sibBakRel }
                         }
-                        if ($prior -and $snap -and $snap.Sha -notin @($apiSha, $prior.BeforeSha, $prior.AfterSha) -and
+                        if (($prior -or $damagedUnowned) -and $snap -and $snap.Sha -notin @($apiSha, $prior.BeforeSha, $prior.AfterSha) -and
                             (Get-Item -LiteralPath $snap.Snap).Length -gt 0) {
                             $conflictRel = New-BackupRelativePath $managed $apiFile.Name 'conflict'
                             $conflictFull = Join-Path $managed $conflictRel
@@ -959,7 +1017,7 @@ function Install-Everything {
             New-Item -ItemType Directory -Path $target -Force | Out-Null
             $txAddedDirs.Add($target)
         }
-        $sourceFiles = @(Get-ChildItem -LiteralPath $source -File)
+        $sourceFiles = @(Get-ChildItem -LiteralPath $source -File | Where-Object { $_.Name -in $ModPayloadNames })
         foreach ($file in $sourceFiles) {
             & $txRecordTarget (Join-Path $target $file.Name)
         }
@@ -986,13 +1044,7 @@ function Install-Everything {
     }
 
     Move-OtherHkmp (Join-Path $managed 'Mods')
-    $lumaflySig = Register-WithLumafly $managed $backup
-    if ($lumaflySig) {
-        $manifestRows['LUMAFLY|InstalledMods.json'] = [pscustomobject]@{
-            Kind = 'LUMAFLY'; RelPath = 'InstalledMods.json'; BeforeSha = '1'; AfterSha = (Get-NormalPath $managed).ToLowerInvariant(); BackupRel = $lumaflySig
-        }
-        Write-InstallManifest $managed $manifestRows
-    }
+    Register-WithLumafly $managed $backup $manifestRows
 
     $from = if ($isStore) { ' from the Xbox app' } elseif ($manifest -or -not $isChosen) { ' from Steam' }
     Write-Host "`nDone! Start Hollow Knight$from and choose: Multiplayer > Host a game > HybridCoop with Steam friends (or Start Multiplayer on Shade-only builds) > both choose a Co-op profile > Host clicks Start co-op." -ForegroundColor Green
@@ -1225,6 +1277,14 @@ function Uninstall-Everything {
         }
     }
 
+    if ($restoredVanilla -and (Test-IsApiLocalizationDll (Join-Path $managed 'TeamCherry.Localization.dll'))) {
+        $partial = $true
+        Write-Host 'TeamCherry.Localization.dll과 일부 API 파일은 아직 Modding API 버전입니다(이전 버전 설치기가 순정 백업을 만들지 않음).' -ForegroundColor Yellow
+        Write-Host 'TeamCherry.Localization.dll and some API files are still the Modding API version (an older installer kept no vanilla backup).' -ForegroundColor Yellow
+        Write-Host 'Steam > 할로우 나이트 속성 > 설치된 파일 > "게임 파일 무결성 검사"를 실행하면 순정 파일로 돌아옵니다.' -ForegroundColor Yellow
+        Write-Host 'Run Steam > Hollow Knight > Properties > Installed Files > "Verify integrity of game files" to get the vanilla file back.' -ForegroundColor Yellow
+    }
+
     $modsRoot = Join-Path $managed 'Mods'
     if (Test-Path -LiteralPath $modsRoot) {
         $otherMods = @(Get-ChildItem -LiteralPath $modsRoot -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin 'HKMP', 'Disabled' })
@@ -1242,6 +1302,11 @@ function Uninstall-Everything {
             $rel = $row.RelPath -replace '/', '\'
             if (-not $rel.StartsWith('Mods\HKMP\', [StringComparison]::OrdinalIgnoreCase) -or $rel.Contains('..')) { continue }
             $modKey = "MOD_FILE|$($row.RelPath)"
+            # Older installers may have accidentally claimed user settings from a reused ZIP.
+            if ($rel.Substring('Mods\HKMP\'.Length) -notin $ModPayloadNames) {
+                $remainingRows.Remove($modKey)
+                continue
+            }
             $full = Join-Path $managed $rel
             if (-not (Test-Path -LiteralPath $full -PathType Leaf)) {
                 $remainingRows.Remove($modKey)
@@ -1293,15 +1358,16 @@ function Uninstall-Everything {
                 Write-Host "Removed verified EasyHKMP files; preserved $($left.Count) user/custom or locked file(s) in $hkmpDir." -ForegroundColor Yellow
             }
         }
-    } elseif (Test-Path -LiteralPath $hkmpDir) {
-        # A previous uninstall may have finished MOD_FILE before another row could be restored.
+    }
+    # I-25: apply the same residual DLL check on the first removal and every retry.
+    if (Test-Path -LiteralPath $hkmpDir) {
         if (@(Get-ChildItem -LiteralPath $hkmpDir -File -Filter '*.dll' -Force).Count -gt 0) {
             $partial = $true
-            Write-Host "No ownership record for the remaining DLLs in $hkmpDir. Preserved existing files." -ForegroundColor Yellow
-        } else {
+            Write-Host "Preserved remaining untracked, changed or locked DLLs in $hkmpDir." -ForegroundColor Yellow
+        } elseif ($ownedModRows.Count -eq 0) {
             Write-Host "No mod DLLs remain. Preserved user files in $hkmpDir."
         }
-    } else {
+    } elseif ($ownedModRows.Count -eq 0) {
         Write-Host 'Mods\HKMP was already absent.'
     }
 

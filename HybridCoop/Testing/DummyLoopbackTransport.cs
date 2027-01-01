@@ -161,6 +161,7 @@ namespace EasyHKMP.HybridCoop.Testing
     {
         private DummyLoopbackTransport _localTransport;
         private DummyLoopbackTransport _peerTransport;
+        private uint _debugHitSequence;
 
         public static LoopbackDebugHarness Attach(DummyLoopbackTransport local, DummyLoopbackTransport peer)
         {
@@ -188,6 +189,7 @@ namespace EasyHKMP.HybridCoop.Testing
                 {
                     TargetPlayerId = _localTransport.LocalPlayerId,
                     EventType = ReviveEventType.ReviveHit,
+                    HitSeq = ++_debugHitSequence,
                     Episode = controller.LocalDownEpisode,
                     Scene = UnitySceneManager.GetActiveScene().name
                 };

@@ -66,6 +66,8 @@ namespace EasyHKMP.HybridCoop.Core
             Config = config;
             CoopInput.UseTapReleaseForCarryKey = true;
             CoopInput.TextInputActiveProvider = IsUiTextInputOrPaused;
+            CoopInput.SummonPromptActiveProvider = () =>
+                BossSummonUI?.IsVisible == true || BossSummon?.HasOutgoingOffer == true;
             CoopInput.ExclusivePromptActiveProvider = () =>
                 NpcVoteUI?.IsVisible == true || NpcVote?.HasActiveVote == true || TrialOfRivals?.HasPendingEntry == true;
             On.HeroController.CanQuickMap += OnCanQuickMap;
@@ -153,6 +155,7 @@ namespace EasyHKMP.HybridCoop.Core
             On.HeroController.CanQuickMap -= OnCanQuickMap;
             CoopInput.TextInputActiveProvider = null;
             CoopInput.ExclusivePromptActiveProvider = null;
+            CoopInput.SummonPromptActiveProvider = null;
             if (Transport != null)
                 Transport.OnPartnerDisconnected -= OnPartnerDisconnected;
 

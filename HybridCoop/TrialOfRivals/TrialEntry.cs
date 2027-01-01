@@ -10,7 +10,8 @@ internal sealed class TrialEntry {
 
     internal uint InviteId { get; private set; }
     internal bool Incoming { get; private set; }
-    internal bool Outgoing => InviteId != 0 && !Incoming;
+    internal bool AwaitingConfirmation { get; private set; }
+    internal bool Outgoing => InviteId != 0 && !Incoming && !AwaitingConfirmation;
     internal float ExpiresAt { get; private set; }
 
     internal bool Pending(float now) => now < _launchUntil || (InviteId != 0 && now < ExpiresAt);
@@ -35,6 +36,7 @@ internal sealed class TrialEntry {
     internal void Open(uint id, bool incoming, bool fromLobby, float now) {
         InviteId = id;
         Incoming = incoming;
+        AwaitingConfirmation = false;
         ExpiresAt = now + Timeout;
         _inputArmed = false;
         _fromLobby = fromLobby;
@@ -44,6 +46,23 @@ internal sealed class TrialEntry {
     internal bool TakeOutgoing(uint id, float now) {
         if (!Outgoing || id != InviteId || now >= ExpiresAt) return false;
         Clear(); // Consume even if the requester's scene transition subsequently fails.
+        return true;
+    }
+
+    // The receiver's 15 seconds start later than the sender's. Acceptance is
+    // only a request until the original sender confirms this exact invitation.
+    internal bool BeginAcceptance(float now) {
+        if (!Incoming || now >= ExpiresAt) return false;
+        Incoming = false;
+        AwaitingConfirmation = true;
+        ExpiresAt = now + Timeout;
+        _launchUntil = 0f;
+        return true;
+    }
+
+    internal bool TakeConfirmation(uint id, float now) {
+        if (!AwaitingConfirmation || !MatchesSession(id, InviteId) || now >= ExpiresAt) return false;
+        Clear();
         return true;
     }
 
@@ -59,11 +78,38 @@ internal sealed class TrialEntry {
 
     internal void Clear() {
         InviteId = 0;
-        Incoming = false;
+        Incoming = AwaitingConfirmation = false;
         _launchUntil = ExpiresAt = 0f;
         _waitForHost = _fromLobby = _inputArmed = false;
     }
 
     internal static bool MatchesSession(uint inviteId, uint sessionId) =>
         inviteId != 0 && inviteId == sessionId;
+}
+
+// The slot number can be reused for a different PlayerData after a profile switch.
+internal enum TrialRestoreTarget { Wait, Same, Replaced }
+
+internal static class TrialProfileIdentity {
+    internal static TrialRestoreTarget Check(object captured, int savedSlot, object current, int currentSlot) {
+        if (current == null || currentSlot <= 0) return TrialRestoreTarget.Wait;
+        return ReferenceEquals(captured, current) && savedSlot == currentSlot
+            ? TrialRestoreTarget.Same : TrialRestoreTarget.Replaced;
+    }
+}
+
+internal sealed class TrialUnlockState {
+    private bool _persisted;
+    internal bool Unlocked { get; private set; }
+
+    internal TrialUnlockState(bool persisted) {
+        Unlocked = _persisted = persisted;
+    }
+
+    internal void Visit(System.Action writeFlag) {
+        Unlocked = true;
+        if (_persisted) return;
+        writeFlag();
+        _persisted = true;
+    }
 }

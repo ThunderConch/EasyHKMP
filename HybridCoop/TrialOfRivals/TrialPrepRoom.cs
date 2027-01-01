@@ -135,7 +135,7 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
         NativeFx.SpawnVoidBurst(arenaCenterFloor, 1.15f, 0.8f);
         NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.42f, 0.82f);
 
-        if (seriesState != null && seriesState.PendingAwardAnimation && seriesState.WinsTarget > 0) {
+        if (seriesState?.CanPlayAward == true) {
             room.StartSeriesAwardAnimation();
         }
         return room;
@@ -188,13 +188,13 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
             NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.48f, 1.72f);
             NativeFx.PlayBeaconChime(false);
         }
-        if (_series == null || !_series.IsSeriesComplete) {
+        if (_series == null || !_series.CanShowChampion) {
             ClearChampionHalo();
         }
-        if (_awardAnimating && (_series == null || _series.WinsTarget == 0 || !_series.PendingAwardAnimation)) {
+        if (_awardAnimating && (_series?.CanPlayAward != true)) {
             StopAwardAnimation();
         }
-        if (_series != null && _series.PendingAwardAnimation && _series.WinsTarget > 0 && !_awardAnimating) {
+        if (_series?.CanPlayAward == true && !_awardAnimating) {
             StartSeriesAwardAnimation();
         }
         RefreshAllTargets();
@@ -424,7 +424,7 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
 
     private void StartSeriesAwardAnimation() {
         StopAwardAnimation();
-        if (_series == null || _series.WinsTarget == 0 || !_series.HasLastWinner) return;
+        if (_series?.CanPlayAward != true) return;
         _awardAnimating = true;
         _awardWinnerIsHost = _series.LastWinnerIsHost;
         _awardCoroutine = StartCoroutine(PlaySeriesAwardRoutine(_awardWinnerIsHost));
@@ -447,13 +447,13 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
     private IEnumerator PlaySeriesAwardRoutine(bool hostWon) {
         // Wait for prep room to finish rising into view so the pillar sockets are at final height.
         while (!_sinking && _riseElapsed < RiseDuration) {
-            if (_series == null || _series.WinsTarget == 0 || !_series.PendingAwardAnimation) {
+            if (_series?.CanPlayAward != true) {
                 StopAwardAnimation();
                 yield break;
             }
             yield return null;
         }
-        if (_sinking || _series == null || _series.WinsTarget == 0 || !_series.PendingAwardAnimation) {
+        if (_sinking || _series?.CanPlayAward != true) {
             StopAwardAnimation();
             yield break;
         }
@@ -477,7 +477,7 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
         const float flightDuration = 0.56f;
         float t = 0f;
         while (t < flightDuration) {
-            if (_sinking || _series == null || _series.WinsTarget == 0 || !_series.PendingAwardAnimation) {
+            if (_sinking || _series?.CanPlayAward != true) {
                 StopAwardAnimation();
                 yield break;
             }
@@ -503,7 +503,7 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
         NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.70f, 1.15f);
         NativeFx.PlaySfx(NativeFx.TryGetNailArtChimeClip(), 0.34f, 1.22f);
 
-        if (_series.IsSeriesComplete) {
+        if (_series.CanShowChampion) {
             // Set Champion celebration: Soul pillar eruption + Colosseum crowd cheer + Champion Crown Halo!
             NativeFx.SpawnFocusBurst(socketWorld + Vector3.up * 1.1f, 2.0f, 1.5f);
             _onChampionCheer?.Invoke();
@@ -512,7 +512,7 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
     }
 
     private void UpdateChampionHalo(float now) {
-        if (_series == null || !_series.IsSeriesComplete || _awardAnimating || _sinking) {
+        if (_series == null || !_series.CanShowChampion || _awardAnimating || _sinking) {
             ClearChampionHalo();
             return;
         }
@@ -708,13 +708,13 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
 
         // 0c) Left (Host) & Right (Guest) Series Victory Pillars + Champion Halo
         byte winsTarget = _series != null ? _series.WinsTarget : _config.WinsTarget;
-        int hostLit = _series != null ? _series.HostWins : 0;
-        int guestLit = _series != null ? _series.GuestWins : 0;
+        int hostLit = _series?.VisibleWins(host: true) ?? 0;
+        int guestLit = _series?.VisibleWins(host: false) ?? 0;
         if (_awardAnimating) {
             if (_awardWinnerIsHost) hostLit = Max(0, hostLit - 1);
             else guestLit = Max(0, guestLit - 1);
         }
-        bool seriesComplete = _series != null && _series.IsSeriesComplete && !_awardAnimating;
+        bool seriesComplete = _series != null && _series.CanShowChampion && !_awardAnimating;
         bool hostMp = _series != null && winsTarget > 0 && !seriesComplete && hostLit == winsTarget - 1;
         bool guestMp = _series != null && winsTarget > 0 && !seriesComplete && guestLit == winsTarget - 1;
         _hostPillarFlare?.DrawVictoryPillar(Vector3.zero, now, winsTarget, hostLit,

@@ -42,16 +42,50 @@ internal static class PrepRegression {
         check(guest.GuestTryAckProposal(id, 1, 1, 3, 1, 3, true, 30.1f) &&
               host.HostTryCommitOnAck(id, 1, 1, 1, 3, true, true, out _, 30.2f) &&
               guest.GuestTryCommit(id, 1, 30.3f) && !host.HostTryActivate(id - 1, 1, 30.4f) &&
-              host.HostTryActivate(id, 1, 30.4f) && !guest.PeerCountdownDone &&
-              guest.FinishPeerCountdown(id) && guest.GuestTryActivate(id, 1) &&
+              host.HostTryActivate(id, 1, 30.4f) && !guest.Countdown.CanFight(30.4f) &&
+              guest.GuestTryActivate(id, 1) &&
               !guest.GuestTryActivate(id, 1) && !host.IsHostProposalPending && !guest.GuestInputLocked,
             "PR-01: matching receipt and activation start exactly once after retry");
 
-        check(!host.FinishPeerCountdown(id - 1) && !host.PeerCountdownDone &&
-              guest.PeerCountdownDone && host.FinishPeerCountdown(id) && host.PeerCountdownDone,
-            "PR-01: activation alone cannot enable PvP until the matching peer countdown ends");
+        var h = host.Countdown;
+        var g = guest.Countdown;
+        h.Begin(id, 100);
+        g.Begin(id, 700);
+        uint sample = h.Probe(id, 100);
+        check(!h.Confirm(id, 100.1f) && !g.Stamp(id - 1, sample, 700.1f) &&
+              g.Stamp(id, sample, 700.05f) && !g.Stamp(id, sample, 700.06f),
+            "PR-01: activation alone, stale proposals and duplicate probes cannot unlock controls");
+        check(!h.Measure(id, sample, 102.1f, out _, out bool retry) && retry,
+            "PR-01: asymmetric two-second delay on a clock sample requires a fresh probe");
+        uint fresh = h.Probe(id, 102.1f);
+        check(g.Stamp(id, fresh, 702.15f) && !h.Measure(id, sample, 102.16f, out _, out _) &&
+              !g.Schedule(id, sample, .1f, 702.17f) && !g.Schedule(id, fresh, float.NaN, 702.17f),
+            "PR-01: a retried probe rejects stale and invalid schedules");
+        bool measured = h.Measure(id, fresh, 102.2f, out float rtt, out _);
+        check(measured && g.Schedule(id, fresh, rtt, 702.25f) &&
+              h.Confirm(id, 104.25f) && !h.CanFight(104.25f) && !g.CanFight(704.25f) &&
+              g.Confirm(id, 704.3f) && !h.CanFight(104.59f) && !g.CanFight(704.59f) &&
+              h.CanFight(104.61f) && g.CanFight(704.61f),
+            "PR-01: delaying one completion by two seconds still opens at the same tick on unrelated clocks");
+        h.Begin(id, 0);
+        g.Begin(id, 0);
+        sample = h.Probe(id, 0);
+        check(g.Stamp(id, sample, .05f) && h.Measure(id, sample, .1f, out rtt, out _) &&
+              g.Schedule(id, sample, rtt, .15f) && h.Confirm(id, .2f) && g.Confirm(id, 2.2f) &&
+              !h.CanFight(2.21f) && !g.CanFight(2.21f) && g.CanFight(2.51f) && h.CanFight(2.51f),
+            "PR-01: delaying the return confirmation also cannot unlock the host early");
+        h.Begin(id, 0);
+        g.Begin(id, 0);
+        sample = h.Probe(id, 0);
+        check(g.Stamp(id, sample, .05f) && h.Measure(id, sample, .1f, out rtt, out _) &&
+              !g.Schedule(id, sample, rtt, 2.51f) && !h.Confirm(id, 2.51f) &&
+              h.Expired(2.51f) && !h.CanFight(2.51f) && g.Expired(12) && !g.CanFight(12),
+            "PR-01: a missed start tick cannot be reactivated by stale schedule or confirmation");
+        h.Begin(id, 0);
+        check(h.Probe(id, 10) == 0 && h.Expired(12) && !h.CanFight(12) && !h.Confirm(id, 12),
+            "PR-01: no usable RTT within the twelve-second window prevents a start");
         guest.Reset(false);
-        check(!guest.PeerCountdownDone && !guest.FinishPeerCountdown(id),
+        check(!g.CanFight(20) && !g.Stamp(id, fresh, 20),
             "PR-01: next prep forgets the prior countdown");
         guest.GuestOnConfigSync(1, false);
         check(guest.LastAckedToggleSeq == 0 && guest.GuestRecordToggle() == 1 && !guest.CanGuestReady,

@@ -459,7 +459,12 @@ internal class SkinPicker {
     /// </summary>
     /// <returns>The text for the player, or null if it can open.</returns>
     private static string GetLastingProblem() {
-        if (EasyHKMP.HybridCoop.Core.HybridCoopManager.Instance?.TrialOfRivals?.IsPrepPhase == true) {
+        // Pause-menu and deferred auto-open requests must obey the mirror's lock too.
+        var trial = EasyHKMP.HybridCoop.Core.HybridCoopManager.Instance?.TrialOfRivals;
+        if (trial?.TrialSkinPickerLocked == true) {
+            return CoopText.Pick("Wait for the next prep room to change skins.", "다음 준비실에서 스킨을 변경할 수 있습니다.");
+        }
+        if (trial?.IsPrepPhase == true) {
             return null;
         }
 

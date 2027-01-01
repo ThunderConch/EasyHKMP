@@ -206,6 +206,28 @@ internal static class BrawlBossCommon {
 #endif
     }
 
+    // Keep one previous hero sample per projectile. Delayed shots sample during
+    // their telegraph too, so the first active frame never sweeps the entire delay.
+    internal struct ProjectileMotion {
+        private Vector2? _hero;
+
+        internal void Sample() {
+            var hero = HeroController.SilentInstance;
+            _hero = hero ? (Vector2)hero.transform.position : (Vector2?)null;
+        }
+
+        internal bool Crosses(Vector2 from, Vector2 to, float limit, float radius, bool wave = false) {
+            Vector2? previous = _hero;
+            Sample();
+            if (!_hero.HasValue) return false;
+            Vector2 start = (previous ?? _hero.Value) - from;
+            Vector2 end = _hero.Value - to;
+            return wave
+                ? TrialProjectileSweep.Wave(start.x, start.y, end.x, end.y, limit)
+                : TrialProjectileSweep.Circle(start.x, start.y, end.x, end.y, radius, limit);
+        }
+    }
+
     internal sealed class SharedBossHurtboxResponder : MonoBehaviour, IHitResponder {
         private const float NailHitCooldown = 0.20f;
         private const float SpellTickCooldown = 0.04f;

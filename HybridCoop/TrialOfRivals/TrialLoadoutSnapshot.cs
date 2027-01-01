@@ -13,6 +13,7 @@ internal sealed class TrialLoadoutSnapshot {
     private static int _reconcileGen;
     private bool _captured;
     private int _capturedProfileId;
+    private PlayerData _capturedData;
     private int _maxHealth;
     private int _maxHealthBase;
     private int _health;
@@ -49,6 +50,7 @@ internal sealed class TrialLoadoutSnapshot {
         var hero = HeroController.SilentInstance;
         if (data == null || !hero || _captured) return;
 
+        _capturedData = data;
         _captured = true;
         _reconcileGen++;
         _capturedProfileId = GameManager.UnsafeInstance ? GameManager.UnsafeInstance.profileID : 0;
@@ -170,21 +172,31 @@ internal sealed class TrialLoadoutSnapshot {
         }
     }
 
+    private void ForgetCapture() {
+        _captured = false;
+        NeedsDeferredRestore = false;
+        _capturedProfileId = 0;
+        _capturedData = null;
+    }
+
+    // The game may reuse the same PlayerData object when loading a different save.
+    internal void OnProfileLoaded(int _) {
+        ++_reconcileGen;
+        ForgetCapture();
+    }
+
     internal void Restore() {
         if (!_captured) return;
         var data = PlayerData.instance;
         var hero = HeroController.SilentInstance;
-        if (data == null) {
-            // Keep _captured = true and schedule deferred retry until PlayerData is available again.
+        int currentProfile = GameManager.UnsafeInstance ? GameManager.UnsafeInstance.profileID : 0;
+        var target = TrialProfileIdentity.Check(_capturedData, _capturedProfileId, data, currentProfile);
+        if (target == TrialRestoreTarget.Wait) {
             NeedsDeferredRestore = true;
             return;
         }
-        // Verify we are restoring onto the exact same save slot that was captured; never overwrite a different slot.
-        int currentProfile = GameManager.UnsafeInstance ? GameManager.UnsafeInstance.profileID : 0;
-        if (_capturedProfileId > 0 && currentProfile > 0 && currentProfile != _capturedProfileId) {
-            _captured = false;
-            NeedsDeferredRestore = false;
-            _capturedProfileId = 0;
+        if (target == TrialRestoreTarget.Replaced) {
+            ForgetCapture();
             return;
         }
 
@@ -249,9 +261,7 @@ internal sealed class TrialLoadoutSnapshot {
 
         // Core PlayerData restoration is now guaranteed complete -> safe to release save lock.
         int restoredProfileId = _capturedProfileId;
-        _captured = false;
-        NeedsDeferredRestore = false;
-        _capturedProfileId = 0;
+        ForgetCapture();
 
         if (hero) {
             // CharmUpdate() calls MaxHealth() internally, so sync exact health/blue/soul HUD AFTER it.

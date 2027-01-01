@@ -264,9 +264,9 @@ move_other_hkmp() { # MODS
 # installed. If it has HKMP written down as one of those, it is written down as another version of HKMP instead: Lumafly's own
 # way of keeping such a version, which it then only replaces when the player clicks Update, Reset or Reinstall on HKMP.
 lumafly() { # check|change|check_remove|remove [EXPECTED_SIG]
-    python3 -I - "$1" "$LUMAFLY" "$MANAGED" "${BACKUP:-}" "${2:-}" << 'PYTHON'
+    python3 -I - "$1" "$LUMAFLY" "$MANAGED" "${BACKUP:-}" "${2:-}" "${3:-}" << 'PYTHON'
 import hashlib, json, os, shutil, sys
-action, folder, managed, backup, expected_sig = sys.argv[1:]
+action, folder, managed, backup, expected_sig, stage = sys.argv[1:]
 path = os.path.join(folder, 'InstalledMods.json')
 def read(name):
     with open(name, encoding='utf-8-sig') as file:
@@ -312,9 +312,8 @@ if not isinstance(mods.get('NotInModlinksMods'), dict):
     mods['NotInModlinksMods'] = {}
 entry = {'Installed': True, 'ModlinksMod': True, 'Enabled': True, 'Pinned': bool((old or {}).get('Pinned'))}
 mods['NotInModlinksMods']['HKMP'] = entry
-with open(path + '.new', 'w', encoding='utf-8') as file:
+with open(stage, 'w', encoding='utf-8') as file:
     json.dump(mods, file, indent=2, ensure_ascii=False)
-os.replace(path + '.new', path)
 print(entry_sig(entry))
 PYTHON
 }
@@ -411,6 +410,11 @@ verify_payload_checksums() { # FILES_ROOT FOLDER
             fail "Required mod file '$req' failed checksum verification. Re-extract or re-download EasyHKMP."
         fi
     done
+}
+
+# I-26: hybrid16/17 replaced TeamCherry.Localization.dll without recording it, so only its contents tell that it is the API's copy.
+is_api_localization_dll() { # PATH
+    [ -f "$1" ] && LC_ALL=C grep -aq 'MonoMod' "$1" 2> /dev/null
 }
 
 is_modded_dll() { # PATH
@@ -593,12 +597,20 @@ register_with_lumafly() {
         sleep 2
     fi
     step 'Telling Lumafly to keep Easy HKMP'
-    if lsig=$(lumafly change); then
-        manifest_set LUMAFLY InstalledMods.json 1 "$MANAGED" "${lsig:--}" ||
-            hint 'Warning: could not record Lumafly entry in EasyHKMP manifest.'
+    # Prepare the list in the same folder. Publish only after its ownership row is durable.
+    local staged
+    staged=$(mktemp "$LUMAFLY/.EasyHKMP-Lumafly.XXXXXX") || fail 'Could not stage the Lumafly list.'
+    if lsig=$(lumafly change '' "$staged"); then
+        if [ -z "$lsig" ] || ! manifest_set LUMAFLY InstalledMods.json 1 "$MANAGED" "$lsig" ||
+           ! cmp -s "$BACKUP/Lumafly InstalledMods.json" "$LUMAFLY/InstalledMods.json" ||
+           ! mv -f -- "$staged" "$LUMAFLY/InstalledMods.json"; then
+            rm -f -- "$staged"
+            fail 'Could not safely register HKMP with Lumafly. The original list was not replaced.'
+        fi
         echo 'Done. Lumafly now lists HKMP as a custom version and leaves it alone when updating other mods.'
         echo "Its old list is in: $BACKUP"
     else
+        rm -f -- "$staged"
         echo "Could not change Lumafly's list of mods. If you use Lumafly, don't click Update on HKMP there."
     fi
 }
@@ -805,7 +817,14 @@ install_api() { # RELEASE NAME HASH
         pending_ops+=("SET|MAIN|Assembly-CSharp.dll|$main_before|$api_sha|$main_bak_rel")
     elif prior=$(manifest_get MAIN Assembly-CSharp.dll 2> /dev/null); then
         IFS=$'\t' read -r prior_before prior_after prior_bak <<< "$prior"
+        cur_sha=$(sha256 "$GAME_DLL") || fail 'Could not verify the current Assembly-CSharp.dll.'
+        if [ "$cur_sha" != "$api_sha" ] && { [ "$cur_sha" != "$prior_after" ] || [ "$TX_MANIFEST_EXISTED" != 1 ]; }; then
+            preserve_conflict Assembly-CSharp.dll
+        fi
         pending_ops+=("SET|MAIN|Assembly-CSharp.dll|$prior_before|$api_sha|$prior_bak")
+    elif ! cmp -s "$GAME_DLL" "$files/Assembly-CSharp.dll"; then
+        # No trusted installation hash. Preserve the external version separately.
+        preserve_conflict Assembly-CSharp.dll
     fi
 
     # Phase 2: replace files and commit API manifest rows (any failure invokes tx_rollback via finish())
@@ -825,7 +844,15 @@ install_api() { # RELEASE NAME HASH
     echo 'Done.'
 }
 
+is_mod_payload() {
+    case $1 in
+        HKMP.dll | BouncyCastle.Cryptography.dll | LICENSE.txt | FORK_CHANGES.md | BouncyCastle-LICENSE.md) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 install_mod() { # SOURCE
+    local -a mod_files=()
     local target="$MANAGED/Mods/HKMP" file base fsha
     step 'Installing the mod'
     is_valid_pe_dll "$1/HKMP.dll" || fail 'Required mod file HKMP.dll is missing, empty, or invalid.'
@@ -849,12 +876,13 @@ install_mod() { # SOURCE
     for file in "$1"/*; do
         [ -f "$file" ] || continue
         base=${file##*/}
+        is_mod_payload "$base" || continue
+        mod_files+=("$file")
         tx_record_target "$target/$base" || fail "Could not snapshot $base before modifying mod folder."
     done
-    replace_files "$target" "$1"/* || fail 'Could not change the game folder. Is the disk full?'
+    replace_files "$target" "${mod_files[@]}" || fail 'Could not change the game folder. Is the disk full?'
     manifest_clear_kind MOD_FILE || fail 'Could not update EasyHKMP install manifest.'
-    for file in "$1"/*; do
-        [ -f "$file" ] || continue
+    for file in "${mod_files[@]}"; do
         base=${file##*/}
         fsha=$(sha256 "$target/$base") || fail "Could not hash installed $base."
         manifest_set MOD_FILE "Mods/HKMP/$base" - "$fsha" - || fail 'Could not record mod file in EasyHKMP manifest.'
@@ -1099,6 +1127,14 @@ uninstall_all() {
         fi
     fi
 
+    if [ "$restored" = 1 ] && is_api_localization_dll "$MANAGED/TeamCherry.Localization.dll"; then
+        partial=1
+        hint 'TeamCherry.Localization.dll과 일부 API 파일은 아직 Modding API 버전입니다(이전 버전 설치기가 순정 백업을 만들지 않음).'
+        hint 'TeamCherry.Localization.dll and some API files are still the Modding API version (an older installer kept no vanilla backup).'
+        hint 'Steam > 할로우 나이트 속성 > 설치된 파일 > "게임 파일 무결성 검사"를 실행하면 순정 파일로 돌아옵니다.'
+        hint 'Run Steam > Hollow Knight > Properties > Installed Files > "Verify integrity of game files" to get the vanilla file back.'
+    fi
+
     step 'Removing Easy HKMP mod files'
     if [ -f "$mf" ]; then
         while IFS=$'\t' read -r kind rel before after bak; do
@@ -1109,6 +1145,7 @@ uninstall_all() {
                 case $rel in
                     Mods/HKMP/*)
                         case $rel in *..*) continue ;; esac
+                        is_mod_payload "${rel#Mods/HKMP/}" || continue
                         owned_mod_count=$((owned_mod_count + 1))
                         if [ -f "$MANAGED/$rel" ]; then
                             if ! cur_sha=$(sha256 "$MANAGED/$rel" 2> /dev/null); then
@@ -1157,17 +1194,21 @@ uninstall_all() {
                 hint "Removed verified EasyHKMP files; preserved ${leftover} user/custom or locked file(s) in $hkmp_dir."
             fi
         fi
-    elif [ -d "$hkmp_dir" ]; then
-        # A retry after partial removal may have only API rows and user settings left.
+    elif [ ! -d "$hkmp_dir" ]; then
+        echo 'Mods/HKMP was already absent.'
+    fi
+
+    # Check on the first removal as well as retries, even when we removed owned files.
+    if [ -d "$hkmp_dir" ]; then
         for f in "$hkmp_dir"/*.[dD][lL][lL]; do
             [ -f "$f" ] || continue
             partial=1
             hint "Preserved untracked DLL in $hkmp_dir. Check for another HKMP installation."
             break
         done
-        [ "$partial" != 0 ] || hint "Preserved user files in $hkmp_dir."
-    else
-        echo 'Mods/HKMP was already absent.'
+        if [ "$partial" = 0 ] && [ "$owned_mod_count" = 0 ]; then
+            hint "Preserved user files in $hkmp_dir."
+        fi
     fi
 
     if [ -d "$disabled_dir" ]; then
@@ -1414,9 +1455,9 @@ main() {
     if [ "$platform" = windows ]; then install_api "$release" "$name.windows" "$windows_hash"
     else install_api "$release" "$name.linux" "$linux_hash"; fi
     install_mod "$here/files/$folder"
+    register_with_lumafly
     tx_commit
     move_other_hkmp "$MANAGED/Mods"
-    register_with_lumafly
 
     from=''
     [ -z "$MANIFEST" ] || from=' from Steam'

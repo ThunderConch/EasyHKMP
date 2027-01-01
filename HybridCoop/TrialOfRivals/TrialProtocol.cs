@@ -39,7 +39,13 @@ public enum TrialEvent : byte {
     MatchStartReceipt = 33,
     MatchStartActivate = 34,
     CountdownDone = 35,
-    BossTransformStarted = 39
+    CountdownReady = 44,
+    CountdownProbe = 45,
+    CountdownSample = 46,
+    CountdownSchedule = 47,
+    BossTransformStarted = 39,
+    EntryConfirmed = 40,
+    BossViewerReady = 49
 }
 
 public enum TrialConfigTarget : byte {
@@ -249,8 +255,10 @@ public sealed class TrialArmorBucket {
         _castOrder.Clear();
     }
 
-    public int ApplyDamage(int rawDamage, float now, uint burstId = 0, bool isSpell = true, float? senderNow = null) {
-        if (rawDamage <= 0 || CurrentHp <= 0) return 0;
+    public int ApplyDamage(int rawDamage, float now, uint burstId = 0, bool isSpell = true, float? senderNow = null,
+        float expiresAt = float.PositiveInfinity) {
+        // The network queue can run before the owner updates the expired transformation this frame.
+        if (now >= expiresAt || rawDamage <= 0 || CurrentHp <= 0) return 0;
 
         float cap = Math.Max(1f, MaxHp * BurstCapFraction);
         int intCap = Math.Max(1, (int)Math.Floor(cap + 0.0001f));
@@ -421,6 +429,26 @@ public sealed class TrialJarState {
     }
 }
 
+// One clock for the launch, every mask and the descent. Never round an interval per mask.
+internal static class TrialStockRefill {
+    internal const float LaunchSeconds = 0.35f;
+    internal const float RefillSeconds = 1.15f;
+    internal const float TotalSeconds = LaunchSeconds + RefillSeconds;
+
+    internal static int MasksDue(float elapsed, int total) {
+        if (elapsed >= TotalSeconds) return total;
+        if (elapsed < LaunchSeconds || total <= 1) return 0;
+        int steps = (int)((elapsed - LaunchSeconds) * (total - 1) / RefillSeconds);
+        return Math.Min(total - 1, 1 + steps);
+    }
+
+    internal static float Descent(float elapsed, int total) {
+        int intervals = Math.Max(1, total - 1);
+        float duration = RefillSeconds * Math.Min(3, intervals) / intervals;
+        return Math.Max(0f, Math.Min(1f, 1f - (TotalSeconds - elapsed) / duration));
+    }
+}
+
 // Pure C# stock tracker (default 3 stocks, configurable 3 or 5).
 public sealed class TrialStockState {
     public int MaxStocks { get; private set; } = 3;
@@ -487,6 +515,17 @@ public sealed class TrialSeriesState {
     public bool IsGuestMatchPoint => WinsTarget > 0 && !IsSeriesComplete && GuestWins == WinsTarget - 1;
     public bool IsHostChampion => IsSeriesComplete && HostWins >= WinsTarget;
     public bool IsGuestChampion => IsSeriesComplete && GuestWins >= WinsTarget;
+
+    // The wire snapshot includes an unconfirmed round. Only light the sockets that cannot be voided.
+    public bool CanShowChampion => IsSeriesComplete && !AwaitingOutcomeReceipt;
+    public bool CanPlayAward => PendingAwardAnimation && HasLastWinner && WinsTarget > 0 && !AwaitingOutcomeReceipt;
+
+    public int VisibleWins(bool host) {
+        int count = host ? HostWins : GuestWins;
+        bool provisional = AwaitingOutcomeReceipt && LastScoredMatchGen == PendingOutcomeGen &&
+            HasLastWinner && LastWinnerIsHost == host;
+        return provisional ? Math.Max(0, count - 1) : count;
+    }
 
     private readonly Dictionary<uint, bool> _scoredMatchWinners = new();
     private readonly HashSet<uint> _voidedMatchGens = new();
@@ -572,7 +611,12 @@ public sealed class TrialSeriesState {
     public bool CanApplyOutcomeSnapshot(uint settledMatchGen) =>
         AwaitingOutcomeReceipt ? settledMatchGen == PendingOutcomeGen : settledMatchGen >= SettledMatchGen;
 
-    public bool ConfirmOutcome(uint matchGen) {
+    public bool ConfirmOutcome(uint matchGen, float now) {
+        if (OutcomeReceiptExpired(now)) return false;
+        return SettleOutcome(matchGen);
+    }
+
+    private bool SettleOutcome(uint matchGen) {
         if (!AwaitingOutcomeReceipt || PendingOutcomeGen != matchGen) return false;
         SettledMatchGen = matchGen;
         PendingOutcomeGen = 0u;
@@ -581,8 +625,8 @@ public sealed class TrialSeriesState {
 
     // A timeout can arrive before the host has received the final stock update. The currently
     // playing round may be cancelled then, but a rejected proposal must never reserve a future ID.
-    public bool TryAbortPlayedMatch(uint matchGen, uint currentGen, bool playing) {
-        if (matchGen == 0u || matchGen != currentGen || matchGen == SettledMatchGen ||
+    public bool TryAbortPlayedMatch(uint matchGen, uint currentGen, bool playing, float now) {
+        if (OutcomeReceiptExpired(now) || matchGen == 0u || matchGen != currentGen || matchGen == SettledMatchGen ||
             (!playing && matchGen != PendingOutcomeGen)) return false;
         if (_scoredMatchWinners.ContainsKey(matchGen)) return VoidMatch(matchGen);
         if (!playing || !_voidedMatchGens.Add(matchGen)) return false;
@@ -604,7 +648,7 @@ public sealed class TrialSeriesState {
             PendingAwardAnimation = false;
             HasLastWinner = false;
         }
-        ConfirmOutcome(matchGen);
+        SettleOutcome(matchGen);
         ScoreSeq++;
         return true;
     }
@@ -692,9 +736,14 @@ internal sealed class TrialBossClock {
     private float _latestEnd;
     private float _duration;
     private bool _active;
+    internal bool WaitingForViewer { get; private set; }
+    private bool _notifyOwner;
 
-    internal void Start(float now, float duration, bool waitingForGuest) {
+    internal void Start(float now, float duration, bool waitingForGuest,
+        bool waitForViewer = false, bool notifyOwner = false) {
         _active = true;
+        WaitingForViewer = waitForViewer;
+        _notifyOwner = notifyOwner;
         _duration = duration;
         EndsAt = now + duration;
         _latestEnd = EndsAt + (waitingForGuest ? MaxStartSkew : 0f);
@@ -706,7 +755,62 @@ internal sealed class TrialBossClock {
         return now < EndsAt;
     }
 
-    internal void Stop() => _active = false;
+    // A host-controlled boss must not spend its opening move on a peer still in roar immunity.
+    // No receipt may restart a transformation or extend its absolute deadline.
+    internal bool TakeViewerReady(float now, bool roaring) {
+        if (!_active || !_notifyOwner || roaring || now >= EndsAt) return false;
+        _notifyOwner = false;
+        return true;
+    }
+
+    internal void ConfirmViewer(float now) {
+        if (_active && now < EndsAt) WaitingForViewer = false;
+    }
+
+    internal void Stop() {
+        _active = false;
+        WaitingForViewer = _notifyOwner = false;
+    }
+}
+
+// The owner samples its time left when pressing the button. If the viewer's
+// monotonic deadline is closer, advance BOTH the telegraph and the active window.
+internal readonly struct TrialStrikeTiming {
+    internal readonly float Windup;
+    internal readonly float Duration;
+    internal bool CanStart => Duration > Windup;
+
+    internal TrialStrikeTiming(float remaining, float age, float windup, float duration) {
+        Windup = Math.Max(0f, windup - age);
+        Duration = Math.Max(0f, Math.Min(remaining, duration) - age);
+    }
+}
+
+// Relative positions at the ends of one frame. Clip the segment before testing
+// it so a target behind a wall or below the floor cannot be hit.
+internal static class TrialProjectileSweep {
+    internal static bool Circle(float x, float y, float endX, float endY, float radius, float limit) {
+        float dx = endX - x, dy = endY - y;
+        float length = dx * dx + dy * dy;
+        float t = length > 0f ? Math.Max(0f, Math.Min(limit, -(x * dx + y * dy) / length)) : 0f;
+        x += t * dx;
+        y += t * dy;
+        return x * x + y * y <= radius * radius;
+    }
+
+    internal static bool Wave(float x, float y, float endX, float endY, float limit) {
+        float start = 0f;
+        return Clip(x, endX - x, -0.95f, 0.95f, ref start, ref limit) &&
+               Clip(y, endY - y, -0.4f, 1.35f, ref start, ref limit);
+    }
+
+    private static bool Clip(float p, float delta, float min, float max, ref float start, ref float end) {
+        if (delta == 0f) return p >= min && p <= max;
+        float a = (min - p) / delta, b = (max - p) / delta;
+        start = Math.Max(start, Math.Min(a, b));
+        end = Math.Min(end, Math.Max(a, b));
+        return start <= end;
+    }
 }
 
 // Needle-space X is positive along the throw direction. Test relative motion
@@ -805,24 +909,80 @@ public sealed class TrialReadySequence {
     public void Invalidate() => _ready = false;
 }
 
+// Both clocks use elapsed local time. The guest timestamps the probe locally;
+// the host returns its measured RTT, never an absolute timestamp from another PC.
+internal sealed class TrialCountdown {
+    private const float MaxSample = 0.4f;
+    private const float Lead = 2.4f;
+    private uint _proposal;
+    private uint _sample;
+    private float _stamp;
+    private float _deadline;
+    private float _start;
+    private bool _confirmed;
+
+    internal void Begin(uint proposal, float now) {
+        _proposal = proposal;
+        _deadline = now + 12f;
+        _sample = 0;
+        _start = 0;
+        _confirmed = false;
+    }
+
+    private bool Valid(uint id, float now) =>
+        id != 0 && id == _proposal && now < _deadline && (_start == 0 || now < _start);
+
+    internal uint Probe(uint id, float now) {
+        if (!Valid(id, now) || _start != 0 || now + Lead >= _deadline) return 0;
+        _stamp = now;
+        return ++_sample;
+    }
+
+    internal bool Stamp(uint id, uint sample, float now) {
+        if (!Valid(id, now) || _start != 0 || sample <= _sample) return false;
+        _sample = sample;
+        _stamp = now;
+        return true;
+    }
+
+    internal bool Measure(uint id, uint sample, float now, out float rtt, out bool retry) {
+        rtt = now - _stamp;
+        retry = false;
+        if (!Valid(id, now) || _start != 0 || sample == 0 || sample != _sample || now + Lead >= _deadline)
+            return false;
+        if (rtt > MaxSample) {
+            retry = true;
+            return false;
+        }
+        _start = now + Lead;
+        return true;
+    }
+
+    internal bool Schedule(uint id, uint sample, float rtt, float now) {
+        if (!Valid(id, now) || _start != 0 || sample == 0 || sample != _sample ||
+            !(rtt >= 0f && rtt <= MaxSample)) return false;
+        float target = _stamp + 0.5f * rtt + Lead;
+        if (target <= now || target >= _deadline) return false;
+        _start = target;
+        return true;
+    }
+
+    internal bool Confirm(uint id, float now) {
+        if (!Valid(id, now) || _start == 0 || _confirmed) return false;
+        _confirmed = true;
+        return true;
+    }
+
+    // Never reopen a missed release on a delayed packet or after an extended frame stall.
+    internal bool Expired(float now) => now >= _deadline ||
+        (_start > 0 && now >= _start && (!_confirmed || now - _start >= 0.25f));
+    internal bool CanFight(float now) => _confirmed && now >= _start && !Expired(now);
+}
+
 // A proposal is reversible until the guest has acknowledged the exact commit.
 // Only the final activation starts the countdown or clears a completed series.
 public sealed class TrialPrepHandshake {
-    // Arm before sending the guest receipt or the host activation. This also accepts
-    // a peer countdown that finishes before our activation packet arrives.
-    private uint _countdownId;
-    public bool PeerCountdownDone { get; private set; }
-
-    private void ArmCountdown(uint id) {
-        _countdownId = id;
-        PeerCountdownDone = false;
-    }
-
-    public bool FinishPeerCountdown(uint id) {
-        if (id == 0 || id != _countdownId) return false;
-        PeerCountdownDone = true;
-        return true;
-    }
+    internal TrialCountdown Countdown { get; } = new();
 
     private uint _nextProposalId;
     private uint _lastClosedProposal;
@@ -859,7 +1019,7 @@ public sealed class TrialPrepHandshake {
     public bool CanGuestReady => HasInitialConfig && !IsGuestAwaitingToggleSync && !GuestInputLocked;
 
     public void Reset(bool isHost) {
-        ArmCountdown(0);
+        Countdown.Begin(0, 0f);
         _toggles.Clear();
         AppliedToggleSeq = 0;
         HostAwaitingReceipt = GuestAwaitingActivation = false;
@@ -931,7 +1091,6 @@ public sealed class TrialPrepHandshake {
     public bool HostTryActivate(uint proposalId, uint matchGen, float now) {
         if (!HostAwaitingReceipt || proposalId != ActiveProposalId || matchGen != PendingMatchGen ||
             now >= HostAckDeadline) return false;
-        ArmCountdown(proposalId);
         HostCancelProposal(out _);
         return true;
     }
@@ -983,7 +1142,6 @@ public sealed class TrialPrepHandshake {
     public bool GuestTryCommit(uint proposalId, uint matchGen, float now) {
         if (!IsGuestAwaitingCommit || proposalId != GuestLockedProposalId ||
             matchGen != GuestLockedMatchGen || now >= GuestCommitDeadline) return false;
-        ArmCountdown(proposalId);
         GuestAwaitingActivation = true;
         GuestCommitDeadline = now + 12f;
         return true;

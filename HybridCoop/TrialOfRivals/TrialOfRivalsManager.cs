@@ -24,8 +24,6 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
     private const float RoarLockSeconds = 0.70f;
     private const float GroggySeconds = 1.50f;
     private const float ExpiryRestoreSeconds = 0.50f;
-    private const float ShockwaveDuration = 0.35f;
-    private const float RefillDuration = 1.15f;
     private const float FinishSlowMoDuration = 0.30f;
     private const float WarpTimeoutSeconds = 15f;
     private const float PartnerArrivalTimeoutSeconds = 20f;
@@ -37,6 +35,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
     public bool IsMatchActive { get; private set; }
     public bool IsLoadoutActive => _loadout.IsActive;
     internal bool IsPrepPhase { get; private set; }
+    internal bool TrialSkinPickerLocked => _handshake.GuestInputLocked || IsMatchActive;
     internal bool HasPendingEntry => _entry.Pending(Time.unscaledTime) || _pendingStartAfterWarp ||
         _beginArenaCoroutine != null || _loadout.IsActive || _returnCoroutine != null;
     internal bool IsLocalBoss => IsMatchActive && _bossOwner.HasValue && _transport != null &&
@@ -165,6 +164,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         _hud = gameObject.AddComponent<TrialStockHud>();
 
         _router.RegisterHandler(HybridPacketId.TrialOfRivals, Receive);
+        Modding.ModHooks.SavegameLoadHook += _loadout.OnProfileLoaded;
         UnitySceneManager.activeSceneChanged += OnSceneChanged;
         On.PlayMakerFSM.OnEnable += OnWaveFsmEnabled;
         _transport.OnPartnerDisconnected += OnPartnerDisconnected;
@@ -195,7 +195,8 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         if (_returnCoroutine != null) return false;
         var gm = GameManager.UnsafeInstance;
         var hero = HeroController.SilentInstance;
-        if (!gm || !hero || gm.IsInSceneTransition || hero.cState.dead || hero.controlReqlinquished) return false;
+        if (!gm || !hero || gm.profileID <= 0 || PlayerData.instance == null || _loadout.IsActive ||
+            gm.IsInSceneTransition || hero.cState.dead || hero.controlReqlinquished) return false;
         if (HybridCoopManager.Instance?.Downed?.IsDowned == true) return false;
         return true;
     }
@@ -220,7 +221,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
     public void RequestEntry() => RequestEntry(false);
 
     private void RequestEntry(bool fromLobby) {
-        if (!_transport.IsConnected || Summoning) return;
+        if (!_transport.IsConnected || Summoning || _entry.AwaitingConfirmation) return;
         // TE-02: Block re-sending OfferEntry while an unexpired invite or arena entry is already in flight.
         if (IsMatchActive || IsPrepPhase || _pendingStartAfterWarp || _beginArenaCoroutine != null ||
             _loadout.IsActive || (_entry.InviteId != 0 && Time.unscaledTime < _entry.ExpiresAt) || !CanStartTransition()) return;
@@ -261,20 +262,14 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
     }
 
     private void AcceptIncomingOffer() {
-        // TE-02: Verify invite has not expired AND we can actually transition BEFORE telling partner to warp!
-        if (!_entry.Incoming || Time.unscaledTime >= _entry.ExpiresAt || Summoning ||
-            !CanStartTransition() || IsInVanillaColosseumArena()) return;
+        if (Summoning || !CanStartTransition() || IsInVanillaColosseumArena() ||
+            !_entry.BeginAcceptance(Time.unscaledTime)) return;
         uint inviteId = _entry.InviteId;
-        _entry.Clear();
-        _hud.PrepPrompt = null;
+        UpdatePrepPrompt();
         SendPacket(TrialEvent.AcceptEntry, w => {
             w.Write((byte)_offeredStocks);
             w.Write(inviteId);
         });
-        if (!EnterArenaPrep(_offeredStocks, inviteId)) {
-            // TE-03: Notify requester immediately if our own arena warp failed so they are never stranded.
-            SendPacket(TrialEvent.LeaveTrial, w => w.Write(inviteId));
-        }
     }
 
     private bool EnterArenaPrep(int maxStocks, uint sessionId) {
@@ -333,6 +328,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
     }
 
     private void OnSceneChanged(Scene from, Scene to) {
+        if (to.name == "Menu_Title") _loadout.OnProfileLoaded(0);
         if (_loadout.NeedsDeferredRestore && PlayerData.instance != null) {
             _loadout.Restore();
         }
@@ -447,6 +443,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                 byte[] deferred = _deferredNextPrepConfigSync;
                 _deferredNextPrepConfigSync = null;
                 Receive(_transport.PartnerPlayerId, deferred);
+                if (!IsPrepPhase) yield break;
             }
 
             SendPacket(TrialEvent.PrepArrived, w => w.Write(_activeSessionId));
@@ -483,6 +480,17 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
     private void HostCancelPendingMatchStart() {
         if (_transport != null && _transport.IsHost && _handshake.HostCancelProposal(out uint id))
             SendStartDecision(TrialEvent.MatchStartCancel, id);
+    }
+
+    private void SendCountdownSample(TrialEvent ev, uint id, uint sample, float rtt = 0f) {
+        if (sample == 0) return;
+        SendPacket(ev, w => {
+            w.Write(_activeSessionId);
+            w.Write(_prepGen);
+            w.Write(id);
+            w.Write(sample);
+            if (ev == TrialEvent.CountdownSchedule) w.Write(rtt);
+        });
     }
 
     private void RejectStart(uint id) {
@@ -751,14 +759,17 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         _remoteMasks = initMax;
         _remoteMaxMasks = initMax;
 
-        // 3-beat diegetic countdown + Colosseum crowd cheer fanfare before unlocking combat.
+        // The guest signals only after receiving activation and initializing the match.
+        // The probe and confirmations run alongside the existing three beats.
+        var clock = _handshake.Countdown;
+        clock.Begin(proposalId, Time.unscaledTime);
+        if (!_transport.IsHost) SendStartDecision(TrialEvent.CountdownReady, proposalId);
         var beat = NativeFx.FindClip("Zote_Tonk") ?? NativeFx.TryGetNailArtChimeClip();
-        // Leave space for the ready sound without lengthening the 1.8 s countdown.
-        yield return new WaitForSeconds(0.24f);
+        yield return new WaitForSecondsRealtime(0.24f);
         float[] pitches = { 0.94f, 1.08f, 1.24f };
         for (int i = 0; i < 3; i++) {
             NativeFx.PlaySfx(beat ?? NativeFx.TryGetFocusHealClip(), 0.31f, pitches[i]);
-            yield return new WaitForSeconds(0.52f);
+            yield return new WaitForSecondsRealtime(0.52f);
             if (i == 0 && data != null) {
                 // Latch the actual PlayMaker-populated blue mask count once UPDATE BLUE HEALTH has settled.
                 _roundStartBlueMasks = Max(0, data.healthBlue);
@@ -767,10 +778,8 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
 
         // Do not enable damage, spend the previous series or schedule jars against
         // a guest still waiting for activation. A missing peer exits via normal cleanup.
-        SendStartDecision(TrialEvent.CountdownDone, proposalId);
-        float peerDeadline = Time.unscaledTime + 12f;
-        while (!_handshake.PeerCountdownDone) {
-            if (Time.unscaledTime >= peerDeadline) {
+        while (!clock.CanFight(Time.unscaledTime)) {
+            if (clock.Expired(Time.unscaledTime)) {
                 _countdownCoroutine = null;
                 LeaveTrialAndReturn();
                 yield break;
@@ -905,7 +914,9 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         // Offer accept / timeout handling
         if (_entry.InviteId != 0) {
             if (now >= _entry.ExpiresAt) {
-                RememberClosedSession(_entry.InviteId);
+                uint expired = _entry.InviteId;
+                RememberClosedSession(expired);
+                if (_entry.AwaitingConfirmation) SendPacket(TrialEvent.LeaveTrial, w => w.Write(expired));
                 _entry.Clear();
                 _hud.ShowTransientPrompt(CoopText.Pick(
                     "Trial invite timed out — try again from the signpost or menu.",
@@ -932,10 +943,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
 
         // Prep phase: zero-text diegetic tablets + Ready Statue (F key remains as optional shortcut).
         if (IsPrepPhase) {
-            if (_series.OutcomeReceiptExpired(now)) {
-                LeaveTrialAndReturn();
-                return;
-            }
+            if (LeaveIfOutcomeExpired(now)) return;
             // TE-03: Require genuine PrepArrived / Ready / ConfigSync from partner; show reason AFTER return (5-10).
             if (!_partnerArrivedInArena && now >= _partnerArrivalDeadline) {
                 _postCleanupPrompt = CoopText.Pick(
@@ -1023,6 +1031,13 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         if (_activeBoss != null && _activeBoss.IsActive) {
             float remaining = Max(0f, _bossClock.EndsAt - now);
             float roarElapsed = now < _roarLockUntil ? now - _roarStartedAt : -1f;
+            if (_bossClock.TakeViewerReady(now, IsRoarLocked)) {
+                SendPacket(TrialEvent.BossViewerReady, w => {
+                    w.Write(_activeSessionId);
+                    w.Write(_matchGen);
+                    w.Write(_transformGen);
+                });
+            }
             float ratio = IsLocalBoss ? _armorBucket.Ratio : _remoteArmorRatio;
             _activeBoss.Tick(dt, remaining, ratio, roarElapsed);
 
@@ -1073,6 +1088,8 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
             _hud.PrepPrompt = CoopText.Pick(
                 "Trial of Rivals invite — Press [F / ↑+Map] to accept",
                 "결투의 시련 초대 — [F / ↑+지도] 키로 수락");
+        } else if (_entry.AwaitingConfirmation) {
+            _hud.PrepPrompt = CoopText.Pick("Waiting for partner to confirm...", "상대의 입장 확인을 기다리는 중...");
         } else if (_entry.Outgoing) {
             _hud.PrepPrompt = CoopText.Pick("Waiting for partner to accept Trial of Rivals...", "상대의 결투의 시련 수락을 기다리는 중...");
         } else {
@@ -1145,6 +1162,13 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
     }
 
     #region Combat & Stock Hooks
+
+    // Incoming decisions can run before Update. Never let them clear an expired wait.
+    private bool LeaveIfOutcomeExpired(float now) {
+        if (!_series.OutcomeReceiptExpired(now)) return false;
+        LeaveTrialAndReturn();
+        return true;
+    }
 
     private void ObserveGuestMatchEnd() {
         if (!_transport.IsHost && IsMatchActive && !_finishingMatch) {
@@ -1224,11 +1248,10 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         Vector2 hoverPos = startPos + Vector2.up * 1.15f;
         OverrideLocalGravity(body);
 
-        float t = 0f;
-        while (t < ShockwaveDuration) {
-            t += Time.deltaTime;
+        float started = Time.unscaledTime;
+        while (Time.unscaledTime - started < TrialStockRefill.LaunchSeconds) {
             if (hero) {
-                float u = SmoothStep(0f, 1f, Clamp01(t / ShockwaveDuration));
+                float u = SmoothStep(0f, 1f, Clamp01((Time.unscaledTime - started) / TrialStockRefill.LaunchSeconds));
                 Vector2 p = Vector2.Lerp(startPos, hoverPos, u);
                 if (body) {
                     body.position = p;
@@ -1253,47 +1276,39 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
             data.health = 0;
             data.healthBlue = 0;
         }
-        // TC-06: Distribute intervals across (totalSteps - 1) so mask 1 lights at 0.35s, and smoothly descend
-        // onto the true raycasted arena floor during the final beats (even if stock was lost high mid-jump!).
-        float stepWait = totalSteps > 1 ? RefillDuration / (totalSteps - 1) : RefillDuration;
         float floorSample = SampleArenaFloorY(startPos.x, Min(startPos.y, _arenaFloorY));
-        float landY = floorSample + 1.42f;
-        Vector2 landPos = new(startPos.x, landY);
-        int descentSteps = Min(3, Max(1, totalSteps - 1));
-
-        for (int i = 1; i <= totalSteps; i++) {
+        Vector2 landPos = new(startPos.x, floorSample + 1.42f);
+        int lit = 0;
+        while (lit < totalSteps) {
+            float elapsed = Time.unscaledTime - started;
+            int due = TrialStockRefill.MasksDue(elapsed, totalSteps);
             if (hero) {
-                Vector2 targetPos = hoverPos;
-                if (i == totalSteps) {
-                    targetPos = landPos;
-                } else if (i > totalSteps - descentSteps) {
-                    float du = (float)(i - (totalSteps - descentSteps)) / descentSteps;
-                    targetPos = Vector2.Lerp(hoverPos, landPos, SmoothStep(0f, 1f, du));
-                }
+                // Interpolate every frame, even on frames that do not light a new mask.
+                float descent = TrialStockRefill.Descent(elapsed, totalSteps);
+                Vector2 targetPos = Vector2.Lerp(hoverPos, landPos, SmoothStep(0f, 1f, descent));
                 if (body) {
                     body.position = targetPos;
                     SetVelocity(body, Vector2.zero);
                 } else {
                     hero.transform.position = new Vector3(targetPos.x, targetPos.y, hero.transform.position.z);
                 }
-                if (i <= whiteTarget) {
-                    // Use HeroController.AddHealth(1) so even Joni's 1st mask fires HeroCtrl-Healed and restores HUD.
-                    hero.AddHealth(1);
-                } else if (data != null) {
-                    // ADD BLUE HEALTH increments data.healthBlue internally and spawns each blue mask on HUD.
-                    EventRegister.SendEvent("ADD BLUE HEALTH");
+                // Catch up missed beats without stacking their audio or sending stale HUD packets.
+                for (int i = lit + 1; i <= due; i++) {
+                    if (i <= whiteTarget) hero.AddHealth(1);
+                    else if (data != null) EventRegister.SendEvent("ADD BLUE HEALTH");
                 }
-                float pitch = Lerp(0.92f, 1.44f, (i - 1f) / Max(1, totalSteps - 1));
-                NativeFx.PlaySfx(NativeFx.TryGetNailArtChimeClip() ?? NativeFx.TryGetFocusHealClip(), 0.14f, pitch);
-                if (i == totalSteps) {
-                    NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.36f, 1.18f);
-                    NativeFx.SpawnFocusBurst(targetPos, 0.85f, 0.6f);
+                if (due > lit) {
+                    float pitch = Lerp(0.92f, 1.44f, (due - 1f) / Max(1, totalSteps - 1));
+                    NativeFx.PlaySfx(NativeFx.TryGetNailArtChimeClip() ?? NativeFx.TryGetFocusHealClip(), 0.14f, pitch);
+                    if (due == totalSteps) {
+                        NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.36f, 1.18f);
+                        NativeFx.SpawnFocusBurst(landPos, 0.85f, 0.6f);
+                    }
                 }
             }
-            SyncLocalStockHud(force: true, shockwave: false);
-            if (i < totalSteps || totalSteps == 1) {
-                yield return new WaitForSeconds(stepWait);
-            }
+            if (due > lit) SyncLocalStockHud(force: true, shockwave: false);
+            lit = due;
+            if (lit < totalSteps) yield return null;
         }
 
         RestoreLocalGravity(body);
@@ -1309,8 +1324,10 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
             var hero = HeroController.SilentInstance;
             if (hero) {
                 NativeFx.SpawnFocusBurst(hero.transform.position, 1.85f, 1.6f);
-                if (localWon) PlayColosseumCheerSfx();
-                NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.55f, localWon ? 1.12f : 0.78f);
+                // Hosts hear the victory cheer only after the guest acknowledges the result.
+                if (localWon && !_transport.IsHost) PlayColosseumCheerSfx();
+                float pitch = _series.AwaitingOutcomeReceipt && _transport.IsHost ? 1f : localWon ? 1.12f : 0.78f;
+                NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.55f, pitch);
             }
 
             Time.timeScale = 0.25f;
@@ -1612,7 +1629,8 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         _remoteArmorRatio = 1f;
 
         bool isLocal = ownerId == _transport.LocalPlayerId;
-        _bossClock.Start(_roarStartedAt, _activeBoss.MaxDuration, waitingForGuest: _transport.IsHost && !isLocal);
+        _bossClock.Start(_roarStartedAt, _activeBoss.MaxDuration, waitingForGuest: _transport.IsHost && !isLocal,
+            waitForViewer: _transport.IsHost && isLocal, notifyOwner: !_transport.IsHost && !isLocal);
         var hero = HeroController.SilentInstance;
         if (!hero) return;
 
@@ -1679,7 +1697,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                 },
                 onRemoteHitReceived: null,
                 onRemoteAttackHitLocal: null,
-                isRoarLocked: () => IsRoarLocked,
+                isRoarLocked: () => IsRoarLocked || _bossClock.WaitingForViewer,
                 onLocalActionEnd: (slot, actionId, landed, landPos, landFacing) => {
                     SendPacket(TrialEvent.BossActionEnd, w => {
                         w.Write(_matchGen);
@@ -1906,6 +1924,12 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                 uint inviteId = ms.Position + 4 <= ms.Length ? r.ReadUInt32() : 0u;
                 bool fromLobby = ms.Position < ms.Length && r.ReadBoolean();
                 if (inviteId == 0u || _closedSessionIds.Contains(inviteId)) break;
+                if (_entry.AwaitingConfirmation) {
+                    // A retransmit or a crossed offer cannot replace an accepted invitation.
+                    if (_entry.InviteId != inviteId)
+                        SendPacket(TrialEvent.DeclineEntry, w => w.Write(inviteId));
+                    break;
+                }
                 // TE-02: Ignore new offers while warping/initializing/active so accepted invite ID cannot be overwritten.
                 if (IsMatchActive || IsPrepPhase || _pendingStartAfterWarp || _beginArenaCoroutine != null || _loadout.IsActive) break;
                 if (Summoning || _returnCoroutine != null) {
@@ -1953,6 +1977,26 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                     SendPacket(TrialEvent.LeaveTrial, w => w.Write(inviteId));
                     _hud.ShowTransientPrompt(CoopText.Pick("Could not enter the trial. Please try again.",
                         "결투에 입장할 수 없습니다. 다시 시도해 주세요."));
+                } else {
+                    SendPacket(TrialEvent.EntryConfirmed, w => w.Write(inviteId));
+                }
+                break;
+            }
+
+            case TrialEvent.EntryConfirmed: {
+                if (ms.Length - ms.Position < 4) break;
+                uint inviteId = r.ReadUInt32();
+                if (TrialEntry.MatchesSession(inviteId, _activeSessionId)) break;
+                if (!_entry.TakeConfirmation(inviteId, Time.unscaledTime)) {
+                    SendPacket(TrialEvent.LeaveTrial, w => w.Write(inviteId));
+                    break;
+                }
+                _hud.PrepPrompt = null;
+                if (!EnterArenaPrep(_offeredStocks, inviteId)) {
+                    RememberClosedSession(inviteId);
+                    SendPacket(TrialEvent.LeaveTrial, w => w.Write(inviteId));
+                    _hud.ShowTransientPrompt(CoopText.Pick("Could not enter the trial. Please try again.",
+                        "결투에 입장할 수 없습니다. 다시 시도해 주세요."));
                 }
                 break;
             }
@@ -1960,7 +2004,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
             case TrialEvent.DeclineEntry: {
                 uint inviteId = ms.Position + 4 <= ms.Length ? r.ReadUInt32() : 0u;
                 RememberClosedSession(inviteId);
-                if (_entry.Outgoing && inviteId == _entry.InviteId) {
+                if ((_entry.Outgoing || _entry.AwaitingConfirmation) && inviteId == _entry.InviteId) {
                     _entry.Clear();
                     _hud.ShowTransientPrompt(CoopText.Pick("Partner unavailable. Please try again.",
                         "동료가 지금은 입장할 수 없습니다. 다시 시도해 주세요."));
@@ -1985,7 +2029,8 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                     }
                 } else if (((_pendingStartAfterWarp || _beginArenaCoroutine != null) &&
                         TrialEntry.MatchesSession(sessionId, _activeSessionId)) ||
-                        (_entry.Outgoing && TrialEntry.MatchesSession(sessionId, _entry.InviteId))) {
+                        ((_entry.Outgoing || _entry.AwaitingConfirmation) &&
+                            TrialEntry.MatchesSession(sessionId, _entry.InviteId))) {
                     _pendingPartnerArrivedSession = sessionId;
                 }
                 break;
@@ -2063,7 +2108,8 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                 // A rematch starts with the last generation until the new host snapshot arrives.
                 if (IsPrepPhase && !_handshake.HasInitialConfig && hostPrepGen == _prepGen) break;
                 // Do not display a provisional victory after the guest has already voided it.
-                if (!_series.CanApplyOutcomeSnapshot(settledMatchGen)) break;
+                float receivedAt = Time.unscaledTime;
+                if (LeaveIfOutcomeExpired(receivedAt) || !_series.CanApplyOutcomeSnapshot(settledMatchGen)) break;
                 if (IsMatchActive || _finishingMatch) {
                     if (!hostPrepGen.HasValue || hostPrepGen.Value <= _prepGen) break;
                     ObserveGuestMatchEnd();
@@ -2093,7 +2139,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                 if (!_series.SyncFromHost(winsTarget, hostWins, guestWins, hasLastWinner, lastWinnerIsHost,
                     pendingAward: scoreChanged ? pendingAward : _series.PendingAwardAnimation,
                     scoreSeq: scoreSeq, newSession: isNewSession, lastScoredMatchGen: lastScoredGen)) break;
-                _series.ConfirmOutcome(settledMatchGen);
+                _series.ConfirmOutcome(settledMatchGen, receivedAt);
                 if (configChanged) ResetLocalReady();
                 ApplyRemoteReady();
                 _prepRoom?.SyncConfig(_config, _series, playClack: configChanged);
@@ -2160,9 +2206,36 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                 break;
             }
 
+            case TrialEvent.CountdownReady:
+            case TrialEvent.CountdownProbe:
+            case TrialEvent.CountdownSample:
+            case TrialEvent.CountdownSchedule:
             case TrialEvent.CountdownDone: {
-                if (ms.Length - ms.Position >= 12 && r.ReadUInt32() == _activeSessionId &&
-                    r.ReadUInt32() == _prepGen) _handshake.FinishPeerCountdown(r.ReadUInt32());
+                if (!_inCountdown || sender != _transport.PartnerPlayerId || ms.Length - ms.Position < 12 ||
+                    r.ReadUInt32() != _activeSessionId || r.ReadUInt32() != _prepGen) break;
+                uint id = r.ReadUInt32();
+                var clock = _handshake.Countdown;
+                float now = Time.unscaledTime;
+                bool host = _transport.IsHost;
+                if (ev == TrialEvent.CountdownDone) {
+                    // Receipt confirms the scheduled tick. It never releases the controls by itself.
+                    if (clock.Confirm(id, now) && host) SendStartDecision(TrialEvent.CountdownDone, id);
+                } else if (ev == TrialEvent.CountdownReady && host) {
+                    SendCountdownSample(TrialEvent.CountdownProbe, id, clock.Probe(id, now));
+                } else if (ms.Length - ms.Position >= 4) {
+                    uint sample = r.ReadUInt32();
+                    if (ev == TrialEvent.CountdownProbe && !host && clock.Stamp(id, sample, now)) {
+                        SendCountdownSample(TrialEvent.CountdownSample, id, sample);
+                    } else if (ev == TrialEvent.CountdownSample && host) {
+                        if (clock.Measure(id, sample, now, out float rtt, out bool retry))
+                            SendCountdownSample(TrialEvent.CountdownSchedule, id, sample, rtt);
+                        else if (retry)
+                            SendCountdownSample(TrialEvent.CountdownProbe, id, clock.Probe(id, now));
+                    } else if (ev == TrialEvent.CountdownSchedule && !host && ms.Length - ms.Position >= 4 &&
+                               clock.Schedule(id, sample, r.ReadSingle(), now)) {
+                        SendStartDecision(TrialEvent.CountdownDone, id);
+                    }
+                }
                 break;
             }
 
@@ -2193,6 +2266,13 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                     if (_handshake.GuestCancelProposal(id)) ResetLocalReady();
                     else if (!_handshake.GuestInputLocked) SendReadyState(_localReady);
                 } else if (ev == TrialEvent.MatchStartActivate) {
+                    if (!_handshake.GuestAwaitingActivation || id != _handshake.GuestLockedProposalId) break;
+                    if (!CanStartFromPrep || _config.Revision != _handshake.GuestLockedRev ||
+                        _handshake.GuestActivationExpired(Time.unscaledTime)) {
+                        // Host is already waiting in countdown. Release both via the session leave.
+                        LeaveTrialAndReturn();
+                        break;
+                    }
                     uint match = _handshake.GuestLockedMatchGen;
                     if (!_handshake.GuestTryActivate(id, match)) break;
                     _matchGen = match;
@@ -2341,6 +2421,14 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                 break;
             }
 
+            case TrialEvent.BossViewerReady: {
+                if (_transport.IsHost && IsLocalBoss && sender == _transport.PartnerPlayerId &&
+                    ms.Length - ms.Position >= 12 && r.ReadUInt32() == _activeSessionId &&
+                    r.ReadUInt32() == _matchGen && r.ReadUInt32() == _transformGen)
+                    _bossClock.ConfirmViewer(Time.unscaledTime);
+                break;
+            }
+
             case TrialEvent.BossAction: {
                 if (!IsMatchActive || ms.Position + 21 > ms.Length) break;
                 uint gen = r.ReadUInt32();
@@ -2353,8 +2441,11 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                 uint actionId = ms.Position + 4 <= ms.Length ? r.ReadUInt32() : 0u;
                 float now = Time.unscaledTime;
                 if (!IsLocalBoss && _activeBoss?.IsActive == true && sender == _bossOwner &&
-                    ms.Position + 4 <= ms.Length && _bossClock.ObserveOwner(now, r.ReadSingle())) {
-                    _activeBoss.PlayRemoteAction(slot, new Vector2(x, y), facing, actionId, _bossClock.EndsAt - now);
+                    ms.Position + 4 <= ms.Length) {
+                    float ownerRemaining = r.ReadSingle();
+                    if (!_bossClock.ObserveOwner(now, ownerRemaining)) break;
+                    float age = Max(0f, ownerRemaining - (_bossClock.EndsAt - now));
+                    _activeBoss.PlayRemoteAction(slot, new Vector2(x, y), facing, actionId, ownerRemaining, age);
                 }
                 break;
             }
@@ -2414,7 +2505,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                 uint burstId = r.ReadUInt32();
                 bool isSpell = r.ReadBoolean();
                 float senderNow = r.ReadSingle();
-                int applied = _armorBucket.ApplyDamage(raw, Time.unscaledTime, burstId, isSpell, senderNow);
+                int applied = _armorBucket.ApplyDamage(raw, Time.unscaledTime, burstId, isSpell, senderNow, _bossClock.EndsAt);
                 if (applied <= 0) break;
                 _activeBoss?.TriggerHitFlash();
                 SendPacket(TrialEvent.BossArmorSync, w => {
@@ -2577,10 +2668,13 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                     _activeSessionId == 0u || r.ReadUInt32() != _activeSessionId) break;
                 uint gen = r.ReadUInt32();
                 if (gen != _matchGen) break;
+                float receivedAt = Time.unscaledTime;
+                if (LeaveIfOutcomeExpired(receivedAt)) break;
                 bool playing = IsMatchActive || _finishingMatch;
                 if (ev == TrialEvent.MatchEndAck) {
-                    if (!_series.ConfirmOutcome(gen)) break;
-                } else if (!_series.TryAbortPlayedMatch(gen, _matchGen, playing)) {
+                    if (!_series.ConfirmOutcome(gen, receivedAt)) break;
+                    if (_series.LastWinnerIsHost) PlayColosseumCheerSfx();
+                } else if (!_series.TryAbortPlayedMatch(gen, _matchGen, playing, receivedAt)) {
                     break;
                 }
                 // A resolution reached during combat will be published by BeginPrepInArenaRoutine
@@ -2805,6 +2899,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
     private void OnDestroy() {
         StopManagedCoroutine(ref _returnCoroutine);
         CleanupMatchState();
+        Modding.ModHooks.SavegameLoadHook -= _loadout.OnProfileLoaded;
         UnitySceneManager.activeSceneChanged -= OnSceneChanged;
         On.PlayMakerFSM.OnEnable -= OnWaveFsmEnabled;
         if (_transport != null) {

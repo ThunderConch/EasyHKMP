@@ -146,7 +146,7 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
         _backstepCd = Max(0f, _backstepCd - dt);
 
         if (_isLocal) {
-            TickLocalControl(dt, roarLocked);
+            TickLocalControl(dt, roarLocked || (_isRoarLocked?.Invoke() ?? false));
         } else {
             // B08: Only track host scale facing when not locked in a remote attack animation.
             if (Time.time >= _remoteActionLockUntil) {
@@ -188,7 +188,7 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
     public void OnRemoteApexOrbs(Vector2 apexPos) { }
     public void OnRemoteLandImpact(Vector2 landPos, float facing, uint actionId) { }
 
-    public void PlayRemoteAction(BossAttackSlot slot, Vector2 pos, float facing, uint actionId, float ownerRemainingSeconds = 15f) {
+    public void PlayRemoteAction(BossAttackSlot slot, Vector2 pos, float facing, uint actionId, float ownerRemainingSeconds = 15f, float age = 0f) {
         if (!IsActive || !_host || !_remoteActionOrder.TryStart(actionId)) return;
         _facing = facing >= 0f ? 1f : -1f;
         _remoteLockActionId = actionId;
@@ -196,28 +196,30 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
 
         switch (slot) {
             case BossAttackSlot.GroundAttack:
-                _remoteActionLockUntil = Time.time + Min(0.38f, ownerRemainingSeconds);
+                _remoteActionLockUntil = Time.time + Max(0f, Min(0.38f, ownerRemainingSeconds) - age);
                 PlayAnim("G Dash", "G Dash Antic", "Dash", "Idle");
                 NativeFx.PlaySfx(NativeFx.TryGetDashClip(), 0.65f, 1.18f);
                 // B09: Never spawn strike hitbox if owner's remaining boss time cannot clear the windup.
-                if (ownerRemainingSeconds > 0.14f) {
+                var lunge = new TrialStrikeTiming(ownerRemainingSeconds, age, 0.14f, 0.36f);
+                if (lunge.CanStart) {
                     SpawnRemoteStrikeZone(_host, new Vector2(_facing * 0.75f, 0.1f), new Vector2(2.6f, 1.5f),
-                        Min(0.36f, ownerRemainingSeconds), 0.14f, 1, false, BossAttackSlot.GroundAttack, actionId);
+                        lunge.Duration, lunge.Windup, 1, false, BossAttackSlot.GroundAttack, actionId);
                 }
                 break;
 
             case BossAttackSlot.AirAttack:
-                _remoteActionLockUntil = Time.time + Min(0.42f, ownerRemainingSeconds);
+                _remoteActionLockUntil = Time.time + Max(0f, Min(0.42f, ownerRemainingSeconds) - age);
                 PlayAnim("A Dash", "A Dash Antic", "Dash", "Idle");
                 NativeFx.PlaySfx(NativeFx.TryGetDashClip(), 0.65f, 1.28f);
-                if (ownerRemainingSeconds > 0.12f) {
+                var dive = new TrialStrikeTiming(ownerRemainingSeconds, age, 0.12f, 0.40f);
+                if (dive.CanStart) {
                     SpawnRemoteStrikeZone(_host, new Vector2(_facing * 0.6f, -0.45f), new Vector2(2.4f, 2.2f),
-                        Min(0.40f, ownerRemainingSeconds), 0.12f, 1, false, BossAttackSlot.AirAttack, actionId);
+                        dive.Duration, dive.Windup, 1, false, BossAttackSlot.AirAttack, actionId);
                 }
                 break;
 
             case BossAttackSlot.GroundSpell:
-                _remoteActionLockUntil = Time.time + Min(0.32f, ownerRemainingSeconds);
+                _remoteActionLockUntil = Time.time + Max(0f, Min(0.32f, ownerRemainingSeconds) - age);
                 PlayAnim("Throw", "Throw Antic", "Attack", "Idle");
                 NativeFx.PlaySfx(NativeFx.TryGetShadowDashClip(), 0.58f, 1.32f);
                 if (ownerRemainingSeconds > 0.05f) {
@@ -227,18 +229,19 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
                 break;
 
             case BossAttackSlot.AirSpell:
-                _remoteActionLockUntil = Time.time + Min(0.70f, ownerRemainingSeconds);
+                _remoteActionLockUntil = Time.time + Max(0f, Min(0.70f, ownerRemainingSeconds) - age);
                 PlayAnim("Sphere Antic A", "Sphere Attack", "Sphere", "Idle");
                 NativeFx.PlayChargeCue(NativeFx.TryGetFocusChargeClip(), 0.45f, 1.18f);
                 // B09: 0.18s visual telegraph before Gossamer Storm activates; skip hitbox if owner expires first!
-                if (ownerRemainingSeconds > 0.18f) {
+                var storm = new TrialStrikeTiming(ownerRemainingSeconds, age, 0.18f, 0.70f);
+                if (storm.CanStart) {
                     SpawnRemoteStrikeZone(_host, Vector2.zero, new Vector2(5.7f, 5.7f),
-                        Min(0.70f, ownerRemainingSeconds), 0.18f, 2, true, BossAttackSlot.AirSpell, actionId);
+                        storm.Duration, storm.Windup, 2, true, BossAttackSlot.AirSpell, actionId);
                 }
                 break;
 
             case BossAttackSlot.Backstep:
-                _remoteActionLockUntil = Time.time + Min(0.24f, ownerRemainingSeconds);
+                _remoteActionLockUntil = Time.time + Max(0f, Min(0.24f, ownerRemainingSeconds) - age);
                 PlayAnim("Evade", "Jump", "Idle");
                 NativeFx.PlaySfx(NativeFx.TryGetWallJumpClip(), 0.45f, 1.15f);
                 break;
