@@ -4,6 +4,19 @@ using EasyHKMP.HybridCoop.Core;
 
 using EasyHKMP.HybridCoop.Exploration;
 
+// These Unity entry points have doubles in this assembly. Check their wiring separately.
+static string RuntimeSource(string name) {
+    using var stream = typeof(Program).Assembly.GetManifestResourceStream(name + ".source");
+    using var reader = new System.IO.StreamReader(stream!);
+    return reader.ReadToEnd();
+}
+Check(RuntimeSource("Transport").Contains("const string ProtocolVersion = \"shade-13\";"),
+    "R7: client and server must use this release channel");
+string arenaSource = RuntimeSource("Arena");
+Check(arenaSource.Contains("return !HasLiveRegularBoss(scene, refresh: true);") &&
+      arenaSource.Contains("if (refresh || scene.handle != _cachedSceneHandle"),
+    "R7: victory bypasses cached boss scans even on the same frame");
+
 UpdaterRecoveryRegression.Run(Check);
 
 var firstSeat = new BenchVisit { Scene = "White_Palace_01", Marker = "RestBench", X = 17, Y = 9 };

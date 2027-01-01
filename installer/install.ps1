@@ -353,6 +353,9 @@ function Get-LumaflyEntrySignature($Entry) {
     $props = @($Entry.PSObject.Properties | ForEach-Object { $_.Name } | Sort-Object)
     $expected = @('Enabled', 'Installed', 'ModlinksMod', 'Pinned')
     if (($props -join ',') -ne ($expected -join ',')) { return '' }
+    foreach ($name in $expected) {
+        if ($Entry.$name -isnot [bool]) { return '' }
+    }
     $canon = "Enabled=$([bool]$Entry.Enabled);Installed=$([bool]$Entry.Installed);ModlinksMod=$([bool]$Entry.ModlinksMod);Pinned=$([bool]$Entry.Pinned)"
     return Get-StringSha256 $canon
 }
@@ -465,6 +468,7 @@ function Unregister-FromLumafly([string] $Managed, $LumaflyRow) {
     try {
         $folder = (& $read $settings).ManagedFolder
         if (-not $folder -or (Get-NormalPath $folder) -ne (Get-NormalPath $Managed)) { return $true }
+        $originalHash = Get-Sha256 $list
         $mods = & $read $list
         if ($null -eq $mods.NotInModlinksMods -or $null -eq $mods.NotInModlinksMods.HKMP) { return $true }
         $curEntry = $mods.NotInModlinksMods.HKMP
@@ -490,6 +494,7 @@ function Unregister-FromLumafly([string] $Managed, $LumaflyRow) {
             Write-Step 'Please close Lumafly. This window then continues by itself.'
             while (& $isOpen) { Start-Sleep -Seconds 1 }
             Start-Sleep -Seconds 2
+            $originalHash = Get-Sha256 $list
             $mods = & $read $list
             if ($null -eq $mods.NotInModlinksMods -or $null -eq $mods.NotInModlinksMods.HKMP) { return $true }
             if ($expectedSig -and (Get-LumaflyEntrySignature $mods.NotInModlinksMods.HKMP) -ne $expectedSig) {
@@ -503,7 +508,9 @@ function Unregister-FromLumafly([string] $Managed, $LumaflyRow) {
         $pendingList = "$list.easyhkmp-$([guid]::NewGuid()).tmp"
         try {
             [IO.File]::WriteAllText($pendingList, ($mods | ConvertTo-Json -Depth 20), (New-Object Text.UTF8Encoding $false))
-            Move-Item -LiteralPath $pendingList -Destination $list -Force
+            if ((Get-Sha256 $list) -ne $originalHash) { return $false }
+            [IO.File]::Replace($pendingList, $list, "$pendingList.previous")
+            Remove-Item -LiteralPath "$pendingList.previous" -Force -ErrorAction SilentlyContinue
         } finally {
             if (Test-Path -LiteralPath $pendingList -PathType Leaf) { Remove-Item -LiteralPath $pendingList -Force -ErrorAction SilentlyContinue }
         }
@@ -573,6 +580,11 @@ function Register-WithLumafly([string] $Managed, [string] $Backup, [hashtable] $
         New-Item -ItemType Directory -Path $Backup -Force | Out-Null
         Copy-Item -LiteralPath $list -Destination (Join-Path $Backup 'Lumafly InstalledMods.json')
 
+        if ($null -ne $mods.NotInModlinksMods -and
+            ($mods.NotInModlinksMods -isnot [pscustomobject] -or $mods.NotInModlinksMods.PSObject.Properties['HKMP'])) {
+            Write-Host 'Preserved conflicting Lumafly registration. Check HKMP before updating other mods.' -ForegroundColor Yellow
+            return
+        }
         $pinned = [bool] $mods.Mods.HKMP.Pinned
         $mods.Mods.PSObject.Properties.Remove('HKMP')
         if ($null -eq $mods.NotInModlinksMods) {

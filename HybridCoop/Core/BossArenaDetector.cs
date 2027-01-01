@@ -12,7 +12,6 @@ namespace EasyHKMP.HybridCoop.Core
     {
         private static int _cachedSceneHandle;
         private static float _nextScan;
-        private static int _scanFrame = -1;
         private static bool _liveRegularBoss;
 
         /// <summary>Checks whether the current encounter uses combat revival rules rather than field rules.</summary>
@@ -78,10 +77,9 @@ namespace EasyHKMP.HybridCoop.Core
         internal static bool HasLiveRegularBoss(Scene scene, bool refresh = false)
         {
             float now = Time.unscaledTime;
-            // Several callers ask for a fresh answer in one frame, and each scan walks every object in the room.
-            if ((refresh && Time.frameCount != _scanFrame) || scene.handle != _cachedSceneHandle || now >= _nextScan)
+            // A final hit or a phase spawn can change the live set after an earlier scan in this frame.
+            if (refresh || scene.handle != _cachedSceneHandle || now >= _nextScan)
             {
-                _scanFrame = Time.frameCount;
                 _cachedSceneHandle = scene.handle;
                 _nextScan = now + 0.35f;
                 _liveRegularBoss = HasBossInRoom(scene, true);
