@@ -60,6 +60,7 @@ namespace EasyHKMP.HybridCoop.Revive
         private float _remoteProtectedUntil;
         private float _nextSafetySample;
         private float _lastRegularBossAlive = float.NegativeInfinity;
+        private string _activeRegularBossScene;
         private Vector2? _lastSafePosition;
         private bool _runningHazardRespawn;
         private Coroutine _shellBounce;
@@ -76,24 +77,26 @@ namespace EasyHKMP.HybridCoop.Revive
         private float _nextDownedResendAt;
         private int _downedResendLeft;
         private int _downedRejectCount;
-        private uint _pendingRescueEpisode;
-        private float _pendingRescueUntil;
         private readonly RescueHitTracker _rescueHits = new();
+
+        internal bool IsBossReviveContext(Scene scene)
+        {
+            if (BossArenaDetector.IsReviveRuleScene()) return true;
+            return !_encounterEnded && !string.IsNullOrEmpty(_activeRegularBossScene) &&
+                string.Equals(_activeRegularBossScene, scene.name, StringComparison.Ordinal) &&
+                BossArenaDetector.HasUnbeatenRegularBoss(scene);
+        }
 
         internal uint RecordLocalRescueHit(uint episode, int damage)
         {
             uint seq = _rescueHits.RecordHit(episode, damage, out _);
             if (_rescueHits.ReachesLethal(episode, PartnerRemainingHits))
-                NotePendingRescueBlow(episode);
+                _rescueHits.ArmGraceOnce(episode, Time.unscaledTime, 1.5f);
             return seq;
         }
 
-        internal void NotePendingRescueBlow(uint episode)
-        {
-            if (episode == 0) return;
-            _pendingRescueEpisode = episode;
-            _pendingRescueUntil = Time.unscaledTime + 1.5f;
-        }
+        internal void NotePendingRescueBlow(uint episode) =>
+            _rescueHits.ArmGraceOnce(episode, Time.unscaledTime, 1.5f);
 
         private AudioSource _hitVoice;
         private HitHeadroomState _hitHeadroom;
@@ -246,6 +249,8 @@ namespace EasyHKMP.HybridCoop.Revive
             if (_encounterEnded || !HasPartnerInScene()) return orig(self);
 
             EncounterType encounter = BossArenaDetector.DetectCurrentEncounter();
+            if (encounter == EncounterType.Field && IsBossReviveContext(UnitySceneManager.GetActiveScene()))
+                encounter = EncounterType.NormalBoss;
             if (encounter == EncounterType.Field && !AllowFieldRevive) return orig(self);
 
             // S7: If the guest is still asleep in King's Pass awakening while the host takes lethal damage,
@@ -331,7 +336,7 @@ namespace EasyHKMP.HybridCoop.Revive
                     bool isResync = !IsPartnerDowned && packet.Episode == PartnerDownEpisode &&
                         packet.Episode > _completedPartnerEpisode;
                     if (packet.TargetPlayerId != sender || (!isResync && packet.Episode <= PartnerDownEpisode)) return;
-                    bool allowedScene = BossArenaDetector.IsReviveRuleScene() || AllowFieldRevive;
+                    bool allowedScene = IsBossReviveContext(UnitySceneManager.GetActiveScene()) || AllowFieldRevive;
                     if (!awakening && (!allowedScene || _encounterEnded ||
                         packet.DownCount == 0 || packet.RemainingHits == 0))
                     {
@@ -346,6 +351,13 @@ namespace EasyHKMP.HybridCoop.Revive
                         return;
                     }
 
+                    // S10: If a newer episode arrives while the previous episode's Revived was still in flight,
+                    // retire the superseded episode cleanly so ReviveGaugeUI immediately replaces the stale Shade.
+                    if (IsPartnerDowned && packet.Episode > PartnerDownEpisode)
+                    {
+                        _completedPartnerEpisode = Math.Max(_completedPartnerEpisode, PartnerDownEpisode);
+                    }
+
                     // S7: If we are asleep in King's Pass awakening and the host enters a real combat down,
                     // wake immediately so we can rescue the host instead of both getting stuck downed.
                     if (!awakening && IsDowned && IsAwakening && HeroController.SilentInstance)
@@ -358,7 +370,6 @@ namespace EasyHKMP.HybridCoop.Revive
                     PartnerDownEpisode = packet.Episode;
                     PartnerDownScene = packet.Scene;
                     _remoteProtectedUntil = 0f;
-                    _pendingRescueEpisode = 0;
                     _rescueHits.Reset();
                     _soulGranted = 0;
                     SetPartnerState(sender, true, packet.DownCount, packet.RemainingHits);
@@ -399,8 +410,14 @@ namespace EasyHKMP.HybridCoop.Revive
 
                 case ReviveEventType.ReviveHit:
                     if (packet.TargetPlayerId != _transport.LocalPlayerId || !IsDowned ||
-                        (!IsAwakening && IsPartnerDowned) ||
                         _reviveArriving || packet.Episode != _episode || !HeroController.instance) return;
+                    if (!IsAwakening && IsPartnerDowned)
+                    {
+                        // S2: Explicitly reply DownedProgress with HitSeq when rejecting a late hit after both peers
+                        // went downed so the sender immediately clears that unacked hit and converges to wipe.
+                        if (RemainingHits > 0) SendLocalState(ReviveEventType.DownedProgress, packet.HitSeq);
+                        return;
+                    }
 
                     int damage = IsAwakening ? 1 : Math.Max(1, (int)packet.RemainingHits);
                     int next = Math.Max(0, RemainingHits - damage);
@@ -424,7 +441,6 @@ namespace EasyHKMP.HybridCoop.Revive
                         packet.RemainingHits == 0 && packet.Episode > _completedPartnerEpisode && !IsPartnerDowned)
                     {
                         _completedPartnerEpisode = packet.Episode;
-                        if (_pendingRescueEpisode == packet.Episode) _pendingRescueEpisode = 0;
                         _rescueHits.Reset();
                         break;
                     }
@@ -447,7 +463,6 @@ namespace EasyHKMP.HybridCoop.Revive
                     if (packet.EventType == ReviveEventType.Revived || packet.RemainingHits == 0)
                     {
                         _completedPartnerEpisode = Math.Max(_completedPartnerEpisode, PartnerDownEpisode);
-                        if (_pendingRescueEpisode == PartnerDownEpisode) _pendingRescueEpisode = 0;
                         _rescueHits.Reset();
                         // Align remote protection window with local 0.45s SoulReturn arrival + 2.0s invulnerability.
                         if (packet.DownCount > 0) _remoteProtectedUntil = Time.unscaledTime + SoulReturn.Duration + ReviveProtection;
@@ -624,14 +639,9 @@ namespace EasyHKMP.HybridCoop.Revive
         {
             if (!_transport.IsHost || !IsDowned || IsAwakening || _reviveArriving ||
                 !IsPartnerDowned || IsPartnerAwakening) return;
-            // S2: Defer wipe while in-flight single or cumulative rescue hits sum to lethal.
-            if (_rescueHits.ReachesLethal(PartnerDownEpisode, PartnerRemainingHits) &&
-                _pendingRescueEpisode != PartnerDownEpisode)
-            {
-                NotePendingRescueBlow(PartnerDownEpisode);
-            }
-            if (_pendingRescueEpisode != 0 && _pendingRescueEpisode == PartnerDownEpisode &&
-                Time.unscaledTime < _pendingRescueUntil) return;
+            // S2: Finite one-shot wipe grace per episode; once expired, clears unacked hits and never re-arms.
+            if (_rescueHits.IsWipeGraceActive(PartnerDownEpisode, PartnerRemainingHits, Time.unscaledTime, 1.5f))
+                return;
 
             Send(new ReviveStatePacket
             {
@@ -729,6 +739,7 @@ namespace EasyHKMP.HybridCoop.Revive
         {
             ForceClearDownedState();
             _encounterEnded = true;
+            _activeRegularBossScene = null;
             ResetStandardCount();
             var summon = HybridCoopManager.Instance?.BossSummon;
             if (summon?.HasActiveEncounter == true &&
@@ -743,7 +754,7 @@ namespace EasyHKMP.HybridCoop.Revive
             ForceClearDownedState();
             ResetStandardCount();
             _encounterEnded = false;
-            _pendingRescueEpisode = 0;
+            _activeRegularBossScene = null;
             _rescueHits.Reset();
             _lastSafePosition = null;
             _lastRegularBossAlive = float.NegativeInfinity;
@@ -763,7 +774,6 @@ namespace EasyHKMP.HybridCoop.Revive
                 SetPartnerState(player.Id, false, 0, 0);
                 PartnerDownScene = null;
             }
-            _pendingRescueEpisode = 0;
             _rescueHits.Reset();
             HandleAbandonedDown();
         }
@@ -784,7 +794,6 @@ namespace EasyHKMP.HybridCoop.Revive
         private void OnPartnerDisconnected(ushort partner)
         {
             if (IsPartnerDowned) SetPartnerState(partner, false, 0, 0);
-            _pendingRescueEpisode = 0;
             _rescueHits.Reset();
             HandleAbandonedDown();
             _standardDownCount = _pantheonDownCount = _fieldDownCount = DownCount = 0;
@@ -810,10 +819,9 @@ namespace EasyHKMP.HybridCoop.Revive
             if (_hitVoice && (!_hitVoice.isPlaying || !_transport.IsConnected)) RestoreHitGain();
             if (!_transport.IsConnected || !hero) return;
 
-            // S2: If a pending lethal rescue blow timed out without Revived confirmation, re-evaluate wipe now.
-            if (_pendingRescueEpisode != 0 && Time.unscaledTime >= _pendingRescueUntil)
+            // S2: If finite one-shot lethal rescue grace timed out without Revived confirmation, finalize wipe now.
+            if (IsPartnerDowned && _rescueHits.HasExpiredGrace(PartnerDownEpisode, Time.unscaledTime))
             {
-                _pendingRescueEpisode = 0;
                 CheckPartyWipe();
             }
 
@@ -867,8 +875,9 @@ namespace EasyHKMP.HybridCoop.Revive
                 if (BossArenaDetector.HasLiveRegularBoss(scene))
                 {
                     _lastRegularBossAlive = now;
-                    // Multi-phase bosses (e.g. Mantis Lords phase 2 > 3.25s transition) re-appear in the same room:
-                    // clear _encounterEnded so revive rules resume immediately!
+                    // S6: Remember this room's started regular boss fight across multi-phase transitions (e.g. Mantis Lords).
+                    if (BossArenaDetector.IsOrdinaryBossScene(scene.name))
+                        _activeRegularBossScene = scene.name;
                     if (_encounterEnded) _encounterEnded = false;
                 }
             }

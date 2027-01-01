@@ -257,14 +257,68 @@ function Test-IsValidPeDll([string] $Path) {
     if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
     try {
         $info = Get-Item -LiteralPath $Path
-        if ($info.Length -lt 64) { return $false }
-        $fs = [IO.File]::OpenRead($Path)
-        try {
-            $hdr = New-Object byte[] 2
-            if ($fs.Read($hdr, 0, 2) -ne 2) { return $false }
-            return ($hdr[0] -eq 0x4D -and $hdr[1] -eq 0x5A)
-        } finally { $fs.Dispose() }
+        if ($info.Length -lt 4096) { return $false }
+        $bytes = [IO.File]::ReadAllBytes($Path)
+        if ($bytes.Length -lt 4096) { return $false }
+        if ($bytes[0] -ne 0x4D -or $bytes[1] -ne 0x5A) { return $false }
+        $peOffset = [BitConverter]::ToInt32($bytes, 0x3C)
+        if ($peOffset -lt 0x40 -or $peOffset + 256 -ge $bytes.Length) { return $false }
+        if ($bytes[$peOffset] -ne 0x50 -or $bytes[$peOffset + 1] -ne 0x45 -or
+            $bytes[$peOffset + 2] -ne 0x00 -or $bytes[$peOffset + 3] -ne 0x00) { return $false }
+        $optOffset = $peOffset + 24
+        $optMagic = [BitConverter]::ToUInt16($bytes, $optOffset)
+        $clrRvaOffset = if ($optMagic -eq 0x010B) { $optOffset + 208 } elseif ($optMagic -eq 0x020B) { $optOffset + 224 } else { -1 }
+        if ($clrRvaOffset -lt 0 -or $clrRvaOffset + 8 -gt $bytes.Length) { return $false }
+        $clrRva = [BitConverter]::ToUInt32($bytes, $clrRvaOffset)
+        return ($clrRva -ne 0)
     } catch { return $false }
+}
+
+function Assert-PayloadChecksums([string] $FolderName, [string] $SourceDir, [string[]] $RequiredFiles) {
+    $checksumPath = Join-Path $PSScriptRoot 'checksums.tsv'
+    if (-not (Test-Path -LiteralPath $checksumPath -PathType Leaf)) { return }
+    $expected = @{}
+    foreach ($rawLine in Get-Content -LiteralPath $checksumPath -Encoding UTF8) {
+        $line = "$rawLine".TrimEnd("`r")
+        if (-not $line -or $line.StartsWith('#')) { continue }
+        $parts = $line -split "`t"
+        if ($parts.Length -lt 3) { continue }
+        $expected[$parts[0]] = [pscustomobject]@{ Size = [int64]$parts[1]; Sha = $parts[2].ToLowerInvariant() }
+    }
+    foreach ($req in $RequiredFiles) {
+        $relKey = "$FolderName/$req"
+        if (-not $expected.ContainsKey($relKey)) {
+            throw "Mod checksum manifest is missing required entry '$relKey'. Re-download EasyHKMP."
+        }
+        $reqPath = Join-Path $SourceDir $req
+        $exp = $expected[$relKey]
+        $actualSize = (Get-Item -LiteralPath $reqPath).Length
+        $actualSha = (Get-Sha256 $reqPath).ToLowerInvariant()
+        if ($actualSize -ne $exp.Size -or $actualSha -ne $exp.Sha) {
+            throw "Required mod file '$req' failed checksum verification (expected $($exp.Size) bytes / $($exp.Sha); got $actualSize bytes / $actualSha). Re-extract or re-download EasyHKMP."
+        }
+    }
+}
+
+function Test-ApiInstallComplete([string] $Managed, [hashtable] $ManifestRows, $Version) {
+    $dll = Join-Path $Managed 'Assembly-CSharp.dll'
+    if (-not (Test-Path -LiteralPath $dll -PathType Leaf)) { return $false }
+    if ((Get-Sha256 $dll) -ne $Version.ApiGameHash) { return $false }
+    $tracked = @($ManifestRows.Values | Where-Object { $_.Kind -in 'SIBLING', 'API_ADDED' })
+    if ($tracked.Count -gt 0) {
+        foreach ($row in $tracked) {
+            $name = $row.RelPath
+            if (-not $name -or $name.Contains('\') -or $name.Contains('/') -or $name.Contains('..')) { continue }
+            $f = Join-Path $Managed $name
+            if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { return $false }
+            if ((Get-Sha256 $f).ToLowerInvariant() -ne $row.AfterSha) { return $false }
+        }
+        return $true
+    }
+    foreach ($core in @('MMHOOK_Assembly-CSharp.dll', 'Mono.Cecil.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.dll')) {
+        if (-not (Test-IsValidPeDll (Join-Path $Managed $core))) { return $false }
+    }
+    return $true
 }
 
 function Get-StringSha256([string] $Text) {
@@ -310,6 +364,9 @@ function Read-InstallManifest([string] $Managed) {
 function Write-InstallManifest([string] $Managed, [hashtable] $Rows) {
     $path = Get-ManifestPath $Managed
     $tmp = "$path.tmp"
+    if (Test-Path -LiteralPath $tmp -PathType Container) {
+        throw "Manifest temporary path '$tmp' is obstructed by a directory."
+    }
     $lines = New-Object System.Collections.Generic.List[string]
     $lines.Add('# EasyHKMP ownership manifest v2 (KIND<TAB>RELPATH<TAB>BEFORE_SHA256<TAB>AFTER_SHA256<TAB>BACKUP_REL)')
     foreach ($key in ($Rows.Keys | Sort-Object)) {
@@ -317,7 +374,7 @@ function Write-InstallManifest([string] $Managed, [hashtable] $Rows) {
         $bakRel = if ($r.PSObject.Properties['BackupRel'] -and $r.BackupRel) { $r.BackupRel } else { '-' }
         $lines.Add("$($r.Kind)`t$($r.RelPath)`t$($r.BeforeSha)`t$($r.AfterSha)`t$bakRel")
     }
-    [IO.File]::WriteAllLines($tmp, $lines.ToArray(), (New-Object Text.UTF8Encoding $false))
+    [IO.File]::WriteAllText($tmp, ($lines -join "`n") + "`n", (New-Object Text.UTF8Encoding $false))
     Move-Item -LiteralPath $tmp -Destination $path -Force
 }
 
@@ -401,12 +458,14 @@ function Unregister-FromLumafly([string] $Managed, $LumaflyRow) {
         $expectedSig = if ($LumaflyRow.PSObject.Properties['BackupRel'] -and $LumaflyRow.BackupRel -and $LumaflyRow.BackupRel -ne '-') {
             $LumaflyRow.BackupRel.ToLowerInvariant()
         } else { '' }
-        if ($expectedSig) {
-            $curSig = Get-LumaflyEntrySignature $curEntry
-            if ($curSig -ne $expectedSig) {
-                Write-Host 'Preserved Lumafly HKMP entry (entry was changed after EasyHKMP install).' -ForegroundColor Yellow
-                return $false
-            }
+        if (-not $expectedSig) {
+            Write-Host 'Preserved Lumafly HKMP entry (legacy manifest lacks entry signature; clean up manually in Lumafly if desired).' -ForegroundColor Yellow
+            return $false
+        }
+        $curSig = Get-LumaflyEntrySignature $curEntry
+        if ($curSig -ne $expectedSig) {
+            Write-Host 'Preserved Lumafly HKMP entry (entry was changed after EasyHKMP install).' -ForegroundColor Yellow
+            return $false
         }
 
         $isOpen = { Get-Process Lumafly -ErrorAction SilentlyContinue }
@@ -614,6 +673,7 @@ function Install-Everything {
             throw "Required mod file '$req' is missing, empty, or invalid in: $source"
         }
     }
+    Assert-PayloadChecksums $version.Folder $source $requiredModFiles
 
     $exeName = (Split-Path $data -Leaf) -replace '_Data$', ''
     $exe = Join-Path $GamePath "$exeName.exe"
@@ -671,166 +731,256 @@ function Install-Everything {
 
     $manifestRows = Read-InstallManifest $managed
 
-    Write-Step 'Installing the Modding API'
-    $apiReplacedFiles = New-Object System.Collections.Generic.List[object]
-    $apiAddedDuringRun = New-Object System.Collections.Generic.List[string]
-    if ((Get-Sha256 $gameDll) -eq $version.ApiGameHash) {
-        Write-Host 'Already installed.'
-    } else {
-        $temp = Join-Path ([IO.Path]::GetTempPath()) ('EasyHKMP-' + [guid]::NewGuid())
-        New-Item -ItemType Directory -Path $temp | Out-Null
-        try {
-            $zip = Join-Path $temp 'api.zip'
-            Write-Host 'Downloading from github.com/hk-modding/api ...'
-            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-            Invoke-WebRequest -Uri $version.ApiUrl -OutFile $zip -UseBasicParsing
-            if ((Get-Sha256 $zip) -ne $version.ApiZipHash) { throw 'The download of the Modding API is damaged. Try again.' }
+    # Per-run transactional rollback store: snapshots EVERY pre-existing target file (including already-modded
+    # Assembly-CSharp.dll, siblings, mod files, and the prior manifest) before modifying Managed/.
+    # Any failure before mod install + manifest commit rolls back all files to exact pre-run state.
+    $txDir = Join-Path ([IO.Path]::GetTempPath()) ('EasyHKMP-tx-' + [guid]::NewGuid())
+    $txFilesDir = Join-Path $txDir 'files'
+    New-Item -ItemType Directory -Path $txFilesDir -Force | Out-Null
+    $txSnapshots = @{}
+    $txAddedFiles = New-Object System.Collections.Generic.List[string]
+    $txNewBackups = New-Object System.Collections.Generic.List[string]
+    $txAddedDirs = New-Object System.Collections.Generic.List[string]
+    $txManifestPath = Get-ManifestPath $managed
+    $txManifestExisted = Test-Path -LiteralPath $txManifestPath -PathType Leaf
+    $txManifestSnap = Join-Path $txDir 'manifest.orig'
+    $txCommitted = $false
 
-            $files = Join-Path $temp 'files'
-            Expand-Archive -LiteralPath $zip -DestinationPath $files
-            # The game's main file goes last: it is how the check above knows that everything was copied
-            $apiFiles = @(Get-ChildItem -LiteralPath $files -File | Where-Object { $_.Extension -in '.dll', '.xml' } |
-                Sort-Object { $_.Name -eq 'Assembly-CSharp.dll' })
-            if (-not ($apiFiles | Where-Object { $_.Name -eq 'Assembly-CSharp.dll' })) {
-                throw 'The download of the Modding API is not complete.'
+    if ($txManifestExisted) {
+        $origManifestSha = (Get-Sha256 $txManifestPath).ToLowerInvariant()
+        Copy-Item -LiteralPath $txManifestPath -Destination $txManifestSnap -Force -ErrorAction Stop
+        if ((Get-Sha256 $txManifestSnap).ToLowerInvariant() -ne $origManifestSha) {
+            throw 'Could not snapshot existing EasyHKMP install manifest before modifying game files.'
+        }
+    }
+
+    $txRecordTarget = {
+        param([string] $DestPath)
+        $normKey = $DestPath.ToLowerInvariant()
+        if ($txSnapshots.ContainsKey($normKey) -or $txAddedFiles.Contains($DestPath)) { return }
+        if (Test-Path -LiteralPath $DestPath -PathType Leaf) {
+            $snapPath = Join-Path $txFilesDir ("snap_$($txSnapshots.Count + 1)_$([guid]::NewGuid().ToString('N')).bin")
+            $origSha = (Get-Sha256 $DestPath).ToLowerInvariant()
+            Copy-Item -LiteralPath $DestPath -Destination $snapPath -Force -ErrorAction Stop
+            if ((Get-Sha256 $snapPath).ToLowerInvariant() -ne $origSha) {
+                throw "Could not snapshot existing file '$(Split-Path $DestPath -Leaf)' before modifying game files."
             }
+            $txSnapshots[$normKey] = [pscustomobject]@{ Dest = $DestPath; Snap = $snapPath; Sha = $origSha }
+        } else {
+            $txAddedFiles.Add($DestPath)
+        }
+    }
 
-            # Phase 1: create & verify ALL backups inside EasyHKMP-backups/ BEFORE touching any game DLL!
-            $wasVanillaBeforeApi = Test-IsValidVanillaGameDll $gameDll
-            $mainBeforeSha = $null
-            $mainBakRel = $null
-            $mainBakFull = $null
-            if ($wasVanillaBeforeApi) {
-                $mainBakRel = Resolve-OwnedBackupRel $managed 'Assembly-CSharp.dll' $manifestRows 'MAIN|Assembly-CSharp.dll'
-                $mainBakFull = Join-Path $managed ($mainBakRel -replace '/', '\')
-                $mainBeforeSha = Backup-OwnedFile $gameDll $mainBakFull
+    $txRollback = {
+        foreach ($entry in $txSnapshots.Values) {
+            if (Test-Path -LiteralPath $entry.Snap -PathType Leaf) {
+                Copy-Item -LiteralPath $entry.Snap -Destination $entry.Dest -Force -ErrorAction SilentlyContinue
             }
-
-            $pendingRows = @{}
-            foreach ($k in $manifestRows.Keys) { $pendingRows[$k] = $manifestRows[$k] }
-            $siblingBackupMap = @{}
-
-            foreach ($apiFile in $apiFiles) {
-                $dest = Join-Path $managed $apiFile.Name
-                $apiSha = (Get-Sha256 $apiFile.FullName).ToLowerInvariant()
-                if ($apiFile.Name -ne 'Assembly-CSharp.dll') {
-                    $sibKey = "SIBLING|$($apiFile.Name)"
-                    $addKey = "API_ADDED|$($apiFile.Name)"
-                    if (-not (Test-Path -LiteralPath $dest)) {
-                        if (-not $pendingRows.ContainsKey($sibKey)) {
-                            $pendingRows[$addKey] = [pscustomobject]@{ Kind = 'API_ADDED'; RelPath = $apiFile.Name; BeforeSha = '-'; AfterSha = $apiSha; BackupRel = '-' }
-                        }
-                    } else {
-                        $curSha = (Get-Sha256 $dest).ToLowerInvariant()
-                        $priorSib = if ($pendingRows.ContainsKey($sibKey)) { $pendingRows[$sibKey] } else { $null }
-                        if ($priorSib -and ($curSha -eq $apiSha -or $curSha -eq $priorSib.AfterSha)) {
-                            $pendingRows[$sibKey] = [pscustomobject]@{ Kind = 'SIBLING'; RelPath = $apiFile.Name; BeforeSha = $priorSib.BeforeSha; AfterSha = $apiSha; BackupRel = $priorSib.BackupRel }
-                        } elseif ($curSha -ne $apiSha) {
-                            $sibBakRel = Resolve-OwnedBackupRel $managed $apiFile.Name $pendingRows $sibKey
-                            $sibBakFull = Join-Path $managed ($sibBakRel -replace '/', '\')
-                            $sibBakSha = Backup-OwnedFile $dest $sibBakFull
-                            $siblingBackupMap[$apiFile.Name] = $sibBakFull
-                            $pendingRows.Remove($addKey)
-                            $pendingRows[$sibKey] = [pscustomobject]@{ Kind = 'SIBLING'; RelPath = $apiFile.Name; BeforeSha = $sibBakSha; AfterSha = $apiSha; BackupRel = $sibBakRel }
-                        }
-                    }
-                } elseif ($mainBeforeSha) {
-                    $pendingRows['MAIN|Assembly-CSharp.dll'] = [pscustomobject]@{
-                        Kind = 'MAIN'
-                        RelPath = 'Assembly-CSharp.dll'
-                        BeforeSha = $mainBeforeSha
-                        AfterSha = $apiSha
-                        BackupRel = $mainBakRel
-                    }
-                } elseif ($pendingRows.ContainsKey('MAIN|Assembly-CSharp.dll')) {
-                    $priorMain = $pendingRows['MAIN|Assembly-CSharp.dll']
-                    $pendingRows['MAIN|Assembly-CSharp.dll'] = [pscustomobject]@{
-                        Kind = 'MAIN'
-                        RelPath = 'Assembly-CSharp.dll'
-                        BeforeSha = $priorMain.BeforeSha
-                        AfterSha = $apiSha
-                        BackupRel = $priorMain.BackupRel
-                    }
-                }
+        }
+        foreach ($added in $txAddedFiles) {
+            if (Test-Path -LiteralPath $added -PathType Leaf) {
+                Remove-Item -LiteralPath $added -Force -ErrorAction SilentlyContinue
             }
+        }
+        foreach ($nb in $txNewBackups) {
+            if (Test-Path -LiteralPath $nb -PathType Leaf) {
+                Remove-Item -LiteralPath $nb -Force -ErrorAction SilentlyContinue
+            }
+        }
+        if ($txManifestExisted) {
+            if (Test-Path -LiteralPath $txManifestSnap -PathType Leaf) {
+                Copy-Item -LiteralPath $txManifestSnap -Destination $txManifestPath -Force -ErrorAction SilentlyContinue
+            }
+        } elseif (Test-Path -LiteralPath $txManifestPath -PathType Leaf) {
+            Remove-Item -LiteralPath $txManifestPath -Force -ErrorAction SilentlyContinue
+        }
+        for ($i = $txAddedDirs.Count - 1; $i -ge 0; $i--) {
+            $d = $txAddedDirs[$i]
+            if ((Test-Path -LiteralPath $d -PathType Container) -and @(Get-ChildItem -LiteralPath $d -Force -ErrorAction SilentlyContinue).Count -eq 0) {
+                Remove-Item -LiteralPath $d -Force -ErrorAction SilentlyContinue
+            }
+        }
+        $bakSub = Join-Path $managed 'EasyHKMP-backups'
+        if ((Test-Path -LiteralPath $bakSub -PathType Container) -and @(Get-ChildItem -LiteralPath $bakSub -Force -ErrorAction SilentlyContinue).Count -eq 0) {
+            Remove-Item -LiteralPath $bakSub -Force -ErrorAction SilentlyContinue
+        }
+    }
 
-            # Phase 2: copy API files and commit manifest; roll back ALL replaced game files if copy or manifest write fails
+    $target = Join-Path $managed 'Mods\HKMP'
+    $oldDll = Join-Path $target 'HKMP.dll'
+    try {
+        Write-Step 'Installing the Modding API'
+        if (Test-ApiInstallComplete $managed $manifestRows $version) {
+            Write-Host 'Already installed.'
+        } else {
+            $temp = Join-Path ([IO.Path]::GetTempPath()) ('EasyHKMP-' + [guid]::NewGuid())
+            New-Item -ItemType Directory -Path $temp | Out-Null
             try {
+                $zip = Join-Path $temp 'api.zip'
+                Write-Host 'Downloading from github.com/hk-modding/api ...'
+                [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+                Invoke-WebRequest -Uri $version.ApiUrl -OutFile $zip -UseBasicParsing
+                if ((Get-Sha256 $zip) -ne $version.ApiZipHash) { throw 'The download of the Modding API is damaged. Try again.' }
+
+                $files = Join-Path $temp 'files'
+                Expand-Archive -LiteralPath $zip -DestinationPath $files
+                # The game's main file goes last: it is how the check above knows that everything was copied
+                $apiFiles = @(Get-ChildItem -LiteralPath $files -File | Where-Object { $_.Extension -in '.dll', '.xml' } |
+                    Sort-Object { $_.Name -eq 'Assembly-CSharp.dll' })
+                if (-not ($apiFiles | Where-Object { $_.Name -eq 'Assembly-CSharp.dll' })) {
+                    throw 'The download of the Modding API is not complete.'
+                }
+
+                # Phase 1: snapshot EVERY pre-existing target file (including already-modded Assembly-CSharp.dll)
+                # and create & verify ALL long-term vanilla backups inside EasyHKMP-backups/ BEFORE touching Managed/.
+                foreach ($apiFile in $apiFiles) {
+                    & $txRecordTarget (Join-Path $managed $apiFile.Name)
+                }
+
+                $wasVanillaBeforeApi = Test-IsValidVanillaGameDll $gameDll
+                $mainBeforeSha = $null
+                $mainBakRel = $null
+                $mainBakFull = $null
+                if ($wasVanillaBeforeApi) {
+                    $mainBakRel = Resolve-OwnedBackupRel $managed 'Assembly-CSharp.dll' $manifestRows 'MAIN|Assembly-CSharp.dll'
+                    $mainBakFull = Join-Path $managed ($mainBakRel -replace '/', '\')
+                    $mainBakExisted = Test-Path -LiteralPath $mainBakFull -PathType Leaf
+                    $mainBeforeSha = Backup-OwnedFile $gameDll $mainBakFull
+                    if (-not $mainBakExisted) { $txNewBackups.Add($mainBakFull) }
+                }
+
+                $pendingRows = @{}
+                foreach ($k in $manifestRows.Keys) { $pendingRows[$k] = $manifestRows[$k] }
+
                 foreach ($apiFile in $apiFiles) {
                     $dest = Join-Path $managed $apiFile.Name
-                    $existedBefore = Test-Path -LiteralPath $dest
-                    Copy-Item -LiteralPath $apiFile.FullName -Destination $dest -Force -ErrorAction Stop
-                    if (-not $existedBefore) {
-                        $apiAddedDuringRun.Add($dest)
-                    } elseif ($apiFile.Name -eq 'Assembly-CSharp.dll' -and $mainBakFull) {
-                        $apiReplacedFiles.Add([pscustomobject]@{ Dest = $dest; Bak = $mainBakFull })
-                    } elseif ($siblingBackupMap.ContainsKey($apiFile.Name)) {
-                        $apiReplacedFiles.Add([pscustomobject]@{ Dest = $dest; Bak = $siblingBackupMap[$apiFile.Name] })
+                    $apiSha = (Get-Sha256 $apiFile.FullName).ToLowerInvariant()
+                    if ($apiFile.Name -ne 'Assembly-CSharp.dll') {
+                        $sibKey = "SIBLING|$($apiFile.Name)"
+                        $addKey = "API_ADDED|$($apiFile.Name)"
+                        if (-not (Test-Path -LiteralPath $dest)) {
+                            if ($pendingRows.ContainsKey($sibKey)) {
+                                $priorSib = $pendingRows[$sibKey]
+                                $pendingRows[$sibKey] = [pscustomobject]@{ Kind = 'SIBLING'; RelPath = $apiFile.Name; BeforeSha = $priorSib.BeforeSha; AfterSha = $apiSha; BackupRel = $priorSib.BackupRel }
+                            } else {
+                                $pendingRows[$addKey] = [pscustomobject]@{ Kind = 'API_ADDED'; RelPath = $apiFile.Name; BeforeSha = '-'; AfterSha = $apiSha; BackupRel = '-' }
+                            }
+                        } else {
+                            $curSha = (Get-Sha256 $dest).ToLowerInvariant()
+                            $priorSib = if ($pendingRows.ContainsKey($sibKey)) { $pendingRows[$sibKey] } else { $null }
+                            if ($priorSib -and ($curSha -eq $apiSha -or $curSha -eq $priorSib.AfterSha)) {
+                                $pendingRows[$sibKey] = [pscustomobject]@{ Kind = 'SIBLING'; RelPath = $apiFile.Name; BeforeSha = $priorSib.BeforeSha; AfterSha = $apiSha; BackupRel = $priorSib.BackupRel }
+                            } elseif ($curSha -ne $apiSha) {
+                                $sibBakRel = Resolve-OwnedBackupRel $managed $apiFile.Name $pendingRows $sibKey
+                                $sibBakFull = Join-Path $managed ($sibBakRel -replace '/', '\')
+                                $sibBakExisted = Test-Path -LiteralPath $sibBakFull -PathType Leaf
+                                $sibBakSha = Backup-OwnedFile $dest $sibBakFull
+                                if (-not $sibBakExisted) { $txNewBackups.Add($sibBakFull) }
+                                $pendingRows.Remove($addKey)
+                                $pendingRows[$sibKey] = [pscustomobject]@{ Kind = 'SIBLING'; RelPath = $apiFile.Name; BeforeSha = $sibBakSha; AfterSha = $apiSha; BackupRel = $sibBakRel }
+                            }
+                        }
+                    } elseif ($mainBeforeSha) {
+                        $pendingRows['MAIN|Assembly-CSharp.dll'] = [pscustomobject]@{
+                            Kind = 'MAIN'
+                            RelPath = 'Assembly-CSharp.dll'
+                            BeforeSha = $mainBeforeSha
+                            AfterSha = $apiSha
+                            BackupRel = $mainBakRel
+                        }
+                    } elseif ($pendingRows.ContainsKey('MAIN|Assembly-CSharp.dll')) {
+                        $priorMain = $pendingRows['MAIN|Assembly-CSharp.dll']
+                        $pendingRows['MAIN|Assembly-CSharp.dll'] = [pscustomobject]@{
+                            Kind = 'MAIN'
+                            RelPath = 'Assembly-CSharp.dll'
+                            BeforeSha = $priorMain.BeforeSha
+                            AfterSha = $apiSha
+                            BackupRel = $priorMain.BackupRel
+                        }
                     }
+                }
+
+                # Phase 2: copy API files and commit API manifest rows
+                foreach ($apiFile in $apiFiles) {
+                    $dest = Join-Path $managed $apiFile.Name
+                    Copy-Item -LiteralPath $apiFile.FullName -Destination $dest -Force -ErrorAction Stop
                 }
                 Write-InstallManifest $managed $pendingRows
                 $manifestRows = $pendingRows
-            } catch {
-                foreach ($item in $apiReplacedFiles) {
-                    if (Test-Path -LiteralPath $item.Bak -PathType Leaf) {
-                        Copy-Item -LiteralPath $item.Bak -Destination $item.Dest -Force -ErrorAction SilentlyContinue
+            } finally {
+                Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
+            }
+            Write-Host 'Done.'
+        }
+
+        # Upgrade migration for pre-manifest EasyHKMP (hybrid16/17): adopt Managed\Assembly-CSharp.dll.vanilla.bak
+        # ONLY if Mods\HKMP\HKMP.dll exists, current Assembly-CSharp.dll is modded, the candidate is a valid vanilla
+        # DLL, AND its embedded game version strictly matches the current game version.
+        $legacyBak = "$gameDll.vanilla.bak"
+        if (-not $manifestRows.ContainsKey('MAIN|Assembly-CSharp.dll') -and
+            (Test-Path -LiteralPath $oldDll -PathType Leaf) -and
+            (Test-IsModdedGameDll $gameDll) -and
+            -not (Test-IsValidVanillaGameDll $gameDll) -and
+            (Test-IsValidVanillaGameDll $legacyBak)) {
+            $legacyVer = Find-Version $legacyBak
+            if ($legacyVer -and $legacyVer.Game -eq $version.Game) {
+                try {
+                    $adoptRel = Resolve-OwnedBackupRel $managed 'Assembly-CSharp.dll' $manifestRows 'MAIN|Assembly-CSharp.dll'
+                    $adoptFull = Join-Path $managed ($adoptRel -replace '/', '\')
+                    $adoptExisted = Test-Path -LiteralPath $adoptFull -PathType Leaf
+                    $adoptBeforeSha = Backup-OwnedFile $legacyBak $adoptFull
+                    if (-not $adoptExisted) { $txNewBackups.Add($adoptFull) }
+                    $curModdedSha = (Get-Sha256 $gameDll).ToLowerInvariant()
+                    $manifestRows['MAIN|Assembly-CSharp.dll'] = [pscustomobject]@{
+                        Kind = 'MAIN'; RelPath = 'Assembly-CSharp.dll'; BeforeSha = $adoptBeforeSha; AfterSha = $curModdedSha; BackupRel = $adoptRel
                     }
+                } catch {
+                    # Non-fatal: keep install proceeding; user can still verify integrity in Steam on uninstall.
                 }
-                foreach ($added in $apiAddedDuringRun) {
-                    Remove-Item -LiteralPath $added -Force -ErrorAction SilentlyContinue
-                }
-                throw
+            } else {
+                $legacyName = if ($legacyVer) { $legacyVer.Game } else { 'unknown' }
+                Write-Host "Preserved legacy Assembly-CSharp.dll.vanilla.bak without adopting (version '$legacyName' != '$($version.Game)')." -ForegroundColor Yellow
             }
-        } finally {
-            Remove-Item -LiteralPath $temp -Recurse -Force -ErrorAction SilentlyContinue
         }
-        Write-Host 'Done.'
-    }
 
-    # Upgrade migration for pre-manifest EasyHKMP (hybrid16/17): if Assembly-CSharp.dll is already modded AND
-    # Mods\HKMP\HKMP.dll already exists AND no MAIN manifest entry exists yet AND a valid vanilla backup sits at
-    # Managed\Assembly-CSharp.dll.vanilla.bak, copy it into EasyHKMP-backups\ without touching the original file.
-    $target = Join-Path $managed 'Mods\HKMP'
-    $oldDll = Join-Path $target 'HKMP.dll'
-    $legacyBak = "$gameDll.vanilla.bak"
-    if (-not $manifestRows.ContainsKey('MAIN|Assembly-CSharp.dll') -and
-        (Test-Path -LiteralPath $oldDll -PathType Leaf) -and
-        -not (Test-IsValidVanillaGameDll $gameDll) -and
-        (Test-IsValidVanillaGameDll $legacyBak)) {
-        try {
-            $adoptRel = Resolve-OwnedBackupRel $managed 'Assembly-CSharp.dll' $manifestRows 'MAIN|Assembly-CSharp.dll'
-            $adoptFull = Join-Path $managed ($adoptRel -replace '/', '\')
-            $adoptBeforeSha = Backup-OwnedFile $legacyBak $adoptFull
-            $curModdedSha = (Get-Sha256 $gameDll).ToLowerInvariant()
-            $manifestRows['MAIN|Assembly-CSharp.dll'] = [pscustomobject]@{
-                Kind = 'MAIN'; RelPath = 'Assembly-CSharp.dll'; BeforeSha = $adoptBeforeSha; AfterSha = $curModdedSha; BackupRel = $adoptRel
-            }
-        } catch {
-            # Non-fatal: keep install proceeding; user can still verify integrity in Steam on uninstall.
+        Write-Step 'Installing the mod'
+        if ((Test-Path -LiteralPath $oldDll) -and (Get-Sha256 $oldDll) -ne (Get-Sha256 (Join-Path $source 'HKMP.dll'))) {
+            $oldCopy = Join-Path $backup 'Old HKMP'
+            New-Item -ItemType Directory -Path $oldCopy -Force | Out-Null
+            # Only what the old version needs to run. Documents is often synced online, so the private key, the certificate and the
+            # player lists stay in the mod folder, where the new version keeps using them
+            Get-ChildItem -LiteralPath $target -File | Where-Object { $_.Extension -in '.dll', '.pdb', '.xml', '.txt', '.md' } |
+                Copy-Item -Destination $oldCopy
+            Write-Host "Kept a copy of your old HKMP in: $oldCopy"
         }
-    }
+        if (-not (Test-Path -LiteralPath $target)) {
+            New-Item -ItemType Directory -Path $target -Force | Out-Null
+            $txAddedDirs.Add($target)
+        }
+        $sourceFiles = @(Get-ChildItem -LiteralPath $source -File)
+        foreach ($file in $sourceFiles) {
+            & $txRecordTarget (Join-Path $target $file.Name)
+        }
+        foreach ($file in $sourceFiles) {
+            Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $target $file.Name) -Force -ErrorAction Stop
+        }
 
-    Write-Step 'Installing the mod'
-    if ((Test-Path -LiteralPath $oldDll) -and (Get-Sha256 $oldDll) -ne (Get-Sha256 (Join-Path $source 'HKMP.dll'))) {
-        $oldCopy = Join-Path $backup 'Old HKMP'
-        New-Item -ItemType Directory -Path $oldCopy -Force | Out-Null
-        # Only what the old version needs to run. Documents is often synced online, so the private key, the certificate and the
-        # player lists stay in the mod folder, where the new version keeps using them
-        Get-ChildItem -LiteralPath $target -File | Where-Object { $_.Extension -in '.dll', '.pdb', '.xml', '.txt', '.md' } |
-            Copy-Item -Destination $oldCopy
-        Write-Host "Kept a copy of your old HKMP in: $oldCopy"
-    }
-    New-Item -ItemType Directory -Path $target -Force | Out-Null
-    Get-ChildItem -LiteralPath $source -File | Copy-Item -Destination $target -Force
-
-    # Replace MOD_FILE manifest entries with the exact files EasyHKMP owns in Mods\HKMP
-    foreach ($k in @($manifestRows.Keys | Where-Object { $_ -like 'MOD_FILE|*' })) { $manifestRows.Remove($k) }
-    foreach ($file in Get-ChildItem -LiteralPath $source -File) {
-        $dstFile = Join-Path $target $file.Name
-        $srcSha = (Get-Sha256 $file.FullName).ToLowerInvariant()
-        if ($srcSha -ne (Get-Sha256 $dstFile).ToLowerInvariant()) { throw "$($file.Name) was not copied correctly." }
-        $rel = "Mods/HKMP/$($file.Name)"
-        $manifestRows["MOD_FILE|$rel"] = [pscustomobject]@{ Kind = 'MOD_FILE'; RelPath = $rel; BeforeSha = '-'; AfterSha = $srcSha; BackupRel = '-' }
+        # Replace MOD_FILE manifest entries with the exact files EasyHKMP owns in Mods\HKMP
+        foreach ($k in @($manifestRows.Keys | Where-Object { $_ -like 'MOD_FILE|*' })) { $manifestRows.Remove($k) }
+        foreach ($file in $sourceFiles) {
+            $dstFile = Join-Path $target $file.Name
+            $srcSha = (Get-Sha256 $file.FullName).ToLowerInvariant()
+            if ($srcSha -ne (Get-Sha256 $dstFile).ToLowerInvariant()) { throw "$($file.Name) was not copied correctly." }
+            $rel = "Mods/HKMP/$($file.Name)"
+            $manifestRows["MOD_FILE|$rel"] = [pscustomobject]@{ Kind = 'MOD_FILE'; RelPath = $rel; BeforeSha = '-'; AfterSha = $srcSha; BackupRel = '-' }
+        }
+        Write-InstallManifest $managed $manifestRows
+        $txCommitted = $true
+    } catch {
+        if (-not $txCommitted) { & $txRollback }
+        throw
+    } finally {
+        Remove-Item -LiteralPath $txDir -Recurse -Force -ErrorAction SilentlyContinue
     }
 
     Move-OtherHkmp (Join-Path $managed 'Mods')
@@ -839,8 +989,8 @@ function Install-Everything {
         $manifestRows['LUMAFLY|InstalledMods.json'] = [pscustomobject]@{
             Kind = 'LUMAFLY'; RelPath = 'InstalledMods.json'; BeforeSha = '1'; AfterSha = (Get-NormalPath $managed).ToLowerInvariant(); BackupRel = $lumaflySig
         }
+        Write-InstallManifest $managed $manifestRows
     }
-    Write-InstallManifest $managed $manifestRows
 
     $from = if ($isStore) { ' from the Xbox app' } elseif ($manifest -or -not $isChosen) { ' from Steam' }
     Write-Host "`nDone! Start Hollow Knight$from and choose: Multiplayer > Host a game > HybridCoop with Steam friends (or Start Multiplayer on Shade-only builds) > both choose a Co-op profile > Host clicks Start co-op." -ForegroundColor Green
@@ -932,12 +1082,16 @@ function Uninstall-Everything {
         }
         $restoredVanilla = $true
     } elseif ($mainRow) {
+        $curGameVer = Find-Version $gameDll
+        $bakGameVer = if (Test-Path -LiteralPath $ownBakPath -PathType Leaf) { Find-Version $ownBakPath } else { $null }
+        $bakVerMatches = (-not $curGameVer) -or (-not $bakGameVer) -or ($curGameVer.Game -eq $bakGameVer.Game)
         if ($curMainSha -ne $mainRow.AfterSha) {
             $partial = $true
             Write-Host '현재 Assembly-CSharp.dll이 EasyHKMP가 설치한 사본과 달라(다른 버전/도구로 교체됨) 덮어쓰지 않고 보존했습니다.' -ForegroundColor Yellow
             Write-Host 'Current Assembly-CSharp.dll differs from the EasyHKMP-installed copy (replaced externally); preserved both current DLL and backup.' -ForegroundColor Yellow
         } elseif ((Test-Path -LiteralPath $ownBakPath -PathType Leaf) -and
             (Test-IsValidVanillaGameDll $ownBakPath) -and
+            $bakVerMatches -and
             (Get-Sha256 $ownBakPath).ToLowerInvariant() -eq $mainRow.BeforeSha) {
             $restoreTmp = "$gameDll.restore.tmp"
             Copy-Item -LiteralPath $ownBakPath -Destination $restoreTmp -Force
@@ -1034,13 +1188,10 @@ function Uninstall-Everything {
                     $remainingRows.Remove($sibKey)
                 }
             } else {
-                # Current file was updated externally (e.g., Steam update): preserve current file!
-                Write-Host "Preserved updated $name (differs from Modding API hash)." -ForegroundColor Green
-                if ($bakSha -eq $row.BeforeSha) {
-                    if (Remove-FileChecked $sibBak) { $remainingRows.Remove($sibKey) } else { $partial = $true }
-                } else {
-                    $remainingRows.Remove($sibKey)
-                }
+                # Current file differs from BOTH pre-install and post-install hashes (externally changed or truncated/damaged):
+                # preserve BOTH current file AND verified backup AND manifest row so recovery is never lost!
+                $partial = $true
+                Write-Host "Preserved changed/damaged $name AND its verified EasyHKMP backup (hash differs from both before/after install)." -ForegroundColor Yellow
             }
         }
 

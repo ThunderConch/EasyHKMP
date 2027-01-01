@@ -70,11 +70,12 @@ public sealed partial class TrialOfRivalsManager {
                 () => {
                     _series.ResetForSession();
                     _config.ResetForSession(0u, _config.EnabledBossMask, _transport?.IsHost ?? true);
+                    _handshake.Reset(_transport?.IsHost ?? true);
+                    _lastAckedGuestToggleSeq = 0u;
+                    _deferredNextPrepConfigSync = null;
                     _prepGen = 0u;
                     _pendingRemoteReady = false;
                     _pendingPartnerArrivedSession = 0u;
-                    _awaitingConfigSync = false;
-                    _awaitingMatchStartAck = false;
                     _activeSessionId = 0u;
                     _groggyBonusAwarded = false;
                     IsMatchActive = false;
@@ -98,8 +99,11 @@ public sealed partial class TrialOfRivalsManager {
                     _roundStartBlueMasks = 0;
                     _transformGen = 0u;
                     _brokenTransformGen = 0u;
+                    _remoteBossLocallyPausedGen = 0u;
                     _endedTransformGens.Clear();
                     _expiredKnockbackGens.Clear();
+                    _endedJarIds.Clear();
+                    _pendingJarMinHits.Clear();
                 },
                 () => _loadout.Restore()
             },

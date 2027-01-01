@@ -38,7 +38,7 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
     private Action<int, uint, bool, float> _onRemoteHitReceived;
     private Action<int, Vector2> _onRemoteAttackHitLocal;
     private Func<bool> _isRoarLocked;
-    private Action<BossAttackSlot, uint> _onLocalActionEnd;
+    private Action<BossAttackSlot, uint, bool, Vector2, float> _onLocalActionEnd;
 
     private GameObject _visualRoot;
     private GameObject _overlayGo;
@@ -80,7 +80,7 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
         Action<int, uint, bool, float> onRemoteHitReceived,
         Action<int, Vector2> onRemoteAttackHitLocal,
         Func<bool> isRoarLocked = null,
-        Action<BossAttackSlot, uint> onLocalActionEnd = null,
+        Action<BossAttackSlot, uint, bool, Vector2, float> onLocalActionEnd = null,
         Action<Vector2> onLocalApexOrbs = null,
         Action<Vector2, float, uint> onLocalLandImpact = null) {
         End(false);
@@ -176,7 +176,7 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
             isFallbackSilhouette: _bossSprite == null, fallbackKind: BrawlBossKind.Hornet, remainingSeconds: remainingSeconds);
     }
 
-    public void OnRemoteActionEnd(BossAttackSlot slot, uint actionId) {
+    public void OnRemoteActionEnd(BossAttackSlot slot, uint actionId, bool landed = false, Vector2 landPos = default, float landFacing = 1f) {
         if (!IsActive || _isLocal) return;
         _remoteActionOrder.MarkEnded(actionId);
         RemoteBossStrikeZone.EndAction(actionId, slot);
@@ -188,7 +188,7 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
     public void OnRemoteApexOrbs(Vector2 apexPos) { }
     public void OnRemoteLandImpact(Vector2 landPos, float facing, uint actionId) { }
 
-    public void PlayRemoteAction(BossAttackSlot slot, Vector2 pos, float facing, uint actionId) {
+    public void PlayRemoteAction(BossAttackSlot slot, Vector2 pos, float facing, uint actionId, float ownerRemainingSeconds = 15f) {
         if (!IsActive || !_host || !_remoteActionOrder.TryStart(actionId)) return;
         _facing = facing >= 0f ? 1f : -1f;
         _remoteLockActionId = actionId;
@@ -196,39 +196,49 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
 
         switch (slot) {
             case BossAttackSlot.GroundAttack:
-                _remoteActionLockUntil = Time.time + 0.38f;
+                _remoteActionLockUntil = Time.time + Min(0.38f, ownerRemainingSeconds);
                 PlayAnim("G Dash", "G Dash Antic", "Dash", "Idle");
                 NativeFx.PlaySfx(NativeFx.TryGetDashClip(), 0.65f, 1.18f);
-                // Follow Hornet's moving Transform and match local 0.14s windup before damage activates.
-                SpawnRemoteStrikeZone(_host, new Vector2(_facing * 0.75f, 0.1f), new Vector2(2.6f, 1.5f), 0.36f, 0.14f, 1, false, BossAttackSlot.GroundAttack, actionId);
+                // B09: Never spawn strike hitbox if owner's remaining boss time cannot clear the windup.
+                if (ownerRemainingSeconds > 0.14f) {
+                    SpawnRemoteStrikeZone(_host, new Vector2(_facing * 0.75f, 0.1f), new Vector2(2.6f, 1.5f),
+                        Min(0.36f, ownerRemainingSeconds), 0.14f, 1, false, BossAttackSlot.GroundAttack, actionId);
+                }
                 break;
 
             case BossAttackSlot.AirAttack:
-                _remoteActionLockUntil = Time.time + 0.42f;
+                _remoteActionLockUntil = Time.time + Min(0.42f, ownerRemainingSeconds);
                 PlayAnim("A Dash", "A Dash Antic", "Dash", "Idle");
                 NativeFx.PlaySfx(NativeFx.TryGetDashClip(), 0.65f, 1.28f);
-                // Match local 0.12s dive anticipation before damage activates.
-                SpawnRemoteStrikeZone(_host, new Vector2(_facing * 0.6f, -0.45f), new Vector2(2.4f, 2.2f), 0.40f, 0.12f, 1, false, BossAttackSlot.AirAttack, actionId);
+                if (ownerRemainingSeconds > 0.12f) {
+                    SpawnRemoteStrikeZone(_host, new Vector2(_facing * 0.6f, -0.45f), new Vector2(2.4f, 2.2f),
+                        Min(0.40f, ownerRemainingSeconds), 0.12f, 1, false, BossAttackSlot.AirAttack, actionId);
+                }
                 break;
 
             case BossAttackSlot.GroundSpell:
-                _remoteActionLockUntil = Time.time + 0.32f;
+                _remoteActionLockUntil = Time.time + Min(0.32f, ownerRemainingSeconds);
                 PlayAnim("Throw", "Throw Antic", "Attack", "Idle");
                 NativeFx.PlaySfx(NativeFx.TryGetShadowDashClip(), 0.58f, 1.32f);
-                HornetNeedleProjectile.Spawn(pos + new Vector2(_facing * 0.8f, 0.1f), _facing, _refBody,
-                    harmLocalHero: true, onHitHero: p => _onRemoteAttackHitLocal?.Invoke(1, p));
+                if (ownerRemainingSeconds > 0.05f) {
+                    HornetNeedleProjectile.Spawn(pos + new Vector2(_facing * 0.8f, 0.1f), _facing, _refBody,
+                        harmLocalHero: true, onHitHero: p => _onRemoteAttackHitLocal?.Invoke(1, p));
+                }
                 break;
 
             case BossAttackSlot.AirSpell:
-                _remoteActionLockUntil = Time.time + 0.70f;
+                _remoteActionLockUntil = Time.time + Min(0.70f, ownerRemainingSeconds);
                 PlayAnim("Sphere Antic A", "Sphere Attack", "Sphere", "Idle");
                 NativeFx.PlayChargeCue(NativeFx.TryGetFocusChargeClip(), 0.45f, 1.18f);
-                // 0.18s visual telegraph before Gossamer Storm damage activates (total 0.70s).
-                SpawnRemoteStrikeZone(_host, Vector2.zero, new Vector2(5.7f, 5.7f), 0.70f, 0.18f, 2, true, BossAttackSlot.AirSpell, actionId);
+                // B09: 0.18s visual telegraph before Gossamer Storm activates; skip hitbox if owner expires first!
+                if (ownerRemainingSeconds > 0.18f) {
+                    SpawnRemoteStrikeZone(_host, Vector2.zero, new Vector2(5.7f, 5.7f),
+                        Min(0.70f, ownerRemainingSeconds), 0.18f, 2, true, BossAttackSlot.AirSpell, actionId);
+                }
                 break;
 
             case BossAttackSlot.Backstep:
-                _remoteActionLockUntil = Time.time + 0.24f;
+                _remoteActionLockUntil = Time.time + Min(0.24f, ownerRemainingSeconds);
                 PlayAnim("Evade", "Jump", "Idle");
                 NativeFx.PlaySfx(NativeFx.TryGetWallJumpClip(), 0.45f, 1.15f);
                 break;
@@ -319,7 +329,7 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
                 _activeAction = 0;
                 _activeActionId = 0u;
                 _stormBurstFired = false;
-                if (endedEarly) _onLocalActionEnd?.Invoke(finished, finishedId);
+                if (endedEarly) _onLocalActionEnd?.Invoke(finished, finishedId, false, Vector2.zero, 1f);
                 UpdateLocomotionAnim(hero, body, 0f);
             }
             return;

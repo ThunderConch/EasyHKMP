@@ -33,11 +33,12 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
     private StubHud _hud;
     private readonly TrialSeriesState _series = new();
     private readonly TrialMatchConfig _config = new();
+    private readonly TrialPrepHandshake _handshake = new();
+    private uint _lastAckedGuestToggleSeq;
+    private byte[] _deferredNextPrepConfigSync;
     private uint _prepGen;
     private bool _pendingRemoteReady;
     private uint _pendingPartnerArrivedSession;
-    private bool _awaitingConfigSync;
-    private bool _awaitingMatchStartAck;
     private uint _activeSessionId;
     private bool _groggyBonusAwarded;
     private bool _arenaGeometryLatched;
@@ -59,8 +60,11 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
     private int _roundStartBlueMasks;
     private uint _transformGen;
     private uint _brokenTransformGen;
+    private uint _remoteBossLocallyPausedGen;
     private readonly HashSet<uint> _endedTransformGens = new();
     private readonly HashSet<uint> _expiredKnockbackGens = new();
+    private readonly HashSet<int> _endedJarIds = new();
+    private readonly Dictionary<int, byte> _pendingJarMinHits = new();
     private readonly StubLoadout _loadout = new();
     private string _postCleanupPrompt;
     private float _postCleanupPromptSeconds;
@@ -145,8 +149,8 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
             IsPrepPhase = true,
             _activeSessionId = 42u,
             _pendingRemoteReady = true,
-            _awaitingConfigSync = true,
-            _awaitingMatchStartAck = true,
+            _lastAckedGuestToggleSeq = 4u,
+            _deferredNextPrepConfigSync = new byte[] { 19, 3 },
             _arenaGeometryLatched = true,
             _partnerArrivedInArena = true,
             _inCountdown = true,
@@ -162,6 +166,9 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         };
         mgr._endedTransformGens.Add(7u);
         mgr._expiredKnockbackGens.Add(7u);
+        mgr._endedJarIds.Add(3);
+        mgr._pendingJarMinHits[4] = 2;
+        mgr._handshake.HostBeginProposal(1u, 1u, 1u, 10f);
         mgr._series.SetTarget(2);
         mgr._series.RecordRoundWin(true, 1);
         mgr._config.ResetForSession(42u, 7UL, isHost: true);
@@ -185,10 +192,12 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
             "M6 production CleanupMatchState restores TrialLoadoutSnapshot exactly once");
         check(!mgr.IsMatchActive && !mgr.IsPrepPhase && mgr._activeSessionId == 0u &&
               mgr._prepGen == 0u && mgr._config.SessionId == 0u &&
-              !mgr._pendingStartAfterWarp && !mgr._awaitingConfigSync && !mgr._awaitingMatchStartAck &&
+              !mgr._pendingStartAfterWarp && !mgr._handshake.IsHostProposalPending &&
+              mgr._lastAckedGuestToggleSeq == 0u && mgr._deferredNextPrepConfigSync == null &&
               mgr._endedTransformGens.Count == 0 && mgr._expiredKnockbackGens.Count == 0 &&
+              mgr._endedJarIds.Count == 0 && mgr._pendingJarMinHits.Count == 0 &&
               mgr._series.HostWins == 0,
-            "M6 production CleanupMatchState resets all match/prep/session/config/series flags");
+            "M6 production CleanupMatchState resets all match/prep/session/config/series/handshake/jar flags");
         check(mgr._stoppedCoroutines == 5 && savedPrep.StoodUp && mgr._prepRoom == null &&
               mgr._bossEnded && mgr._jarDespawned && savedRemoteFlare.Disposed && savedLocalFlare.Disposed &&
               !mgr._hud.Active && !mgr._hud.LocalBossLocked && mgr._hud.PrepPrompt == null,

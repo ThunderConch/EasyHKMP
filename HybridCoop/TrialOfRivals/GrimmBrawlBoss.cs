@@ -39,7 +39,7 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
     private Action<int, uint, bool, float> _onRemoteHitReceived;
     private Action<int, Vector2> _onRemoteAttackHitLocal;
     private Func<bool> _isRoarLocked;
-    private Action<BossAttackSlot, uint> _onLocalActionEnd;
+    private Action<BossAttackSlot, uint, bool, Vector2, float> _onLocalActionEnd;
     private Action<Vector2> _onLocalApexOrbs;
 
     private GameObject _visualRoot;
@@ -69,6 +69,7 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
     private float _actionDuration;
     private float _actionFacing = 1f;
     private bool _actionPhaseFired;
+    private bool _uppercutAscentStarted;
     private bool _uppercutRose;
     private bool _diveLanded;
     private Vector3 _remotePrevPos;
@@ -87,7 +88,7 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
         Action<int, uint, bool, float> onRemoteHitReceived,
         Action<int, Vector2> onRemoteAttackHitLocal,
         Func<bool> isRoarLocked = null,
-        Action<BossAttackSlot, uint> onLocalActionEnd = null,
+        Action<BossAttackSlot, uint, bool, Vector2, float> onLocalActionEnd = null,
         Action<Vector2> onLocalApexOrbs = null,
         Action<Vector2, float, uint> onLocalLandImpact = null) {
         End(false);
@@ -183,7 +184,7 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
             isFallbackSilhouette: _bossSprite == null, fallbackKind: BrawlBossKind.Grimm, remainingSeconds: remainingSeconds);
     }
 
-    public void OnRemoteActionEnd(BossAttackSlot slot, uint actionId) {
+    public void OnRemoteActionEnd(BossAttackSlot slot, uint actionId, bool landed = false, Vector2 landPos = default, float landFacing = 1f) {
         if (!IsActive || _isLocal) return;
         _remoteActionOrder.MarkEnded(actionId);
         BrawlBossCommon.SharedRemoteStrikeZone.EndAction(actionId, slot);
@@ -201,7 +202,7 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
 
     public void OnRemoteLandImpact(Vector2 landPos, float facing, uint actionId) { }
 
-    public void PlayRemoteAction(BossAttackSlot slot, Vector2 pos, float facing, uint actionId) {
+    public void PlayRemoteAction(BossAttackSlot slot, Vector2 pos, float facing, uint actionId, float ownerRemainingSeconds = 15f) {
         if (!IsActive || !_host || !_remoteActionOrder.TryStart(actionId)) return;
         _facing = facing >= 0f ? 1f : -1f;
         _remoteLockActionId = actionId;
@@ -209,42 +210,50 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
 
         switch (slot) {
             case BossAttackSlot.GroundAttack:
-                _remoteActionLockUntil = Time.time + 0.72f;
+                _remoteActionLockUntil = Time.time + Min(0.72f, ownerRemainingSeconds);
                 PlayAnim("Uppercut Antic", "Uppercut", "Slash Antic", "Slash", "Idle");
                 NativeFx.PlaySfx(NativeFx.TryGetShadowDashClip(), 0.62f, 1.22f);
-                BrawlBossCommon.SharedRemoteStrikeZone.Spawn(
-                    _host, new Vector2(_facing * 0.85f, 0.35f), new Vector2(2.5f, 2.7f),
-                    duration: 0.56f, windupDelay: 0.14f,
-                    onHitHero: p => _onRemoteAttackHitLocal?.Invoke(2, p), slot: BossAttackSlot.GroundAttack, actionId: actionId);
+                if (ownerRemainingSeconds > 0.14f) {
+                    BrawlBossCommon.SharedRemoteStrikeZone.Spawn(
+                        _host, new Vector2(_facing * 0.85f, 0.35f), new Vector2(2.5f, 2.7f),
+                        duration: Min(0.56f, ownerRemainingSeconds), windupDelay: 0.14f,
+                        onHitHero: p => _onRemoteAttackHitLocal?.Invoke(2, p), slot: BossAttackSlot.GroundAttack, actionId: actionId);
+                }
                 // B05: Orbs spawn on exact authoritative BossApexOrbs arrival (no blind position guess).
                 break;
 
             case BossAttackSlot.AirAttack:
-                _remoteActionLockUntil = Time.time + 0.52f;
+                _remoteActionLockUntil = Time.time + Min(0.52f, ownerRemainingSeconds);
                 PlayAnim("Air Dash", "Slash", "Evade", "Idle");
                 NativeFx.PlaySfx(NativeFx.TryGetDashClip(), 0.65f, 1.32f);
-                BrawlBossCommon.SharedRemoteStrikeZone.Spawn(
-                    _host, new Vector2(_facing * 0.55f, -0.30f), new Vector2(2.4f, 2.1f),
-                    duration: 0.48f, windupDelay: 0.10f,
-                    onHitHero: p => _onRemoteAttackHitLocal?.Invoke(1, p), slot: BossAttackSlot.AirAttack, actionId: actionId);
+                if (ownerRemainingSeconds > 0.10f) {
+                    BrawlBossCommon.SharedRemoteStrikeZone.Spawn(
+                        _host, new Vector2(_facing * 0.55f, -0.30f), new Vector2(2.4f, 2.1f),
+                        duration: Min(0.48f, ownerRemainingSeconds), windupDelay: 0.10f,
+                        onHitHero: p => _onRemoteAttackHitLocal?.Invoke(1, p), slot: BossAttackSlot.AirAttack, actionId: actionId);
+                }
                 break;
 
             case BossAttackSlot.GroundSpell:
-                _remoteActionLockUntil = Time.time + 0.42f;
+                _remoteActionLockUntil = Time.time + Min(0.42f, ownerRemainingSeconds);
                 PlayAnim("Cast", "Cast Antic", "Spike Attack", "Idle");
                 PlayFlameSfx();
-                SpawnFirebatsVolley(pos, _facing, harmLocalHero: true);
+                if (ownerRemainingSeconds > 0.05f) {
+                    SpawnFirebatsVolley(pos, _facing, harmLocalHero: true);
+                }
                 break;
 
             case BossAttackSlot.AirSpell:
-                _remoteActionLockUntil = Time.time + 0.60f;
+                _remoteActionLockUntil = Time.time + Min(0.60f, ownerRemainingSeconds);
                 PlayAnim("Balloon", "Spike Attack", "Cast", "Roar", "Idle");
                 PlayFlameSfx();
-                SpawnFlamePillarsVolley(pos, _facing, harmLocalHero: true);
+                if (ownerRemainingSeconds > 0.10f) {
+                    SpawnFlamePillarsVolley(pos, _facing, harmLocalHero: true);
+                }
                 break;
 
             case BossAttackSlot.Backstep:
-                _remoteActionLockUntil = Time.time + 0.24f;
+                _remoteActionLockUntil = Time.time + Min(0.24f, ownerRemainingSeconds);
                 _remoteTeleportInvulnUntil = Time.unscaledTime + TeleportInvulnSeconds;
                 PlayAnim("Tele Out", "Tele In", "Evade", "Bow", "Idle");
                 GrimmTeleportPlumeFx.Spawn(_host.position, _refBody);
@@ -301,14 +310,20 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
             _actionTimer += dt;
             if (body) {
                 if (_activeAction == BossAttackSlot.GroundAttack) {
-                    // B05: 0.14s windup -> 0.22s forward dash -> 0.12s upward drive -> natural gravity deceleration
-                    // emitting the 3 flame orbs ONCE at the exact true apex (vy <= 0 or actual ceiling contact <= 0.85u).
+                    // B05: 0.14s windup -> 0.22s forward dash -> guaranteed upward drive (even across a large dt spike)
+                    // -> natural gravity deceleration emitting the 3 flame orbs ONLY on genuine post-ascent apex
+                    // (vy <= 0.1f) or ceiling contact (<= 0.85u), NEVER from timeout recovery on the floor!
                     if (_actionTimer < 0.14f) {
                         BrawlBossCommon.SetVelocity(body, Vector2.zero);
                     } else if (_actionTimer < 0.36f) {
                         BrawlBossCommon.SetVelocity(body, new Vector2(_actionFacing * 22.0f, 0f));
-                    } else if (_actionTimer < 0.48f && !_actionPhaseFired) {
-                        _uppercutRose = true;
+                    } else if (!_actionPhaseFired && (!_uppercutAscentStarted || _actionTimer < 0.48f)) {
+                        if (!_uppercutAscentStarted) {
+                            _uppercutAscentStarted = true;
+                            _uppercutRose = true;
+                            // Guarantee enough remaining duration to reach true apex even if dt skipped 0.36..0.48s.
+                            _actionDuration = Max(_actionDuration, _actionTimer + 0.28f);
+                        }
                         BrawlBossCommon.SetVelocity(body, new Vector2(_actionFacing * 4.5f, 15.5f));
                         bool hitCeiling = Physics2D.Raycast(_host.position, Vector2.up, 0.85f, BrawlBossCommon.TerrainMask).collider != null;
                         if (hitCeiling) {
@@ -324,7 +339,7 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
                         float curVy = BrawlBossCommon.GetVelocity(body).y;
                         BrawlBossCommon.SetVelocity(body, new Vector2(_actionFacing * 3.0f, curVy));
                         bool hitCeiling = Physics2D.Raycast(_host.position, Vector2.up, 0.85f, BrawlBossCommon.TerrainMask).collider != null;
-                        if (!_actionPhaseFired && ((_uppercutRose && curVy <= 0.1f) || hitCeiling || _actionTimer >= _actionDuration - 0.02f)) {
+                        if (!_actionPhaseFired && _uppercutRose && (curVy <= 0.1f || hitCeiling)) {
                             _actionPhaseFired = true;
                             Vector2 apex = _host.position;
                             PlayFlameSfx();
@@ -363,10 +378,11 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
                 _activeAction = 0;
                 _activeActionId = 0u;
                 _actionPhaseFired = false;
+                _uppercutAscentStarted = false;
                 _uppercutRose = false;
                 bool wasDive = finished == BossAttackSlot.AirAttack && _diveLanded;
                 _diveLanded = false;
-                if (wasDive) _onLocalActionEnd?.Invoke(finished, finishedId);
+                if (wasDive) _onLocalActionEnd?.Invoke(finished, finishedId, false, Vector2.zero, 1f);
                 UpdateLocomotionAnim(hero, body, 0f);
             }
             return;
@@ -401,6 +417,7 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
                 _actionDuration = 0.72f;
                 _actionFacing = _facing;
                 _actionPhaseFired = false;
+                _uppercutAscentStarted = false;
                 _uppercutRose = false;
                 PlayAnim("Uppercut Antic", "Uppercut", "Slash Antic", "Slash", "Idle");
                 NativeFx.PlaySfx(NativeFx.TryGetShadowDashClip(), 0.65f, 1.22f);

@@ -10,6 +10,7 @@ Usage:
   python installer/package.py REFERENCES_1.5.78 REFERENCES_1.5.12620 [--dotnet PATH]
 """
 import argparse
+import hashlib
 import io
 import os
 import pathlib
@@ -53,6 +54,7 @@ for path in linux.values():
     if b"\r" in raw:
         path.write_bytes(raw.replace(b"\r\n", b"\n"))
 
+checksum_lines = ["# EasyHKMP mod payload checksums v1 (RELPATH\tSIZE\tSHA256)"]
 for folder, (version, references) in builds.items():
     references = pathlib.Path(references).resolve()
     if (references / "TeamCherry.TK2D.dll").exists() != (version == "1.5.12620"):
@@ -78,8 +80,21 @@ for folder, (version, references) in builds.items():
         "FORK_CHANGES.md": root / "FORK_CHANGES.md",
         "BouncyCastle-LICENSE.md": root / "installer" / "BouncyCastle-LICENSE.md",
     }
+    for req_dll in ("HKMP.dll", "BouncyCastle.Cryptography.dll"):
+        dll_path = mod[req_dll]
+        if not dll_path.exists():
+            sys.exit(f"Not packaged: {dll_path} is missing.")
+        raw_dll = dll_path.read_bytes()
+        sha_hex = hashlib.sha256(raw_dll).hexdigest()
+        checksum_lines.append(f"{folder}/{req_dll}\t{len(raw_dll)}\t{sha_hex}")
     files |= {f"files/{folder}/{name}": path for name, path in mod.items()}
     manual |= {f"{manual_folders[folder]}/Mods/HKMP/{name}": path for name, path in mod.items()}
+
+checksums_file = root / "installer" / "OneClickInstaller" / "obj" / "checksums.tsv"
+checksums_file.parent.mkdir(parents=True, exist_ok=True)
+checksums_file.write_bytes(("\n".join(checksum_lines) + "\n").encode("utf-8"))
+files["files/checksums.tsv"] = checksums_file
+manual["checksums.tsv"] = checksums_file
 
 for path in (files | manual).values():
     if not path.exists():

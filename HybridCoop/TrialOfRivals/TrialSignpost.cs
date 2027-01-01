@@ -16,6 +16,8 @@ internal sealed class TrialSignpost : MonoBehaviour {
 
     private static bool _sceneHookRegistered;
     private static TrialSignpost _activeSignpost;
+    private static bool _savingForOverlay;
+    private static uint _saveRequestGen;
 
     private SoulFlare _flare;
     private Action _onInteract;
@@ -40,6 +42,9 @@ internal sealed class TrialSignpost : MonoBehaviour {
             Destroy(_activeSignpost.gameObject);
             _activeSignpost = null;
         }
+        // TE-10: Invalidate any in-flight solo save callback whenever leaving the lobby scene.
+        _saveRequestGen++;
+        _savingForOverlay = false;
         if (to.name != ColosseumLobbyScene) return;
 
         TrialUnlockStore.MarkUnlocked();
@@ -67,23 +72,36 @@ internal sealed class TrialSignpost : MonoBehaviour {
                     "Waiting for a partner to join the room before starting Trial of Rivals.",
                     "동료가 방에 참가하면 결투의 시련을 시작할 수 있습니다."));
             } else {
-                // Solo play (TE-05): persist the current solo save and wait for save confirmation
-                // before opening the in-game Trial-Only multiplayer overlay HUD.
+                // Solo play (TE-05 / TE-10): guard against duplicate saves & delayed callbacks after scene/profile change.
+                if (_savingForOverlay) return;
                 var gm = GameManager.UnsafeInstance;
-                if (gm) {
+                var signpost = _activeSignpost;
+                if (gm && signpost) {
+                    int expectedProfile = gm.profileID;
+                    uint reqGen = ++_saveRequestGen;
+                    _savingForOverlay = true;
                     try {
-                        gm.SaveGame(gm.profileID, saved => {
+                        gm.SaveGame(expectedProfile, saved => {
+                            if (reqGen != _saveRequestGen) return;
+                            _savingForOverlay = false;
+                            var curGm = GameManager.UnsafeInstance;
+                            if (!signpost || _activeSignpost != signpost || !curGm ||
+                                UnitySceneManager.GetActiveScene().name != ColosseumLobbyScene ||
+                                curGm.profileID != expectedProfile) {
+                                return;
+                            }
                             if (saved) {
                                 NativeFx.PlayBeaconChime(true);
                                 Hkmp.Ui.UiManager.Instance?.OpenSoloConnectOverlay();
                             } else {
-                                _activeSignpost?.ShowNotice(Hkmp.Ui.CoopText.Pick(
+                                signpost.ShowNotice(Hkmp.Ui.CoopText.Pick(
                                     "Could not save your solo game — please try again.",
                                     "솔로 세이브 저장에 실패했습니다. 다시 시도해 주세요."));
                             }
                         });
                     } catch {
-                        _activeSignpost?.ShowNotice(Hkmp.Ui.CoopText.Pick(
+                        if (reqGen == _saveRequestGen) _savingForOverlay = false;
+                        signpost.ShowNotice(Hkmp.Ui.CoopText.Pick(
                             "Could not save your solo game — please try again.",
                             "솔로 세이브 저장에 실패했습니다. 다시 시도해 주세요."));
                     }

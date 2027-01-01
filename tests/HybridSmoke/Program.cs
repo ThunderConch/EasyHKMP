@@ -805,33 +805,236 @@ Gameplay.Run(Check);
     Check(pc1 == 40 && pc2 == 14 && partialCapBucket.CurrentHp == 82 && bigNail == 54 && bigNailBucket.CurrentHp == 82,
         "R1: TrialArmorBucket enforces partial castRemaining (14) after full drain and clamps oversized single hit to 40% (54)");
 
-    // R8 (EasyHKMPTransportAdapter.Dispatch.cs): Production transport dispatch/send/relay filter tests!
-    int dispatchedCount = 0;
+    // R8 + D20 (Kill M15): Production transport SendOutgoing / RelayPacket / DispatchIncoming with recording sinks!
+    int sentReliable = 0, sentUnreliable = 0, relayed = 0, dispatchedCount = 0;
     foreach (HybridPacketId pid in Enum.GetValues(typeof(HybridPacketId))) {
         byte raw = (byte)pid;
-        Check(EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.ShouldSendOutgoing(true, raw) &&
-              EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.ShouldRelayPacket(raw) &&
-              EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.DispatchIncoming(true, 1, 1, raw, new byte[] { raw }, (_, _, _) => dispatchedCount++),
-            $"R8: EasyHKMPTransportDispatch accepts {pid} ({raw}) across send/relay/incoming");
+        int prevRel = sentReliable, prevUnrel = sentUnreliable, prevRelay = relayed, prevDisp = dispatchedCount;
+        bool okSendRel = EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.SendOutgoing(
+            true, raw, new byte[] { raw }, 2048, reliable: true,
+            (_, _) => sentReliable++, (_, _) => sentUnreliable++);
+        bool okSendUnrel = EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.SendOutgoing(
+            true, raw, new byte[] { raw }, 2048, reliable: false,
+            (_, _) => sentReliable++, (_, _) => sentUnreliable++);
+        bool okRelay = EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.RelayPacket(raw, hasValidPair: true, () => relayed++);
+        bool okDisp = EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.DispatchIncoming(
+            true, 1, 1, raw, new byte[] { raw }, (_, _, _) => dispatchedCount++);
+        Check(okSendRel && okSendUnrel && okRelay && okDisp &&
+              sentReliable == prevRel + 1 && sentUnreliable == prevUnrel + 1 &&
+              relayed == prevRelay + 1 && dispatchedCount == prevDisp + 1,
+            $"D20/M15: EasyHKMPTransportDispatch enqueues exactly once for {pid} ({raw}) across reliable/unreliable/relay/incoming");
     }
-    Check(dispatchedCount == Enum.GetValues(typeof(HybridPacketId)).Length &&
-          !EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.ShouldSendOutgoing(true, 209) &&
-          !EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.ShouldRelayPacket(209) &&
-          !EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.DispatchIncoming(true, 1, 1, 209, new byte[] { 1 }, (_, _, _) => dispatchedCount++) &&
+    int beforeReject = sentReliable + sentUnreliable + relayed + dispatchedCount;
+    foreach (byte badId in new byte[] { 199, 209 }) {
+        Check(!EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.SendOutgoing(true, badId, new byte[] { 1 }, 2048, true, (_, _) => sentReliable++, (_, _) => sentUnreliable++) &&
+              !EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.RelayPacket(badId, true, () => relayed++) &&
+              !EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.DispatchIncoming(true, 1, 1, badId, new byte[] { 1 }, (_, _, _) => dispatchedCount++),
+            $"D20/M15: EasyHKMPTransportDispatch drops unallocated ID {badId}");
+    }
+    Check(!EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.SendOutgoing(false, (byte)HybridPacketId.TrialOfRivals, new byte[] { 1 }, 2048, true, (_, _) => sentReliable++, (_, _) => sentUnreliable++) &&
+          !EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.RelayPacket((byte)HybridPacketId.TrialOfRivals, false, () => relayed++) &&
           !EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.DispatchIncoming(true, 1, 2, (byte)HybridPacketId.TrialOfRivals, new byte[] { 1 }, (_, _, _) => dispatchedCount++) &&
-          !EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.DispatchIncoming(false, 1, 1, (byte)HybridPacketId.TrialOfRivals, new byte[] { 1 }, (_, _, _) => dispatchedCount++),
-        "R8: EasyHKMPTransportDispatch rejects unallocated ID 209, wrong sender, and disconnected state");
+          !EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.DispatchIncoming(false, 1, 1, (byte)HybridPacketId.TrialOfRivals, new byte[] { 1 }, (_, _, _) => dispatchedCount++) &&
+          sentReliable + sentUnreliable + relayed + dispatchedCount == beforeReject,
+        "D20/M15: EasyHKMPTransportDispatch enqueues 0 times on disconnected, invalid pair, wrong sender, or bad ID");
+    bool oversizedThrew = false;
+    try { EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.SendOutgoing(true, (byte)HybridPacketId.TrialOfRivals, new byte[2049], 2048, true, (_, _) => { }, (_, _) => { }); }
+    catch (ArgumentOutOfRangeException) { oversizedThrew = true; }
+    Check(oversizedThrew, "D20: EasyHKMPTransportDispatch.SendOutgoing throws on oversized payload (> 2048 bytes)");
 
-    // TC-09: Out-of-order jar hits (0.26s then 0.00s) both accepted while duplicate hitSeq & <0.25s are dropped!
+    // N15: Server BossSettings monotonic sequence extraction ignores room-latch [0xFF,0xFE] and rejects out-of-order [12 ON, 11 OFF]
+    byte[] MakeBossSettings(bool share, uint seq) {
+        var buf = new byte[15];
+        BitConverter.GetBytes(1.5f).CopyTo(buf, 0);
+        BitConverter.GetBytes(1.0f).CopyTo(buf, 4);
+        buf[10] = (byte)(share ? 1 : 0);
+        BitConverter.GetBytes(seq).CopyTo(buf, 11);
+        return buf;
+    }
+    var srvSettingsGate = new MonotonicSequenceGate();
+    bool srvShare = false;
+    Check(EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.TryExtractHostShareFieldEnemies((byte)HybridPacketId.BossSettings, MakeBossSettings(true, 12u), out bool s12, out uint q12) &&
+          srvSettingsGate.TryAccept(q12), "N15: server extracts and accepts newer seq=12 ShareFieldEnemies=ON");
+    srvShare = s12;
+    Check(EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.TryExtractHostShareFieldEnemies((byte)HybridPacketId.BossSettings, MakeBossSettings(false, 11u), out _, out uint q11) &&
+          !srvSettingsGate.TryAccept(q11) && srvShare,
+        "N15: server rejects stale out-of-order seq=11 ShareFieldEnemies=OFF");
+    Check(!EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.TryExtractHostShareFieldEnemies((byte)HybridPacketId.BossSettings, new byte[] { 0xFF, 0xFE, 1, 2, 3, 4, 5, 6, 7, 8, 0, 1, 0, 0, 0 }, out _, out _),
+        "N15: server ignores [0xFF, 0xFE] room-latch notices when syncing HybridShareFieldEnemies");
+
+    // N14: Real CoopSlotMetadataStore atomic quarantine aborts clear on locked JSON and restores on failed native clear
+    string n14Dir = Path.Combine(Path.GetTempPath(), "EasyHKMP-n14-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(n14Dir);
+    try {
+        string metaPath = Path.Combine(n14Dir, "hybrid_coop_slot1.json");
+        File.WriteAllText(metaPath, "{\"SlotId\":1,\"old\":true}");
+        using (var lockStream = new FileStream(metaPath, FileMode.Open, FileAccess.Read, FileShare.Read)) {
+            bool lockedMove = CoopSlotMetadataStore.TryQuarantineBeforeClear(metaPath, out string lockedQ);
+            Check(!lockedMove && lockedQ == null && File.Exists(metaPath),
+                "N14: TryQuarantineBeforeClear aborts BEFORE native .dat clear when JSON is read-locked");
+        }
+        bool unlockedMove = CoopSlotMetadataStore.TryQuarantineBeforeClear(metaPath, out string q1);
+        Check(unlockedMove && !File.Exists(metaPath) && File.Exists(q1),
+            "N14: TryQuarantineBeforeClear moves unlocked JSON aside");
+        bool restored = !CoopSlotMetadataStore.CompleteClear(metaPath, q1, nativeCleared: false);
+        Check(restored && File.Exists(metaPath) && !File.Exists(q1),
+            "N14: CompleteClear restores quarantined JSON when native ClearSaveFile fails");
+        bool move2 = CoopSlotMetadataStore.TryQuarantineBeforeClear(metaPath, out string q2);
+        bool done = CoopSlotMetadataStore.CompleteClear(metaPath, q2, nativeCleared: true);
+        Check(move2 && done && !File.Exists(metaPath) && !File.Exists(q2),
+            "N14: CompleteClear deletes quarantined JSON after native ClearSaveFile succeeds");
+    } finally {
+        try { Directory.Delete(n14Dir, true); } catch { }
+    }
+
+    // N16: CoopBenchMergePolicy.MergeMissingBenches preserves benches visited while async native .dat save was in flight
+    var capturedBenches = new List<BenchVisit> { new() { Scene = "Town", Marker = "b1", X = 10f, Y = 5f } };
+    var liveBenches = new List<BenchVisit> {
+        new() { Scene = "Town", Marker = "b1", X = 10f, Y = 5f },
+        new() { Scene = "Crossroads_04", Marker = "b2", X = 20f, Y = 5f }
+    };
+    CoopBenchMergePolicy.MergeMissingBenches(capturedBenches, liveBenches, b => b.Key);
+    Check(capturedBenches.Count == 2 && capturedBenches.Exists(b => b.Scene == "Crossroads_04"),
+        "N16: MergeMissingBenches merges benches discovered during in-flight async save without duplicating existing ones");
+
+    // S2: Finite one-shot wipe grace per episode NEVER loops infinitely across 20x 1.5s ticks (t=0..30s)
+    var s2Tracker = new RescueHitTracker();
+    s2Tracker.RecordHit(episode: 7u, damage: 9, out _);
+    s2Tracker.RecordHit(episode: 7u, damage: 9, out _); // 18 unacked vs 18 remaining
+    Check(s2Tracker.IsWipeGraceActive(7u, 18, now: 0.0f, graceSeconds: 1.5f), "S2: grace arms once at t=0.0s");
+    Check(s2Tracker.IsWipeGraceActive(7u, 18, now: 1.4f, graceSeconds: 1.5f), "S2: grace remains active at t=1.4s");
+    int wipes = 0;
+    for (int step = 1; step <= 20; step++) {
+        float t = step * 1.5f;
+        if (!s2Tracker.IsWipeGraceActive(7u, 18, now: t, graceSeconds: 1.5f)) wipes++;
+    }
+    Check(wipes == 20 && s2Tracker.SumUnacked() == 0 && !s2Tracker.HasExpiredGrace(7u, 31.5f),
+        "S2: one-shot episode grace permanently expires at t=1.5s, clears unacked hits, and never re-arms across t=1.5..30.0s");
+    s2Tracker.RecordHit(episode: 7u, damage: 18, out _);
+    Check(!s2Tracker.IsWipeGraceActive(7u, 18, now: 32.0f, graceSeconds: 1.5f),
+        "S2: expired episode never re-arms wipe grace even if another hit is recorded on the same episode");
+
+    // TC-09: Out-of-order jar hits AFTER a prior delayed hit ([10.00, 10.52, 10.26] + Host hit) break the jar cleanly,
+    // while forged clock span (1.50s within 0.11s active jar lifetime) is still rejected!
     var oooJar = new EasyHKMP.HybridCoop.TrialOfRivals.TrialJarState();
     oooJar.ScheduleNext(0f, 1f);
-    oooJar.TrySpawn(2f, false, 100f);
-    oooJar.TryRegisterHit(oooJar.JarId, 1, 3.00f, out bool ojhLate, senderNow: 10.26f, hitSeq: 2);
-    oooJar.TryRegisterHit(oooJar.JarId, 1, 3.02f, out bool ojhEarly, senderNow: 10.00f, hitSeq: 1);
-    oooJar.TryRegisterHit(oooJar.JarId, 1, 3.03f, out bool ojhDup, senderNow: 10.00f, hitSeq: 1);
-    oooJar.TryRegisterHit(oooJar.JarId, 1, 3.04f, out bool ojhClose, senderNow: 10.10f, hitSeq: 3);
-    Check(ojhLate && ojhEarly && !ojhDup && !ojhClose && oooJar.HitsRemaining == 2,
-        "TC-09: TrialJarState accepts out-of-order [10.26s, 10.00s] hits and rejects duplicate hitSeq/<0.25s");
+    oooJar.TrySpawn(1.0f, false, 100f); // Landed at 1.67s
+    oooJar.TryRegisterHit(oooJar.JarId, 2, 3.00f, out bool g1, senderNow: 10.00f, hitSeq: 1);
+    oooJar.TryRegisterHit(oooJar.JarId, 1, 3.02f, out bool h1, senderNow: 50.00f, hitSeq: 1);
+    oooJar.TryRegisterHit(oooJar.JarId, 2, 3.04f, out bool g3, senderNow: 10.52f, hitSeq: 3);
+    bool g2Broke = oooJar.TryRegisterHit(oooJar.JarId, 2, 3.08f, out bool g2, senderNow: 10.26f, hitSeq: 2);
+    Check(g1 && h1 && g3 && g2 && g2Broke && oooJar.HitsRemaining == 0,
+        "TC-09: TrialJarState accepts delayed 1st hit + out-of-order [10.00, 10.52, 10.26] hits and breaks jar cleanly");
+
+    var spoofJar = new EasyHKMP.HybridCoop.TrialOfRivals.TrialJarState();
+    spoofJar.ScheduleNext(0f, 1f);
+    spoofJar.TrySpawn(1.0f, false, 100f); // Landed at 1.67s; at t=1.78s activeLifetime = 0.11s (max span = 0.46s)
+    spoofJar.TryRegisterHit(spoofJar.JarId, 2, 1.75f, out bool sp1, senderNow: 10.00f, hitSeq: 1);
+    spoofJar.TryRegisterHit(spoofJar.JarId, 2, 1.76f, out bool sp2, senderNow: 10.50f, hitSeq: 2); // span 0.50 > 0.44 -> rejected!
+    spoofJar.TryRegisterHit(spoofJar.JarId, 2, 1.77f, out bool sp3, senderNow: 11.00f, hitSeq: 3); // span 1.00 > 0.45 -> rejected!
+    Check(sp1 && !sp2 && !sp3 && spoofJar.HitsRemaining == 3,
+        "TC-09: TrialJarState rejects speed-hack forged sender spans exceeding jar active lifetime + drift");
+
+    // PR-01 & PR-07: Real TrialPrepHandshake 3-step commit/cancel + Host mid-ACK rule change + Guest initial-config/toggleSeq guard!
+    var hostHs = new EasyHKMP.HybridCoop.TrialOfRivals.TrialPrepHandshake();
+    var guestHs = new EasyHKMP.HybridCoop.TrialOfRivals.TrialPrepHandshake();
+    hostHs.Reset(isHost: true);
+    guestHs.Reset(isHost: false);
+    Check(!guestHs.CanGuestToggleConfig && !guestHs.CanGuestReady,
+        "PR-07: Guest blocks config toggle and Ready before Host's initial ConfigSync arrives");
+    guestHs.GuestOnConfigSync(ackedToggleSeq: 0u, configChanged: false);
+    Check(guestHs.CanGuestToggleConfig && guestHs.CanGuestReady,
+        "PR-07: Guest unlocks config toggle and Ready after receiving Host's initial ConfigSync");
+    uint tSeq = guestHs.GuestRecordToggle();
+    Check(!guestHs.CanGuestReady && guestHs.IsGuestAwaitingToggleSync,
+        "PR-07: Guest blocks Ready & auto-re-ready while waiting for Host to echo toggleSeq");
+    guestHs.GuestOnConfigSync(ackedToggleSeq: 0u, configChanged: false); // Unrelated older ConfigSync cannot clear pending toggle!
+    Check(!guestHs.CanGuestReady, "PR-07: older ConfigSync with ackedToggleSeq=0 does not unlock Guest Ready");
+    guestHs.GuestOnConfigSync(ackedToggleSeq: tSeq, configChanged: true);
+    Check(guestHs.CanGuestReady && !guestHs.IsGuestAwaitingToggleSync,
+        "PR-07: matching ackedToggleSeq unlocks Guest Ready cleanly");
+
+    // PR-01 counterexample: Host proposes MatchStart(pid, rev=1), then toggles stocks (rev=2) BEFORE Guest's ACK arrives!
+    uint prop1 = hostHs.HostBeginProposal(matchGen: 1u, prepGen: 1u, rev: 1u, now: 10f);
+    bool guestAcked1 = guestHs.GuestTryAckProposal(prop1, 1u, 1u, 1u, currentPrepGen: 1u, currentRev: 1u, guestReadyAndFree: true, now: 10.05f);
+    Check(guestAcked1 && guestHs.IsGuestAwaitingCommit,
+        "PR-01: Guest ACKs MatchStart(pid=1) and STAYS locked in Prep waiting for MatchStartCommit");
+    bool hostCancelled1 = hostHs.HostCancelProposal(out uint cancelledPid); // Host hit Stocks tablet mid-ACK!
+    bool hostCommittedStale = hostHs.HostTryCommitOnAck(prop1, 1u, 1u, currentPrepGen: 1u, currentRev: 2u, hostReadyAndFree: false, remoteStillReady: false, out _);
+    bool guestCancelled1 = guestHs.GuestCancelProposal(cancelledPid);
+    Check(hostCancelled1 && cancelledPid == prop1 && !hostCommittedStale && guestCancelled1 && !guestHs.IsGuestAwaitingCommit,
+        "PR-01: Host mid-ACK rule change cancels proposal so neither peer enters combat desynchronized");
+    // Normal 3-step happy path on new rev=2 -> BOTH commit to matchGen=1!
+    uint prop2 = hostHs.HostBeginProposal(matchGen: 1u, prepGen: 1u, rev: 2u, now: 12f);
+    Check(prop2 != prop1 &&
+          guestHs.GuestTryAckProposal(prop2, 1u, 1u, 2u, 1u, 2u, true, 12.05f) &&
+          hostHs.HostTryCommitOnAck(prop2, 1u, 1u, 1u, 2u, true, true, out uint hostGen) &&
+          guestHs.GuestTryCommit(prop2, hostGen, out uint guestGen) &&
+          hostGen == 1u && guestGen == 1u && !guestHs.IsGuestAwaitingCommit,
+        "PR-01: 3-step MatchStart -> MatchStartAck -> MatchStartCommit advances both peers cleanly with unique proposalId");
+
+    // TC-12 & TC-01: Host-only ScoreSeq + MatchEnd carrying authoritative score + late MatchAbort voiding prior round even after round 2 starts!
+    var hostSeries2 = new EasyHKMP.HybridCoop.TrialOfRivals.TrialSeriesState();
+    var guestSeries2 = new EasyHKMP.HybridCoop.TrialOfRivals.TrialSeriesState();
+    hostSeries2.SetTarget(2);
+    guestSeries2.SyncFromHost(2, 0, 0, false, false, false, scoreSeq: hostSeries2.ScoreSeq, newSession: true);
+    hostSeries2.RecordRoundWin(hostWon: false, matchGen: 1u); // Guest wins round 1 (0-1)
+    // Next-prep ConfigSync arrives FIRST, then MatchEnd arrives SECOND with the SAME Host ScoreSeq -> Guest stays 0-1 (NOT 0-2)!
+    guestSeries2.SyncFromHost(hostSeries2.WinsTarget, hostSeries2.HostWins, hostSeries2.GuestWins,
+        hostSeries2.HasLastWinner, hostSeries2.LastWinnerIsHost, hostSeries2.PendingAwardAnimation,
+        scoreSeq: hostSeries2.ScoreSeq, lastScoredMatchGen: hostSeries2.LastScoredMatchGen);
+    guestSeries2.SyncFromHost(hostSeries2.WinsTarget, hostSeries2.HostWins, hostSeries2.GuestWins,
+        hostSeries2.HasLastWinner, hostSeries2.LastWinnerIsHost, hostSeries2.PendingAwardAnimation,
+        scoreSeq: hostSeries2.ScoreSeq, lastScoredMatchGen: hostSeries2.LastScoredMatchGen);
+    Check(guestSeries2.GuestWins == 1 && !guestSeries2.IsSeriesComplete && guestSeries2.ScoreSeq == hostSeries2.ScoreSeq,
+        "TC-12: Host-authoritative MatchEnd + ConfigSync never double-counts round 1 win on Guest");
+    // TC-01: Host scores round 2 (1-1), then late MatchAbort(matchGen=1) arrives AFTER round 2 already started!
+    hostSeries2.RecordRoundWin(hostWon: true, matchGen: 2u);
+    bool voidedR1 = hostSeries2.VoidMatch(1u);
+    guestSeries2.SyncFromHost(hostSeries2.WinsTarget, hostSeries2.HostWins, hostSeries2.GuestWins,
+        hostSeries2.HasLastWinner, hostSeries2.LastWinnerIsHost, hostSeries2.PendingAwardAnimation,
+        scoreSeq: hostSeries2.ScoreSeq, lastScoredMatchGen: hostSeries2.LastScoredMatchGen);
+    Check(voidedR1 && hostSeries2.HostWins == 1 && hostSeries2.GuestWins == 0 &&
+          guestSeries2.HostWins == 1 && guestSeries2.GuestWins == 0,
+        "TC-01: Late MatchAbort(matchGen=1) still voids round 1 even after round 2 was scored, and syncs to Guest");
+
+    // I-19 & I-20: Real Hkmp.Util.UpdaterFileSwap writes strict LF manifests and rolls back DLLs if manifest update fails!
+    string updRoot = Path.Combine(Path.GetTempPath(), "EasyHKMP-updtest-" + Guid.NewGuid().ToString("N"));
+    string updManaged = Path.Combine(updRoot, "Managed");
+    string updMod = Path.Combine(updManaged, "Mods", "HKMP");
+    Directory.CreateDirectory(updMod);
+    try {
+        byte[] oldDll = System.Text.Encoding.UTF8.GetBytes("OLD-HKMP-DLL-PAYLOAD");
+        byte[] newDll = System.Text.Encoding.UTF8.GetBytes("NEW-HKMP-DLL-PAYLOAD-V2");
+        File.WriteAllBytes(Path.Combine(updMod, "HKMP.dll"), oldDll);
+        string mfPath = Path.Combine(updManaged, "EasyHKMP-install-manifest.tsv");
+        File.WriteAllText(mfPath, "# header\r\nMOD_FILE\tMods/HKMP/HKMP.dll\t-\toldsha\t-\r\n");
+
+        // I-20: Obstruct manifest temp path with a directory -> ReplaceFiles MUST throw AND roll back HKMP.dll!
+        Directory.CreateDirectory(mfPath + ".upd.tmp");
+        bool threwOnBlocked = false;
+        try {
+            Hkmp.Util.UpdaterFileSwap.ReplaceFiles(new Dictionary<string, byte[]> { ["HKMP.dll"] = newDll }, updMod);
+        } catch {
+            threwOnBlocked = true;
+        }
+        Directory.Delete(mfPath + ".upd.tmp", true);
+        Check(threwOnBlocked && File.ReadAllBytes(Path.Combine(updMod, "HKMP.dll")).SequenceEqual(oldDll),
+            "I-20: UpdaterFileSwap.ReplaceFiles throws and rolls back HKMP.dll when manifest update fails");
+
+        // I-19: Unblocked update replaces HKMP.dll and writes strict LF-only manifest with updated SHA-256!
+        Hkmp.Util.UpdaterFileSwap.ReplaceFiles(new Dictionary<string, byte[]> { ["HKMP.dll"] = newDll }, updMod);
+        byte[] mfBytes = File.ReadAllBytes(mfPath);
+        string mfText = System.Text.Encoding.UTF8.GetString(mfBytes);
+        string expectedNewSha;
+        using (var sha = System.Security.Cryptography.SHA256.Create())
+            expectedNewSha = BitConverter.ToString(sha.ComputeHash(newDll)).Replace("-", "").ToLowerInvariant();
+        Check(!mfBytes.Contains((byte)'\r') && mfText.Contains(expectedNewSha) &&
+              File.ReadAllBytes(Path.Combine(updMod, "HKMP.dll")).SequenceEqual(newDll),
+            "I-19/I-20: UpdaterFileSwap writes strict LF manifest matching updated HKMP.dll SHA-256");
+    } finally {
+        try { Directory.Delete(updRoot, true); } catch { }
+    }
 
     // PR-06 / P1-1: Session-scoped TrialMatchConfig handles Guest restart, Host restart (SessionId reset to 0 on disconnect/cleanup), and aborted session!
     var guestCfg = new EasyHKMP.HybridCoop.TrialOfRivals.TrialMatchConfig();
@@ -854,11 +1057,14 @@ Gameplay.Run(Check);
           !EasyHKMP.HybridCoop.TrialOfRivals.TrialCharmSnapshot.Equals(snapA, false, snapASame, true),
         "PR-02: TrialCharmSnapshot distinguishes hash-colliding charm sets [2,3] vs [1,34] and overcharm state");
 
-    // B02: TrialActionOrderTracker drops late BossAction start after BossActionEnd arrived first
+    // B02: TrialActionOrderTracker drops late BossAction start after BossActionEnd arrived first,
+    // while TryConsumeLandImpact remains independent so out-of-order BossActionEnd never drops landing shockwave!
     var actionTracker = new EasyHKMP.HybridCoop.TrialOfRivals.TrialActionOrderTracker();
     actionTracker.MarkEnded(5u);
     Check(!actionTracker.TryStart(5u) && actionTracker.TryStart(6u),
         "B02: TrialActionOrderTracker drops late action start whose end arrived first");
+    Check(actionTracker.TryConsumeLandImpact(5u) && !actionTracker.TryConsumeLandImpact(5u),
+        "B02: TrialActionOrderTracker still allows landing shockwave once even after BossActionEnd arrived first");
     actionTracker.MarkEnded(6u);
     Check(!actionTracker.TryStart(6u), "B02: TrialActionOrderTracker blocks replay after matching end");
 

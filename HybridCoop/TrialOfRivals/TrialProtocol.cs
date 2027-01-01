@@ -31,7 +31,9 @@ public enum TrialEvent : byte {
     BossApexOrbs = 25,
     PrepArrived = 26,
     MatchStartAck = 27,
-    BossLandImpact = 28
+    BossLandImpact = 28,
+    MatchStartCommit = 29,
+    MatchStartCancel = 30
 }
 
 public enum TrialConfigTarget : byte {
@@ -331,14 +333,12 @@ public sealed class TrialJarState {
     public float SpawnX { get; private set; }
     private readonly Dictionary<ushort, float> _lastHitByPlayer = new();
     private readonly Dictionary<ushort, List<(uint Seq, float SenderAt)>> _senderHitsByPlayer = new();
-    private readonly Dictionary<ushort, (float hostStart, float senderStart)> _clockAnchorByPlayer = new();
 
     public void ScheduleNext(float now, float offsetSeconds) {
         Active = false;
         HitsRemaining = 0;
         _lastHitByPlayer.Clear();
         _senderHitsByPlayer.Clear();
-        _clockAnchorByPlayer.Clear();
         NextSpawnAt = now + Math.Max(1f, offsetSeconds);
     }
 
@@ -350,7 +350,6 @@ public sealed class TrialJarState {
         SpawnedAt = now;
         _lastHitByPlayer.Clear();
         _senderHitsByPlayer.Clear();
-        _clockAnchorByPlayer.Clear();
         SpawnX = spawnX;
         return true;
     }
@@ -362,8 +361,9 @@ public sealed class TrialJarState {
     }
 
     // Returns true if this hit broke the jar (caller becomes the single authoritative boss winner).
-    // TC-09: Allows legitimate >= 0.25s sender hits even when bunched OR reordered in transit,
-    // while blocking duplicate hitSeq, < 0.25s double-taps, and > 0.35s forward clock spoofing.
+    // TC-09: Allows legitimate >= 0.25s sender hits even when earlier hits were delayed and later hits arrive
+    // out of order (e.g. [10.00, 10.52, 10.26] within a jar's valid active lifetime), while still blocking
+    // duplicate hitSeq, < 0.25s double-taps, and forged spans exceeding the jar's elapsed active lifetime + 0.35s drift.
     public bool TryRegisterHit(int jarId, ushort playerId, float now, out bool accepted,
         float? senderNow = null, uint hitSeq = 0) {
         accepted = false;
@@ -373,6 +373,8 @@ public sealed class TrialJarState {
 
         bool hasPrevHost = _lastHitByPlayer.TryGetValue(playerId, out float lastHostAt);
         if (senderNow.HasValue) {
+            float minSender = senderNow.Value;
+            float maxSender = senderNow.Value;
             if (_senderHitsByPlayer.TryGetValue(playerId, out var priorHits)) {
                 for (int i = 0; i < priorHits.Count; i++) {
                     var prev = priorHits[i];
@@ -380,12 +382,13 @@ public sealed class TrialJarState {
                         Math.Abs(senderNow.Value - prev.SenderAt) < HitCooldown) {
                         return false;
                     }
+                    if (prev.SenderAt < minSender) minSender = prev.SenderAt;
+                    if (prev.SenderAt > maxSender) maxSender = prev.SenderAt;
                 }
             }
-            if (_clockAnchorByPlayer.TryGetValue(playerId, out var anchor)) {
-                float senderElapsed = senderNow.Value - anchor.senderStart;
-                float hostElapsed = now - anchor.hostStart;
-                if (senderElapsed > hostElapsed + 0.35f) return false;
+            float activeLifetime = age - LandingDelaySeconds;
+            if (maxSender - minSender > activeLifetime + 0.35f) {
+                return false;
             }
         } else if (hasPrevHost && now - lastHostAt < HitCooldown) {
             return false;
@@ -399,9 +402,6 @@ public sealed class TrialJarState {
                 _senderHitsByPlayer[playerId] = list;
             }
             list.Add((hitSeq, senderNow.Value));
-            if (!_clockAnchorByPlayer.ContainsKey(playerId)) {
-                _clockAnchorByPlayer[playerId] = (now, senderNow.Value);
-            }
         }
         HitsRemaining--;
         if (HitsRemaining == 0) {
@@ -467,12 +467,16 @@ public sealed class TrialSeriesState {
     public bool LastWinnerIsHost { get; private set; }
     public bool PendingAwardAnimation { get; private set; }
     public uint ScoreSeq { get; private set; }
+    public uint LastScoredMatchGen { get; private set; }
 
     public bool IsSeriesComplete => WinsTarget > 0 && (HostWins >= WinsTarget || GuestWins >= WinsTarget);
     public bool IsHostMatchPoint => WinsTarget > 0 && !IsSeriesComplete && HostWins == WinsTarget - 1;
     public bool IsGuestMatchPoint => WinsTarget > 0 && !IsSeriesComplete && GuestWins == WinsTarget - 1;
     public bool IsHostChampion => IsSeriesComplete && HostWins >= WinsTarget;
     public bool IsGuestChampion => IsSeriesComplete && GuestWins >= WinsTarget;
+
+    private readonly Dictionary<uint, bool> _scoredMatchWinners = new();
+    private readonly HashSet<uint> _voidedMatchGens = new();
 
     public void ResetForSession() {
         ScoreSeq = 0u;
@@ -496,18 +500,28 @@ public sealed class TrialSeriesState {
         HasLastWinner = false;
         LastWinnerIsHost = false;
         PendingAwardAnimation = false;
+        _scoredMatchWinners.Clear();
+        LastScoredMatchGen = 0u;
         ScoreSeq++;
     }
 
-    // TC-01: Monotonic ScoreSeq prevents a delayed pre-void ConfigSync (2 wins) from overwriting
-    // a newer post-void ConfigSync (1 win) even when Config.Revision did not change.
+    // TC-01 & TC-12: Host is the SOLE issuer of ScoreSeq & round scoring. Guest ONLY calls SyncFromHost()
+    // with the authoritative snapshot carried by MatchEnd / ConfigSync so first-round wins can NEVER be
+    // double-counted or outrun Host's ScoreSeq.
     public bool SyncFromHost(byte winsTarget, byte hostWins, byte guestWins,
-        bool hasLastWinner, bool lastWinnerIsHost, bool pendingAward, uint? scoreSeq = null, bool newSession = false) {
-        if (newSession) ScoreSeq = 0u;
+        bool hasLastWinner, bool lastWinnerIsHost, bool pendingAward,
+        uint? scoreSeq = null, bool newSession = false, uint? lastScoredMatchGen = null) {
+        if (newSession) {
+            ScoreSeq = 0u;
+            LastScoredMatchGen = 0u;
+            _scoredMatchWinners.Clear();
+            _voidedMatchGens.Clear();
+        }
         if (scoreSeq.HasValue && scoreSeq.Value != 0 && scoreSeq.Value < ScoreSeq) {
             return false;
         }
         if (scoreSeq.HasValue && scoreSeq.Value != 0) ScoreSeq = scoreSeq.Value;
+        if (lastScoredMatchGen.HasValue) LastScoredMatchGen = lastScoredMatchGen.Value;
 
         WinsTarget = TrialMatchConfig.NormalizeWinsTarget(winsTarget);
         if (WinsTarget == 0) {
@@ -526,30 +540,34 @@ public sealed class TrialSeriesState {
         return true;
     }
 
-    // Records a round victory. Returns true when this win completes the series.
-    // Guarded by matchGen so a single round can NEVER be scored twice and repeated VoidMatch calls are idempotent.
-    private uint _lastScoredMatchGen;
-    private readonly HashSet<uint> _voidedMatchGens = new();
-
-    public void VoidMatch(uint matchGen) {
-        if (matchGen == 0 || !_voidedMatchGens.Add(matchGen)) return;
-        if (_lastScoredMatchGen == matchGen) {
-            // Roll back tentative host win once if the match was aborted/timed out.
-            if (LastWinnerIsHost && HostWins > 0) HostWins--;
-            else if (!LastWinnerIsHost && GuestWins > 0) GuestWins--;
-            _lastScoredMatchGen = 0;
-            PendingAwardAnimation = false;
-            HasLastWinner = false;
+    // Host-authoritative void: tracks every scored round in the active set so even if Host already advanced
+    // to a subsequent round before Guest's 3s MatchAbort arrived, the voided round's win is still rolled back (TC-01).
+    public bool VoidMatch(uint matchGen) {
+        if (matchGen == 0 || !_voidedMatchGens.Add(matchGen)) return false;
+        if (_scoredMatchWinners.TryGetValue(matchGen, out bool scoredHostWon)) {
+            _scoredMatchWinners.Remove(matchGen);
+            if (scoredHostWon && HostWins > 0) HostWins--;
+            else if (!scoredHostWon && GuestWins > 0) GuestWins--;
+            if (LastScoredMatchGen == matchGen) {
+                LastScoredMatchGen = 0u;
+                PendingAwardAnimation = false;
+                HasLastWinner = false;
+            }
             ScoreSeq++;
+            return true;
         }
+        return false;
     }
 
     public bool RecordRoundWin(bool hostWon, uint matchGen = 0) {
-        if (matchGen != 0 && (_voidedMatchGens.Contains(matchGen) || matchGen == _lastScoredMatchGen)) {
+        if (matchGen != 0 && (_voidedMatchGens.Contains(matchGen) || _scoredMatchWinners.ContainsKey(matchGen))) {
             return false;
         }
-        if (matchGen != 0) _lastScoredMatchGen = matchGen;
         if (WinsTarget == 0) {
+            if (matchGen != 0) {
+                _scoredMatchWinners[matchGen] = hostWon;
+                LastScoredMatchGen = matchGen;
+            }
             HasLastWinner = true;
             LastWinnerIsHost = hostWon;
             PendingAwardAnimation = false;
@@ -558,6 +576,10 @@ public sealed class TrialSeriesState {
         }
         if (IsSeriesComplete) {
             ResetScores();
+        }
+        if (matchGen != 0) {
+            _scoredMatchWinners[matchGen] = hostWon;
+            LastScoredMatchGen = matchGen;
         }
         if (hostWon) HostWins = (byte)Math.Min(WinsTarget, HostWins + 1);
         else GuestWins = (byte)Math.Min(WinsTarget, GuestWins + 1);
@@ -569,7 +591,8 @@ public sealed class TrialSeriesState {
     }
 
     public void ResetMatchGuards() {
-        _lastScoredMatchGen = 0;
+        LastScoredMatchGen = 0u;
+        _scoredMatchWinners.Clear();
         _voidedMatchGens.Clear();
     }
 
@@ -606,20 +629,201 @@ public static class TrialCharmSnapshot {
     }
 }
 
-// B02: Per-transform action ordering tracker so an out-of-order BossActionEnd arriving
-// BEFORE BossAction discards the late BossAction instead of spawning a ghost strike zone.
+// B02: Per-transform action ordering tracker so:
+//   1) Out-of-order BossActionEnd arriving BEFORE BossAction discards the late BossAction start.
+//   2) False Knight landing impact (BossLandImpact OR landed payload on BossActionEnd) fires EXACTLY ONCE
+//      regardless of packet arrival order relative to BossActionEnd.
 public sealed class TrialActionOrderTracker {
     private readonly HashSet<uint> _endedIds = new();
+    private readonly HashSet<uint> _landedIds = new();
 
-    public void Reset() => _endedIds.Clear();
+    public void Reset() {
+        _endedIds.Clear();
+        _landedIds.Clear();
+    }
 
     public bool TryStart(uint actionId) {
         if (actionId == 0) return true;
         return !_endedIds.Contains(actionId);
     }
 
+    public bool TryConsumeLandImpact(uint actionId) {
+        if (actionId == 0) return true;
+        return _landedIds.Add(actionId);
+    }
+
     public void MarkEnded(uint actionId) {
         if (actionId != 0) _endedIds.Add(actionId);
+    }
+}
+
+// PR-01 & PR-07: Pure C# 3-step Prep Room start handshake (MatchStart -> MatchStartAck -> MatchStartCommit/Cancel)
+// plus Guest initial-config & toggle-sequence gating. Compiled into BOTH HKMP.dll and HybridSmoke!
+public sealed class TrialPrepHandshake {
+    private uint _nextProposalId;
+
+    // Host-side pending proposal lock
+    public uint ActiveProposalId { get; private set; }
+    public uint PendingMatchGen { get; private set; }
+    public uint PendingPrepGen { get; private set; }
+    public uint PendingRev { get; private set; }
+    public float HostAckDeadline { get; private set; }
+    public bool IsHostProposalPending => ActiveProposalId != 0u;
+
+    // Guest-side commit lock & initial-config / toggle-seq tracking (PR-07)
+    public uint GuestLockedProposalId { get; private set; }
+    public uint GuestLockedMatchGen { get; private set; }
+    public uint GuestLockedPrepGen { get; private set; }
+    public uint GuestLockedRev { get; private set; }
+    public float GuestCommitDeadline { get; private set; }
+    public bool IsGuestAwaitingCommit => GuestLockedProposalId != 0u;
+
+    public bool HasInitialConfig { get; private set; }
+    public uint LastSentToggleSeq { get; private set; }
+    public uint LastAckedToggleSeq { get; private set; }
+    public bool IsGuestAwaitingToggleSync => LastSentToggleSeq > LastAckedToggleSeq;
+    public bool CanGuestToggleConfig => HasInitialConfig && !IsGuestAwaitingCommit;
+    public bool CanGuestReady => HasInitialConfig && !IsGuestAwaitingToggleSync && !IsGuestAwaitingCommit;
+
+    public void Reset(bool isHost) {
+        ActiveProposalId = 0u;
+        PendingMatchGen = 0u;
+        PendingPrepGen = 0u;
+        PendingRev = 0u;
+        HostAckDeadline = 0f;
+        GuestLockedProposalId = 0u;
+        GuestLockedMatchGen = 0u;
+        GuestLockedPrepGen = 0u;
+        GuestLockedRev = 0u;
+        GuestCommitDeadline = 0f;
+        HasInitialConfig = isHost;
+        LastSentToggleSeq = 0u;
+        LastAckedToggleSeq = 0u;
+    }
+
+    public uint HostBeginProposal(uint matchGen, uint prepGen, uint rev, float now, float timeoutSeconds = 4.0f) {
+        unchecked { _nextProposalId++; }
+        if (_nextProposalId == 0u) _nextProposalId = 1u;
+        ActiveProposalId = _nextProposalId;
+        PendingMatchGen = matchGen;
+        PendingPrepGen = prepGen;
+        PendingRev = rev;
+        HostAckDeadline = now + timeoutSeconds;
+        return ActiveProposalId;
+    }
+
+    public bool HostCancelProposal(out uint cancelledProposalId) {
+        cancelledProposalId = ActiveProposalId;
+        if (ActiveProposalId == 0u) return false;
+        ActiveProposalId = 0u;
+        PendingMatchGen = 0u;
+        PendingPrepGen = 0u;
+        PendingRev = 0u;
+        HostAckDeadline = 0f;
+        return true;
+    }
+
+    public bool HostCheckTimeout(float now, out uint cancelledProposalId) {
+        if (ActiveProposalId != 0u && now >= HostAckDeadline) {
+            return HostCancelProposal(out cancelledProposalId);
+        }
+        cancelledProposalId = 0u;
+        return false;
+    }
+
+    // Host re-verifies ALL guards (same proposalId, matchGen, prepGen, rev, both still ready & free)
+    // before committing; returns true to emit MatchStartCommit, or false to emit MatchStartCancel.
+    public bool HostTryCommitOnAck(
+        uint proposalId, uint matchGen, uint prepGen,
+        uint currentPrepGen, uint currentRev,
+        bool hostReadyAndFree, bool remoteStillReady,
+        out uint commitMatchGen
+    ) {
+        commitMatchGen = 0u;
+        bool valid = ActiveProposalId != 0u &&
+            proposalId == ActiveProposalId &&
+            matchGen == PendingMatchGen &&
+            prepGen == PendingPrepGen &&
+            currentPrepGen == PendingPrepGen &&
+            currentRev == PendingRev &&
+            hostReadyAndFree && remoteStillReady;
+        if (valid) {
+            commitMatchGen = PendingMatchGen;
+            ActiveProposalId = 0u;
+            PendingMatchGen = 0u;
+            PendingPrepGen = 0u;
+            PendingRev = 0u;
+            HostAckDeadline = 0f;
+            return true;
+        }
+        if (ActiveProposalId != 0u && (proposalId == ActiveProposalId || !hostReadyAndFree || !remoteStillReady)) {
+            HostCancelProposal(out _);
+        }
+        return false;
+    }
+
+    public uint GuestRecordToggle() {
+        unchecked { LastSentToggleSeq++; }
+        if (LastSentToggleSeq == 0u) LastSentToggleSeq = 1u;
+        return LastSentToggleSeq;
+    }
+
+    public void GuestOnConfigSync(uint ackedToggleSeq, bool configChanged) {
+        HasInitialConfig = true;
+        if (ackedToggleSeq > LastAckedToggleSeq) LastAckedToggleSeq = ackedToggleSeq;
+        if (configChanged && GuestLockedProposalId != 0u) {
+            GuestUnlock();
+        }
+    }
+
+    public bool GuestTryAckProposal(
+        uint proposalId, uint matchGen, uint prepGen, uint rev,
+        uint currentPrepGen, uint currentRev,
+        bool guestReadyAndFree, float now, float timeoutSeconds = 4.0f
+    ) {
+        if (proposalId == 0u || !CanGuestReady || !guestReadyAndFree ||
+            prepGen != currentPrepGen || rev != currentRev) {
+            return false;
+        }
+        GuestLockedProposalId = proposalId;
+        GuestLockedMatchGen = matchGen;
+        GuestLockedPrepGen = prepGen;
+        GuestLockedRev = rev;
+        GuestCommitDeadline = now + timeoutSeconds;
+        return true;
+    }
+
+    public bool GuestTryCommit(uint proposalId, uint matchGen, out uint committedMatchGen) {
+        committedMatchGen = 0u;
+        if (GuestLockedProposalId == 0u || proposalId != GuestLockedProposalId || matchGen != GuestLockedMatchGen) {
+            return false;
+        }
+        committedMatchGen = GuestLockedMatchGen;
+        GuestUnlock();
+        return true;
+    }
+
+    public bool GuestCancelProposal(uint proposalId) {
+        if (GuestLockedProposalId == 0u) return false;
+        if (proposalId != 0u && proposalId != GuestLockedProposalId) return false;
+        GuestUnlock();
+        return true;
+    }
+
+    public bool GuestCheckCommitTimeout(float now) {
+        if (GuestLockedProposalId != 0u && now >= GuestCommitDeadline) {
+            GuestUnlock();
+            return true;
+        }
+        return false;
+    }
+
+    public void GuestUnlock() {
+        GuestLockedProposalId = 0u;
+        GuestLockedMatchGen = 0u;
+        GuestLockedPrepGen = 0u;
+        GuestLockedRev = 0u;
+        GuestCommitDeadline = 0f;
     }
 }
 

@@ -15,6 +15,7 @@ namespace EasyHKMP.HybridCoop.Revive
         private FallenMask _local, _remote;
         private MaskRattle _rattle;
         private ReviveShade _partnerShade;
+        private uint _partnerShadeEpisode;
         private bool _partnerDowned;
         private int _partnerDownCount;
         private int _partnerRemainingHits;
@@ -49,6 +50,7 @@ namespace EasyHKMP.HybridCoop.Revive
             {
                 _partnerShade.DefeatAndReturnSoul();
                 _partnerShade = null;
+                _partnerShadeEpisode = 0;
             }
         }
 
@@ -86,14 +88,27 @@ namespace EasyHKMP.HybridCoop.Revive
                 {
                     Destroy(_partnerShade.gameObject);
                     _partnerShade = null;
+                    _partnerShadeEpisode = 0;
                 }
                 return;
+            }
+
+            // S10: If a newer partner down episode arrived before the previous Revived packet cleared
+            // the old ReviveShade, immediately destroy and respawn the Shade bound to the new episode.
+            if (_partnerShade && _partnerShadeEpisode != downed.PartnerDownEpisode)
+            {
+                Destroy(_partnerShade.gameObject);
+                _partnerShade = null;
+                _partnerShadeEpisode = 0;
+                _partnerDownedAt = Time.unscaledTime;
+                _partnerMaxHits = Mathf.Max(1, _partnerRemainingHits);
             }
 
             if (!_partnerShade && _remotePartnerTransform.TryGetComponent<Renderer>(out var body))
             {
                 bool awakening = downed.IsPartnerAwakening;
-                bool isBoss = !awakening && Core.BossArenaDetector.IsReviveRuleScene();
+                bool isBoss = !awakening && downed.IsBossReviveContext(UnityEngine.SceneManagement.SceneManager.GetActiveScene());
+                _partnerShadeEpisode = downed.PartnerDownEpisode;
                 _partnerShade = ReviveShade.Spawn(
                     coop.Transport.PartnerPlayerId,
                     coop.Router,
@@ -118,6 +133,7 @@ namespace EasyHKMP.HybridCoop.Revive
             {
                 Destroy(_partnerShade.gameObject);
                 _partnerShade = null;
+                _partnerShadeEpisode = 0;
             }
             FallenMask.Sync(ref _local, null, false);
             FallenMask.Sync(ref _remote, null, false);

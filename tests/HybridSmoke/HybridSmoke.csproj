@@ -7,7 +7,7 @@
     <NoWarn>CS0067;CS0649;CS8632</NoWarn>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../HKMP/Game/SkinSharing/DuoAppearance.cs" />
+    <Compile Include="../../HKMP/Game/SkinSharing/DuoAppearance.cs;../../HKMP/Util/UpdaterFileSwap.cs" />
     <Compile Include="../../HybridCoop/EasyHKMPTransportAdapter.Dispatch.cs;../../HybridCoop/Exploration/BenchVisit.cs;../../HybridCoop/Core/IHybridTransport.cs;../../HybridCoop/Core/HybridPacketRouter.cs;../../HybridCoop/Core/HybridCoopPolicies.cs;../../HybridCoop/Core/HybridReadyLobby.cs;../../HybridCoop/Core/CoopInput.cs;../../HybridCoop/Core/VfxMath.cs;../../HybridCoop/Core/AudioRevivePolicies.cs;../../HybridCoop/Exploration/CarryController.cs;../../HybridCoop/BossInstance/BossSummonManager.cs;../../HybridCoop/BossInstance/BossAggroEvaluator.cs;../../HybridCoop/Infra/NpcVoteManager.cs;../../HybridCoop/TrialOfRivals/TrialProtocol.cs;../../HybridCoop/TrialOfRivals/TrialOfRivalsManager.Cleanup.cs" />
   </ItemGroup>
 </Project>

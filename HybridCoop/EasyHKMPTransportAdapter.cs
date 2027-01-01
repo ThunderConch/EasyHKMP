@@ -19,7 +19,7 @@ namespace EasyHKMP.HybridCoop;
 
 internal sealed class EasyHKMPTransportAdapter : IHybridTransport {
     private const string AddonName = "HybridCoop";
-    private const string ProtocolVersion = "trial-12";
+    private const string ProtocolVersion = "trial-13";
     private const int MaxPayloadLength = 2048;
 
     private readonly HybridClientAddon _addon;
@@ -29,8 +29,8 @@ internal sealed class EasyHKMPTransportAdapter : IHybridTransport {
     internal bool SharesHkmpEnemies { get; private set; }
     internal event Action<ushort> OnPartnerConnected;
 
-    internal void SetLocalServerShareFieldEnemies(bool share) {
-        if (_localServer != null) _localServer.HybridShareFieldEnemies = share;
+    internal void SetLocalServerShareFieldEnemies(bool share, uint sequence = 0) {
+        _localServer?.TryApplyHybridShareFieldEnemies(share, sequence);
     }
 
     internal static bool IsHybridAddon(string name, string version) => name == AddonName && version == ProtocolVersion;
@@ -185,17 +185,16 @@ internal sealed class EasyHKMPTransportAdapter : IHybridTransport {
             }
         }
 
-        public void Send(byte type, byte[] payload, bool reliable) {
-            if (!EasyHKMPTransportDispatch.ShouldSendOutgoing(adapter.IsConnected, type)) return;
-            if (payload == null) throw new ArgumentNullException(nameof(payload));
-            if (payload.Length > MaxPayloadLength) throw new ArgumentOutOfRangeException(nameof(payload));
-
-            if (reliable) {
-                _sender.SendCollectionData(AddonPacketId.Reliable, new ReliableMessageData { Type = type, Payload = payload });
-            } else {
-                _sender.SendSingleData(AddonPacketId.Unreliable, new MessageData { Type = type, Payload = payload });
-            }
-        }
+        public void Send(byte type, byte[] payload, bool reliable) =>
+            EasyHKMPTransportDispatch.SendOutgoing(
+                adapter.IsConnected,
+                type,
+                payload,
+                MaxPayloadLength,
+                reliable,
+                (t, p) => _sender.SendCollectionData(AddonPacketId.Reliable, new ReliableMessageData { Type = t, Payload = p }),
+                (t, p) => _sender.SendSingleData(AddonPacketId.Unreliable, new MessageData { Type = t, Payload = p })
+            );
     }
 
     private sealed class HybridServerAddon(ServerManager serverManager) : ServerAddon {
@@ -239,26 +238,25 @@ internal sealed class EasyHKMPTransportAdapter : IHybridTransport {
         }
 
         private void RelayReliable(ushort senderId, ReliableMessageData message) {
-            if (!EasyHKMPTransportDispatch.ShouldRelayPacket(message.Type) || !TryGetPair(senderId, out var sender, out var partner)) return;
+            bool hasPair = TryGetPair(senderId, out var sender, out var partner);
+            EasyHKMPTransportDispatch.RelayPacket(message.Type, hasPair, () => {
+                // Keep server-authoritative HybridShareFieldEnemies synced monotonically with Host's BossSettings (N15).
+                if (serverManager.IsHostKey(sender.AuthKey) &&
+                    EasyHKMPTransportDispatch.TryExtractHostShareFieldEnemies(message.Type, message.Payload, out bool share, out uint seq)) {
+                    serverManager.TryApplyHybridShareFieldEnemies(share, seq);
+                }
 
-            // Keep server-authoritative HybridShareFieldEnemies synced with Host's BossSettings broadcasts
-            // (also works when hosting via standalone HKMPServer).
-            if (message.Type == (byte)HybridPacketId.BossSettings &&
-                serverManager.IsHostKey(sender.AuthKey) &&
-                message.Payload != null && message.Payload.Length >= 11 &&
-                !(message.Payload[0] == 0xFF && message.Payload[1] == 0xFE)) {
-                serverManager.HybridShareFieldEnemies = message.Payload[10] != 0;
-            }
-
-            message.SenderId = senderId;
-            _sender.SendCollectionData(AddonPacketId.Reliable, message, partner.Id);
+                message.SenderId = senderId;
+                _sender.SendCollectionData(AddonPacketId.Reliable, message, partner.Id);
+            });
         }
 
         private void RelayUnreliable(ushort senderId, MessageData message) {
-            if (!EasyHKMPTransportDispatch.ShouldRelayPacket(message.Type) || !TryGetPair(senderId, out _, out var partner)) return;
-
-            message.SenderId = senderId;
-            _sender.SendSingleData(AddonPacketId.Unreliable, message, partner.Id);
+            bool hasPair = TryGetPair(senderId, out _, out var partner);
+            EasyHKMPTransportDispatch.RelayPacket(message.Type, hasPair, () => {
+                message.SenderId = senderId;
+                _sender.SendSingleData(AddonPacketId.Unreliable, message, partner.Id);
+            });
         }
     }
 }

@@ -1,0 +1,278 @@
+#!/usr/bin/env bash
+set -u
+SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+REPO=$(cd -- "$SCRIPT_DIR/.." && pwd)
+
+# 1. Syntax check both scripts with bash -n
+bash -n "$REPO/installer/install-linux.sh" || { echo "FAIL: bash -n install-linux.sh"; exit 1; }
+bash -n "$REPO/installer/install-mac.sh" || { echo "FAIL: bash -n install-mac.sh"; exit 1; }
+echo "PASS: bash -n syntax check for install-linux.sh & install-mac.sh"
+
+# 2. Check I-06 non-TTY retry hints mention BOTH single-file AND extracted-ZIP script names
+grep -q 'bash install-linux.sh' "$REPO/installer/install-linux.sh" || { echo "FAIL I-06: install-linux.sh missing ZIP retry command"; exit 1; }
+grep -q 'bash install-mac.sh' "$REPO/installer/install-mac.sh" || { echo "FAIL I-06: install-mac.sh missing ZIP retry command"; exit 1; }
+echo "PASS: I-06 non-TTY retry hints cover both single-file and extracted ZIP"
+
+ROOT=$(mktemp -d)
+cleanup() { rm -rf "$ROOT"; }
+trap cleanup EXIT
+
+make_fake_dll() { # PATH TAG MODDED(0|1) [GAME_VER]
+    perl -e '
+        my ($p, $tag, $modded, $gver) = @ARGV;
+        $gver = "1.5.12620" unless defined $gver && $gver ne "";
+        my $buf = "\0" x 1100000;
+        substr($buf, 0, 2, "MZ");
+        substr($buf, 0x3C, 4, pack("V", 0x80));
+        my $pe = 0x80;
+        substr($buf, $pe, 4, "PE\0\0");
+        my $opt = $pe + 24;
+        substr($buf, $opt, 2, "\x0b\x01");
+        substr($buf, $opt + 208, 4, pack("V", 0x2000));
+        my $ver = join("", map { $_ . "\0" } split(//, $gver));
+        substr($buf, 0x400, 1, chr(length($gver) * 2 + 1));
+        substr($buf, 0x401, length($ver), $ver);
+        substr($buf, 0x500, 14, "HeroController");
+        substr($buf, 0x540, 8, "ModHooks") if $modded;
+        substr($buf, 0x600, length($tag), $tag);
+        open my $fh, ">:raw", $p or die $!;
+        print {$fh} $buf;
+        close $fh;
+    ' -- "$1" "$2" "$3" "${4:-1.5.12620}"
+}
+
+make_valid_clr_dll() { # PATH TAG
+    perl -e '
+        my ($p, $tag) = @ARGV;
+        my $buf = "\0" x 8192;
+        substr($buf, 0, 2, "MZ");
+        substr($buf, 0x3C, 4, pack("V", 0x80));
+        my $pe = 0x80;
+        substr($buf, $pe, 4, "PE\0\0");
+        my $opt = $pe + 24;
+        substr($buf, $opt, 2, "\x0b\x01");
+        substr($buf, $opt + 208, 4, pack("V", 0x2000));
+        substr($buf, 0x400, length($tag), $tag);
+        open my $fh, ">:raw", $p or die $!;
+        print {$fh} $buf;
+        close $fh;
+    ' -- "$1" "$2"
+}
+
+write_checksums() { # FILES_DIR FOLDER
+    local fdir=$1 folder=$2 f sz h
+    {
+        printf '# EasyHKMP mod payload checksums v1 (RELPATH\tSIZE\tSHA256)\n'
+        for f in HKMP.dll BouncyCastle.Cryptography.dll; do
+            sz=$(wc -c < "$fdir/$folder/$f" | tr -d '[:space:]')
+            h=$(sha256sum < "$fdir/$folder/$f" | cut -d ' ' -f 1)
+            printf '%s/%s\t%s\t%s\n' "$folder" "$f" "$sz" "$h"
+        done
+    } > "$fdir/checksums.tsv"
+}
+
+API_STAGE="$ROOT/api-stage"
+mkdir -p "$API_STAGE"
+make_fake_dll "$API_STAGE/Assembly-CSharp.dll" "API-MODDED-V78" 1 "1.5.12620"
+make_valid_clr_dll "$API_STAGE/Mono.Cecil.dll" "API-CECIL"
+printf '<doc>api</doc>' > "$API_STAGE/ExtraApi.xml"
+printf 'dylib' > "$API_STAGE/libunityscenerepacker.dylib"
+API_ZIP="$ROOT/api.zip"
+if command -v zip >/dev/null 2>&1; then
+    (cd "$API_STAGE" && zip -q "$API_ZIP" *)
+elif command -v python3 >/dev/null 2>&1; then
+    python3 -c '
+import pathlib, sys, zipfile
+stage, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as zf:
+    for f in stage.iterdir(): zf.write(f, f.name)
+' "$API_STAGE" "$API_ZIP"
+else
+    WIN_STAGE=$(cygpath -w "$API_STAGE")
+    WIN_ZIP=$(cygpath -w "$API_ZIP")
+    powershell.exe -NoProfile -Command "\$ProgressPreference='SilentlyContinue'; Compress-Archive -Path '$WIN_STAGE\\*' -DestinationPath '$WIN_ZIP' -Force"
+fi
+API_ZIP_SHA=$(sha256sum < "$API_ZIP" | cut -d ' ' -f 1)
+
+FAKE_BIN="$ROOT/fake-bin"
+mkdir -p "$FAKE_BIN"
+cat > "$FAKE_BIN/shasum" <<'SH'
+#!/usr/bin/env bash
+sha256sum
+SH
+cat > "$FAKE_BIN/curl" <<SH
+#!/usr/bin/env bash
+out=""
+while [ \$# -gt 0 ]; do
+    if [ "\$1" = "-o" ]; then out="\$2"; shift 2; continue; fi
+    shift
+done
+cp "$API_ZIP" "\$out"
+SH
+chmod +x "$FAKE_BIN/shasum" "$FAKE_BIN/curl"
+export PATH="$FAKE_BIN:$PATH"
+
+run_unix_suite() { # MODE(linux|mac)
+    local mode=$1 script_src patched_dir work_script managed_rel
+    if [ "$mode" = linux ]; then
+        script_src="$REPO/installer/install-linux.sh"
+        managed_rel="hollow_knight_Data/Managed"
+    else
+        script_src="$REPO/installer/install-mac.sh"
+        managed_rel="hollow_knight.app/Contents/Resources/Data/Managed"
+    fi
+
+    patched_dir="$ROOT/work-$mode"
+    mkdir -p "$patched_dir/files/HKMP-1.5.12620"
+    make_valid_clr_dll "$patched_dir/files/HKMP-1.5.12620/HKMP.dll" "EASYHKMP-MOD-V20"
+    make_valid_clr_dll "$patched_dir/files/HKMP-1.5.12620/BouncyCastle.Cryptography.dll" "BOUNCY-V251"
+    write_checksums "$patched_dir/files" "HKMP-1.5.12620"
+    work_script="$patched_dir/install.sh"
+    perl -e '
+        my ($src, $dst, $h) = @ARGV;
+        open my $in, "<:raw", $src or die $!;
+        local $/; my $t = <$in>; close $in;
+        for my $old (
+            "785d87e8e38dace4ea5e2902dfc5d75109e5472f31bd1ca44c4c07361d7c3610",
+            "2215288bdff23f2cd5df4df1af81da09238c67bef4318ea61bc132523d19b4f0",
+            "37a3e3a43655cc57bc0e68b493fc88659fc6a873e225f8d777d2a8b36969209c"
+        ) { $t =~ s/\Q$old\E/$h/g; }
+        open my $out, ">:raw", $dst or die $!;
+        print {$out} $t; close $out;
+    ' -- "$script_src" "$work_script" "$API_ZIP_SHA"
+    chmod +x "$work_script"
+
+    mk_game() { # NAME
+        local g="$ROOT/g-$mode-$1"
+        local m="$g/$managed_rel"
+        mkdir -p "$m"
+        if [ "$mode" = linux ]; then touch "$g/hollow_knight.x86_64"; fi
+        make_fake_dll "$m/Assembly-CSharp.dll" "VANILLA-12620" 0 "1.5.12620"
+        make_valid_clr_dll "$m/Mono.Cecil.dll" "VANILLA-CECIL"
+        echo "$g"
+    }
+
+    local home_dir="$ROOT/home-$mode"
+    mkdir -p "$home_dir"
+
+    # CASE 1: Normal install (with checksums.tsv) + I-12 third-party .vanilla.bak + normal uninstall
+    local g1 m1 van_main van_sib tp_sha rc
+    g1=$(mk_game normal); m1="$g1/$managed_rel"
+    van_main=$(sha256sum < "$m1/Assembly-CSharp.dll" | cut -d ' ' -f 1)
+    van_sib=$(sha256sum < "$m1/Mono.Cecil.dll" | cut -d ' ' -f 1)
+    printf 'THIRD-PARTY-BACKUP' > "$m1/Assembly-CSharp.dll.vanilla.bak"
+    tp_sha=$(sha256sum < "$m1/Assembly-CSharp.dll.vanilla.bak" | cut -d ' ' -f 1)
+    HOME="$home_dir" bash "$work_script" --install "$g1" > "$ROOT/out.log" 2>&1
+    rc=$?
+    [ "$rc" = 0 ] || { echo "FAIL [$mode] normal install rc=$rc"; cat "$ROOT/out.log"; exit 1; }
+    [ "$(sha256sum < "$m1/Assembly-CSharp.dll.vanilla.bak" | cut -d ' ' -f 1)" = "$tp_sha" ] || { echo "FAIL [$mode] I-12 third-party bak overwritten!"; exit 1; }
+    HOME="$home_dir" bash "$work_script" --uninstall "$g1" > "$ROOT/out.log" 2>&1
+    rc=$?
+    [ "$rc" = 0 ] || { echo "FAIL [$mode] normal uninstall rc=$rc"; cat "$ROOT/out.log"; exit 1; }
+    [ "$(sha256sum < "$m1/Assembly-CSharp.dll" | cut -d ' ' -f 1)" = "$van_main" ] || { echo "FAIL [$mode] vanilla not restored!"; exit 1; }
+    [ "$(sha256sum < "$m1/Mono.Cecil.dll" | cut -d ' ' -f 1)" = "$van_sib" ] || { echo "FAIL [$mode] sibling not restored!"; exit 1; }
+    [ "$(sha256sum < "$m1/Assembly-CSharp.dll.vanilla.bak" | cut -d ' ' -f 1)" = "$tp_sha" ] || { echo "FAIL [$mode] I-12 touched on uninstall!"; exit 1; }
+    echo "PASS [$mode]: normal install/uninstall + checksums.tsv + I-12"
+
+    # CASE 2: I-01 manifest-block-modded — ALREADY-MODDED Assembly-CSharp.dll rolls back to exact pre-run SHA!
+    local g2 m2 prior_mod prior_sib
+    g2=$(mk_game manifest-block-modded); m2="$g2/$managed_rel"
+    make_fake_dll "$m2/Assembly-CSharp.dll" "PRIOR-MODDED-CUSTOM-API" 1 "1.5.12620"
+    prior_mod=$(sha256sum < "$m2/Assembly-CSharp.dll" | cut -d ' ' -f 1)
+    prior_sib=$(sha256sum < "$m2/Mono.Cecil.dll" | cut -d ' ' -f 1)
+    mkdir -p "$m2/EasyHKMP-install-manifest.tsv.easyhkmp-new"
+    HOME="$home_dir" bash "$work_script" --install "$g2" > "$ROOT/out.log" 2>&1
+    rc=$?
+    [ "$rc" != 0 ] || { echo "FAIL [$mode] I-01 manifest-block-modded returned rc=0!"; exit 1; }
+    [ "$(sha256sum < "$m2/Assembly-CSharp.dll" | cut -d ' ' -f 1)" = "$prior_mod" ] || { echo "FAIL [$mode] I-01 prior modded DLL not rolled back!"; exit 1; }
+    [ "$(sha256sum < "$m2/Mono.Cecil.dll" | cut -d ' ' -f 1)" = "$prior_sib" ] || { echo "FAIL [$mode] I-01 sibling not rolled back!"; exit 1; }
+    [ ! -f "$m2/ExtraApi.xml" ] || { echo "FAIL [$mode] I-01 ExtraApi.xml left behind!"; exit 1; }
+    [ ! -f "$m2/EasyHKMP-install-manifest.tsv" ] || { echo "FAIL [$mode] I-01 manifest left behind!"; exit 1; }
+    echo "PASS [$mode]: I-01 manifest-block-modded rolls back prior modded DLL cleanly"
+
+    # CASE 3: I-16 trunc-64 (64-byte MZ header) AND checksum-tampered DLL rejected BEFORE touching game DLL!
+    local g3 m3 van3 trunc_dir
+    g3=$(mk_game trunc64); m3="$g3/$managed_rel"
+    van3=$(sha256sum < "$m3/Assembly-CSharp.dll" | cut -d ' ' -f 1)
+    trunc_dir="$ROOT/trunc-$mode"
+    mkdir -p "$trunc_dir/files/HKMP-1.5.12620"
+    cp "$work_script" "$trunc_dir/install.sh"
+    perl -e 'my $b = "MZ" . ("\0" x 62); open my $fh, ">:raw", $ARGV[0]; print {$fh} $b; close $fh;' -- "$trunc_dir/files/HKMP-1.5.12620/HKMP.dll"
+    cp "$patched_dir/files/HKMP-1.5.12620/BouncyCastle.Cryptography.dll" "$trunc_dir/files/HKMP-1.5.12620/"
+    HOME="$home_dir" bash "$trunc_dir/install.sh" --install "$g3" > "$ROOT/out.log" 2>&1
+    rc=$?
+    [ "$rc" != 0 ] || { echo "FAIL [$mode] I-16 trunc-64 returned rc=0!"; exit 1; }
+    [ "$(sha256sum < "$m3/Assembly-CSharp.dll" | cut -d ' ' -f 1)" = "$van3" ] || { echo "FAIL [$mode] I-16 trunc-64 modified game DLL!"; exit 1; }
+    # Now valid CLR DLL but tampered vs checksums.tsv
+    make_valid_clr_dll "$trunc_dir/files/HKMP-1.5.12620/HKMP.dll" "TAMPERED-CLR-DLL"
+    cp "$patched_dir/files/checksums.tsv" "$trunc_dir/files/checksums.tsv"
+    HOME="$home_dir" bash "$trunc_dir/install.sh" --install "$g3" > "$ROOT/out.log" 2>&1
+    rc=$?
+    [ "$rc" != 0 ] || { echo "FAIL [$mode] I-16 checksum-tamper returned rc=0!"; exit 1; }
+    [ "$(sha256sum < "$m3/Assembly-CSharp.dll" | cut -d ' ' -f 1)" = "$van3" ] || { echo "FAIL [$mode] I-16 checksum-tamper modified game DLL!"; exit 1; }
+    echo "PASS [$mode]: I-16 trunc-64 AND checksum-tampered DLL rejected cleanly"
+
+    # CASE 4: I-13 truncated-sibling (0-byte) preserves BOTH current file AND verified backup AND exits 2!
+    local g4 m4 van4_sib
+    g4=$(mk_game truncsib); m4="$g4/$managed_rel"
+    van4_sib=$(sha256sum < "$m4/Mono.Cecil.dll" | cut -d ' ' -f 1)
+    HOME="$home_dir" bash "$work_script" --install "$g4" > "$ROOT/out.log" 2>&1 || { echo "FAIL [$mode] case4 install"; exit 1; }
+    : > "$m4/Mono.Cecil.dll"
+    HOME="$home_dir" bash "$work_script" --uninstall "$g4" > "$ROOT/out.log" 2>&1
+    rc=$?
+    [ "$rc" = 2 ] || { echo "FAIL [$mode] I-13 truncated-sibling expected rc=2 got $rc"; cat "$ROOT/out.log"; exit 1; }
+    [ -f "$m4/EasyHKMP-backups/Mono.Cecil.dll.vanilla.bak" ] || { echo "FAIL [$mode] I-13 verified backup deleted!"; exit 1; }
+    [ "$(sha256sum < "$m4/EasyHKMP-backups/Mono.Cecil.dll.vanilla.bak" | cut -d ' ' -f 1)" = "$van4_sib" ] || { echo "FAIL [$mode] I-13 backup corrupted!"; exit 1; }
+    [ -f "$m4/EasyHKMP-install-manifest.tsv" ] || { echo "FAIL [$mode] I-13 manifest deleted!"; exit 1; }
+    echo "PASS [$mode]: I-13 truncated-sibling (0-byte) preserves backup + manifest and exits 2"
+
+    # CASE 5: I-17 adopt-old (1.5.78.11833 .vanilla.bak on 1.5.12620 game) MUST NOT be adopted or restored!
+    local g5 m5 old78_sha
+    g5=$(mk_game adoptold); m5="$g5/$managed_rel"
+    make_fake_dll "$m5/Assembly-CSharp.dll.vanilla.bak" "VANILLA-OLD-1578" 0 "1.5.78.11833"
+    old78_sha=$(sha256sum < "$m5/Assembly-CSharp.dll.vanilla.bak" | cut -d ' ' -f 1)
+    make_fake_dll "$m5/Assembly-CSharp.dll" "API-MODDED-V78" 1 "1.5.12620"
+    mkdir -p "$m5/Mods/HKMP"
+    make_valid_clr_dll "$m5/Mods/HKMP/HKMP.dll" "EASYHKMP-MOD-V16"
+    HOME="$home_dir" bash "$work_script" --install "$g5" > "$ROOT/out.log" 2>&1 || { echo "FAIL [$mode] case5 install"; cat "$ROOT/out.log"; exit 1; }
+    HOME="$home_dir" bash "$work_script" --uninstall "$g5" > "$ROOT/out.log" 2>&1
+    rc=$?
+    [ "$rc" = 2 ] || { echo "FAIL [$mode] I-17 adopt-old expected rc=2 got $rc"; cat "$ROOT/out.log"; exit 1; }
+    [ "$(sha256sum < "$m5/Assembly-CSharp.dll" | cut -d ' ' -f 1)" != "$old78_sha" ] || { echo "FAIL [$mode] I-17 restored 1.5.78 onto 1.5.12620!"; exit 1; }
+    [ "$(sha256sum < "$m5/Assembly-CSharp.dll.vanilla.bak" | cut -d ' ' -f 1)" = "$old78_sha" ] || { echo "FAIL [$mode] I-17 modified legacy bak!"; exit 1; }
+    echo "PASS [$mode]: I-17 adopt-old refuses adopting 1.5.78 .vanilla.bak onto 1.5.12620 (rc=2)"
+
+    # CASE 6: I-19 CRLF manifest written on Windows/Proton is handled cleanly by Unix uninstaller (rc=0)!
+    local g6 m6 van6_main van6_sib
+    g6=$(mk_game crlfmf); m6="$g6/$managed_rel"
+    van6_main=$(sha256sum < "$m6/Assembly-CSharp.dll" | cut -d ' ' -f 1)
+    van6_sib=$(sha256sum < "$m6/Mono.Cecil.dll" | cut -d ' ' -f 1)
+    HOME="$home_dir" bash "$work_script" --install "$g6" > "$ROOT/out.log" 2>&1 || { echo "FAIL [$mode] case6 install"; exit 1; }
+    perl -pi -e 's/\r?\n/\r\n/g' "$m6/EasyHKMP-install-manifest.tsv"
+    HOME="$home_dir" bash "$work_script" --uninstall "$g6" > "$ROOT/out.log" 2>&1
+    rc=$?
+    [ "$rc" = 0 ] || { echo "FAIL [$mode] I-19 CRLF manifest uninstall rc=$rc"; cat "$ROOT/out.log"; exit 1; }
+    [ "$(sha256sum < "$m6/Assembly-CSharp.dll" | cut -d ' ' -f 1)" = "$van6_main" ] || { echo "FAIL [$mode] I-19 main DLL not restored!"; exit 1; }
+    [ "$(sha256sum < "$m6/Mono.Cecil.dll" | cut -d ' ' -f 1)" = "$van6_sib" ] || { echo "FAIL [$mode] I-19 sibling DLL not restored!"; exit 1; }
+    echo "PASS [$mode]: I-19 CRLF manifest uninstalls and restores both main + sibling cleanly (rc=0)"
+
+    # CASE 7: I-17 adopt-legacy control (same version 1.5.12620) restores vanilla cleanly (rc=0)
+    local g7 m7 van7
+    g7=$(mk_game adoptlegacy); m7="$g7/$managed_rel"
+    van7=$(sha256sum < "$m7/Assembly-CSharp.dll" | cut -d ' ' -f 1)
+    cp "$m7/Assembly-CSharp.dll" "$m7/Assembly-CSharp.dll.vanilla.bak"
+    make_fake_dll "$m7/Assembly-CSharp.dll" "API-MODDED-V78" 1 "1.5.12620"
+    mkdir -p "$m7/Mods/HKMP"
+    make_valid_clr_dll "$m7/Mods/HKMP/HKMP.dll" "EASYHKMP-MOD-V16"
+    HOME="$home_dir" bash "$work_script" --install "$g7" > "$ROOT/out.log" 2>&1 || { echo "FAIL [$mode] case7 upgrade"; exit 1; }
+    HOME="$home_dir" bash "$work_script" --uninstall "$g7" > "$ROOT/out.log" 2>&1
+    rc=$?
+    [ "$rc" = 0 ] || { echo "FAIL [$mode] I-17 adopt-legacy expected rc=0 got $rc"; cat "$ROOT/out.log"; exit 1; }
+    [ "$(sha256sum < "$m7/Assembly-CSharp.dll" | cut -d ' ' -f 1)" = "$van7" ] || { echo "FAIL [$mode] I-17 adopt-legacy vanilla not restored!"; exit 1; }
+    echo "PASS [$mode]: I-17 adopt-legacy same-version restores vanilla cleanly (rc=0)"
+}
+
+run_unix_suite linux
+run_unix_suite mac
+echo ""
+echo "ALL UNIX INSTALLER TORTURE TESTS PASSED!"
