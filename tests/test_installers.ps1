@@ -408,11 +408,37 @@ try {
     if ((Run-Inst $c14).Code -ne 0) { throw 'I-24 initial install failed' }
     [IO.File]::AppendAllText($main14, 'external-main')
     $ext14 = Get-Sha $main14
+    $dep14 = Join-Path $c14.Managed 'Mods\HKMP\BouncyCastle.Cryptography.dll'
+    $saved14 = Join-Path $c14.Managed 'EasyHKMP-backups\mod-BouncyCastle.Cryptography.dll.conflict'
+    [IO.File]::AppendAllText($dep14, 'external-dependency')
+    $sha14 = Get-Sha $dep14
+    $stale14 = @(
+        (Join-Path $c14.Managed 'EasyHKMP-install-manifest.tsv.tmp'),
+        "$main14.restore.tmp",
+        (Join-Path $c14.Managed 'Mono.Cecil.dll.restore.tmp'),
+        (Join-Path $c14.Lumafly 'InstalledMods.json.new')
+    )
+    foreach ($file14 in $stale14) { [IO.File]::WriteAllText($file14, 'interrupted') }
     $r = Run-Inst $c14
     if ($r.Code -ne 0 -or (Get-Sha $conflict14) -ne $ext14 -or (Get-Sha $main14) -ne $apiGameSha) {
         throw 'I-24 external main not saved during repair'
     }
+    if ((Get-Sha $dep14) -ne (Get-Sha (Join-Path $modDir 'BouncyCastle.Cryptography.dll')) -or
+        (Get-Sha $saved14) -ne $sha14) { throw 'I-29 independent mod dependency lost during reinstall' }
+    $stage14 = Join-Path $c14.Managed 'Mods\HKMP\.easyhkmp-upd-legacy'
+    New-Item -Path $stage14 -ItemType Directory | Out-Null
+    [IO.File]::WriteAllText((Join-Path $stage14 'HKMP.dll.old'), 'only surviving version')
+    [IO.File]::WriteAllText((Join-Path $c14.Managed 'Mods\HKMP\EasyHKMP-updater-temp.txt'), '.easyhkmp-upd-legacy')
     $r = Run-Inst $c14 -Uninstall
+    if ((Get-Sha $saved14) -ne $sha14 -or
+        [IO.File]::ReadAllText((Join-Path $stage14 'HKMP.dll.old')) -ne 'only surviving version') {
+        throw 'I-29/I-31 uninstaller deleted user recovery data'
+    }
+    Write-Host 'PASS: Windows I-29/I-31 retains a changed dependency and legacy updater stage'
+    foreach ($file14 in $stale14) {
+        if ([IO.File]::ReadAllText($file14) -ne 'interrupted') { throw "I-33 lost unrelated file $file14" }
+    }
+    Write-Host 'PASS: Windows I-33 preserves pending manifest, restore and Lumafly files'
     if ($r.Code -ne 0 -or (Get-Sha $conflict14) -ne $ext14 -or (Get-Sha $main14) -ne $van14) {
         throw 'I-24 lost original or conflict after uninstall'
     }
@@ -461,6 +487,27 @@ try {
         throw 'I-28 uninstall restored the broken dependency or lost the damaged copy'
     }
     Write-Host 'PASS: Windows I-28 repair rejects header-only untracked API dependencies'
+
+    # CASE 18: an interrupted manifest commit and a second failure during rollback.
+    $c18 = New-GameCopy 'blocked-rollback'
+    $main18 = Join-Path $c18.Managed 'Assembly-CSharp.dll'
+    $van18 = Get-Sha $main18
+    $script18 = Join-Path $work 'blocked-rollback.ps1'
+    $fault18 = $raw.Replace('Write-InstallManifest $managed $pendingRows', 'throw "I-30 manifest commit blocked"')
+    $fault18 = $fault18.Replace('Copy-Item -LiteralPath $entry.Snap -Destination $entry.Dest',
+        'if ($entry.Dest -eq $gameDll) { throw "I-30 restore blocked" }; Copy-Item -LiteralPath $entry.Snap -Destination $entry.Dest')
+    $fault18 = $fault18.Replace('Join-Path ([IO.Path]::GetTempPath()) (''EasyHKMP-tx-'' + [guid]::NewGuid())',
+        'Join-Path $BackupRoot "rollback-fixture"')
+    [IO.File]::WriteAllText($script18, $fault18, (New-Object Text.UTF8Encoding $false))
+    $r = Run-Inst $c18 -ScriptPath $script18
+    $permanent18 = Join-Path $c18.Managed 'EasyHKMP-backups\Assembly-CSharp.dll.vanilla.bak'
+    $copies18 = @(Get-ChildItem -LiteralPath (Join-Path $c18.Backups 'rollback-fixture\files') -File |
+        Where-Object { (Get-Sha $_.FullName) -eq $van18 })
+    if ($r.Code -ne 1 -or (Get-Sha $main18) -ne $apiGameSha -or (Get-Sha $permanent18) -ne $van18 -or
+        $copies18.Count -ne 1 -or $r.Out -notmatch 'Rollback incomplete') {
+        throw 'I-30 failed rollback lost a recovery source or returned success'
+    }
+    Write-Host 'PASS: Windows I-30 failed rollback preserves the original backup and matching snapshot'
 
     Write-Host "`nALL WINDOWS INSTALLER TORTURE TESTS PASSED!" -ForegroundColor Green
 } finally {

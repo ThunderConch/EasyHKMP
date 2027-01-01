@@ -4,9 +4,13 @@ using System.Globalization;
 namespace EasyHKMP.HybridCoop.Exploration;
 
 // Persist only an actual local seat, never a partner's coordinates or a respawn point.
+/// <summary>A bench where the local player actually sat, used to unlock warp destinations.</summary>
 public sealed class BenchVisit {
+    /// <summary>Scene containing the visited bench.</summary>
     public string Scene;
+    /// <summary>Name of the bench object within the scene.</summary>
     public string Marker;
+    /// <summary>World coordinates of the seat, rounded to hundredths only when computing its key.</summary>
     public float X, Y;
 
     internal bool Valid => !string.IsNullOrEmpty(Scene) && Scene.Length <= 80 &&

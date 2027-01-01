@@ -1,3 +1,4 @@
+using UnityCompat = Hkmp.Util.UnityCompat;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -7,6 +8,7 @@ using UnityEngine;
 
 namespace EasyHKMP.HybridCoop.Exploration
 {
+    /// <summary>Reserves shared shop stock with the host before the local checkout can deduct Geo.</summary>
     public class ShopSyncHooks
     {
         private const string CheckoutState = "Deduct Geo and set PD";
@@ -21,6 +23,7 @@ namespace EasyHKMP.HybridCoop.Exploration
         private string _committingFlag;
         private int _nextRequest;
 
+        /// <summary>Attaches stock checks and checkout actions to the shop and listens for purchase decisions.</summary>
         public ShopSyncHooks(IHybridTransport transport, HybridPacketRouter router, ItemFlagSyncManager itemSync)
         {
             _transport = transport;
@@ -47,7 +50,7 @@ namespace EasyHKMP.HybridCoop.Exploration
             var gate = new FsmState(fsm)
             {
                 Name = GateState,
-                Actions = new FsmStateAction[] { new CheckoutGate { Owner = this } },
+                Actions = new FsmStateAction[] { new CheckoutGate { Hooks = this } },
                 Transitions = Array.Empty<FsmTransition>()
             };
             foreach (var transition in fsm.States.SelectMany(state => state.Transitions))
@@ -60,7 +63,7 @@ namespace EasyHKMP.HybridCoop.Exploration
             }
 
             fsm.States = fsm.States.Append(gate).ToArray();
-            checkout.Actions = checkout.Actions.Append(new FinishCheckout { Owner = this }).ToArray();
+            checkout.Actions = checkout.Actions.Append(new FinishCheckout { Hooks = this }).ToArray();
         }
 
         private bool OnCanBuy(On.ShopMenuStock.orig_CanBuy orig, ShopMenuStock self, int itemNum)
@@ -78,7 +81,10 @@ namespace EasyHKMP.HybridCoop.Exploration
         private Purchase RequestShopPurchase(string key)
         {
             if (_pending != null)
-                Cancel(_pending);
+            {
+                if (_committingFlag != null) Commit(_pending);
+                else Cancel(_pending);
+            }
 
             bool localHost = _transport.IsHost;
             var purchase = new Purchase
@@ -141,7 +147,7 @@ namespace EasyHKMP.HybridCoop.Exploration
                         MarkSoldInOpenShop(key);
                         break;
                     case SyncPayloadKind.ShopPurchaseAbort:
-                        _hostReservations.Release(key, sender, request);
+                        _hostReservations.Abort(key, sender, request);
                         break;
                 }
                 return;
@@ -197,8 +203,12 @@ namespace EasyHKMP.HybridCoop.Exploration
 
         private void Cancel(Purchase purchase)
         {
+            purchase.Decision = PurchaseDecision.Denied;
             if (_pending == purchase)
+            {
                 _pending = null;
+                _committingFlag = null;
+            }
 
             if (_transport.IsHost)
                 _hostReservations.Release(purchase.Key, _transport.LocalPlayerId, purchase.RequestId);
@@ -208,7 +218,7 @@ namespace EasyHKMP.HybridCoop.Exploration
 
         private static void MarkSoldInOpenShop(string key)
         {
-            foreach (var stock in UnityEngine.Object.FindObjectsOfType<ShopMenuStock>())
+            foreach (var stock in UnityCompat.FindAll<ShopMenuStock>())
             {
                 foreach (var item in stock.stockInv ?? Array.Empty<GameObject>())
                 {
@@ -227,10 +237,13 @@ namespace EasyHKMP.HybridCoop.Exploration
         {
             if (_pending != null)
                 _pending.Decision = PurchaseDecision.Denied;
+            _pending = null;
+            _committingFlag = null;
             _hostReservations.Clear();
             _completedPurchases.Clear();
         }
 
+        /// <summary>Detaches shop hooks and clears the local purchase filter on the item synchronizer.</summary>
         public void Dispose()
         {
             On.PlayMakerFSM.OnEnable -= OnFsmEnable;
@@ -248,19 +261,20 @@ namespace EasyHKMP.HybridCoop.Exploration
             public int RequestId;
             public float Expires;
             public PurchaseDecision Decision;
+            public Fsm Checkout;
         }
 
         private sealed class CheckoutGate : FsmStateAction
         {
-            public ShopSyncHooks Owner;
+            public ShopSyncHooks Hooks;
             private Purchase _purchase;
             private bool _passthrough;
 
             public override void OnEnter()
             {
                 string key = Fsm.Variables.FindFsmString("PD Bool Name")?.Value;
-                _passthrough = !Owner._transport.IsConnected || !ItemFlagSyncManager.IsShopStockKey(key);
-                _purchase = _passthrough ? null : Owner.RequestShopPurchase(key);
+                _passthrough = !Hooks._transport.IsConnected || !ItemFlagSyncManager.IsShopStockKey(key);
+                _purchase = _passthrough ? null : Hooks.RequestShopPurchase(key);
             }
 
             public override void OnUpdate()
@@ -277,18 +291,22 @@ namespace EasyHKMP.HybridCoop.Exploration
 
                 // Stock and Geo are unchanged while the reservation is pending.
                 int cost = Fsm.Variables.FindFsmInt("Cost")?.Value ?? -1;
-                if (_purchase.Decision == PurchaseDecision.Granted && Time.unscaledTime < _purchase.Expires
-                    && Owner._transport.IsConnected
-                    && !Owner.IsSold(_purchase.Key) && PlayerData.instance != null && cost >= 0
+                string selected = Fsm.Variables.FindFsmString("PD Bool Name")?.Value;
+                if (_purchase.Decision == PurchaseDecision.Granted &&
+                    ShopReservationBook.CanCheckout(_purchase.RequestId, Hooks._pending?.RequestId ?? 0,
+                        _purchase.Key, selected, Time.unscaledTime, _purchase.Expires) &&
+                    Hooks._transport.IsConnected
+                    && !Hooks.IsSold(_purchase.Key) && PlayerData.instance != null && cost >= 0
                     && PlayerData.instance.geo >= cost)
                 {
-                    Owner._committingFlag = _purchase.Key;
+                    _purchase.Checkout = Fsm;
+                    Hooks._committingFlag = _purchase.Key;
                     _purchase = null;
                     Fsm.SetState(CheckoutState);
                 }
                 else
                 {
-                    Owner.Cancel(_purchase);
+                    Hooks.Cancel(_purchase);
                     _purchase = null;
                     Fsm.SetState("Reset");
                 }
@@ -297,19 +315,19 @@ namespace EasyHKMP.HybridCoop.Exploration
             public override void OnExit()
             {
                 if (_purchase != null)
-                    Owner.Cancel(_purchase);
+                    Hooks.Cancel(_purchase);
                 _purchase = null;
             }
         }
 
         private sealed class FinishCheckout : FsmStateAction
         {
-            public ShopSyncHooks Owner;
+            public ShopSyncHooks Hooks;
 
             public override void OnEnter()
             {
-                if (Owner._committingFlag != null && Owner._pending != null)
-                    Owner.Commit(Owner._pending);
+                if (Hooks._committingFlag != null && Hooks._pending?.Checkout == Fsm)
+                    Hooks.Commit(Hooks._pending);
                 Finish();
             }
         }

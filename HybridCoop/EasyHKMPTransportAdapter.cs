@@ -17,7 +17,7 @@ namespace EasyHKMP.HybridCoop;
 
 internal sealed class EasyHKMPTransportAdapter : HybridTransportSender, IHybridTransport {
     private const string AddonName = "HybridCoop";
-    private const string ProtocolVersion = "shade-12";
+    private const string ProtocolVersion = "shade-13";
 
     private readonly HybridClientAddon _addon;
     private readonly ServerManager _localServer;

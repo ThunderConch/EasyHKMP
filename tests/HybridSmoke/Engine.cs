@@ -133,7 +133,6 @@ public class PlayerData {
 }
 public class TransitionPoint : MonoBehaviour {
     public static List<TransitionPoint> TransitionPoints=new();
-    public bool isActiveAndEnabled=true;
     public string targetScene,entryPoint;
 }
 public class tk2dSpriteAnimator {

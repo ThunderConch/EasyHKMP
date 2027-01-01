@@ -106,14 +106,19 @@ internal static class CoopInput {
         return actions != null && (actions.jump.WasPressed || actions.dash.WasPressed);
     }
 
+    // Down + QuickMap also declines prompts. Guard both Update orders and stop an
+    // existing channel before a prompt can turn the same press into a teleport.
+    private static bool IsWarpBlocked => IsTextInputActive || IsCarryBlocked ||
+        _consumedDeclineFrame == Time.frameCount || _consumedAcceptFrame == Time.frameCount;
+
     internal static bool WarpPressed(KeyCode warpKey) {
-        if (IsTextInputActive) return false;
+        if (IsWarpBlocked) return false;
         var actions = Actions;
         return Input.GetKeyDown(warpKey) || (actions != null && actions.down.IsPressed && actions.quickMap.WasPressed);
     }
 
     internal static bool WarpHeld(KeyCode warpKey, out bool viaGamepad) {
-        if (IsTextInputActive) {
+        if (IsWarpBlocked) {
             viaGamepad = false;
             return false;
         }

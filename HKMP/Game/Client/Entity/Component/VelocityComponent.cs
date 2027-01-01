@@ -1,3 +1,4 @@
+using UnityCompat = Hkmp.Util.UnityCompat;
 using Hkmp.Networking.Client;
 using Hkmp.Networking.Packet.Data;
 using Hkmp.Util;
@@ -31,7 +32,7 @@ internal class VelocityComponent : EntityComponent {
         Rigidbody2D rigidbody
     ) : base(netClient, entityId, gameObject) {
         _rigidbody = rigidbody;
-        _lastVelocity = rigidbody.velocity;
+        _lastVelocity = UnityCompat.Velocity(rigidbody);
 
         MonoBehaviourUtil.Instance.OnUpdateEvent += OnUpdate;
     }
@@ -49,11 +50,11 @@ internal class VelocityComponent : EntityComponent {
         }
 
         if (_receivedVelocity.HasValue && GameObject.Host.activeInHierarchy) {
-            _rigidbody.velocity = _receivedVelocity.Value;
+            UnityCompat.SetVelocity(_rigidbody, _receivedVelocity.Value);
             _receivedVelocity = null;
         }
 
-        var newVelocity = _rigidbody.velocity;
+        var newVelocity = UnityCompat.Velocity(_rigidbody);
         if (newVelocity != _lastVelocity) {
             _lastVelocity = newVelocity;
             

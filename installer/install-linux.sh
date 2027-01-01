@@ -4,7 +4,7 @@
 # It copies your saves to Documents first. Then it changes the game's Managed folder, and if you use Lumafly, the entry of
 # HKMP in its list. It never needs sudo.
 #
-# Use it from the extracted EasyHKMP.zip or the single-file EasyHKMP-Installer.sh from:
+# Use it from the extracted EasyHKMP-shade.zip or the single-file EasyHKMP-Installer.sh from:
 #   https://github.com/ThunderConch/EasyHKMP/releases/latest
 # On a Steam Deck, EasyHKMP-Linux.desktop does the same with a double-click. Firefox adds .download to its name, which has to
 # be removed first.
@@ -12,7 +12,7 @@
 # If it does not find the game, it asks for the folder. You can also add it: ./install-linux.sh "/path/to/Hollow Knight"
 
 APP_ID=367520
-RELEASE_URL='https://github.com/ThunderConch/EasyHKMP/releases/latest/download/EasyHKMP.zip'
+RELEASE_URL='https://github.com/ThunderConch/EasyHKMP/releases/latest/download/EasyHKMP-shade.zip'
 RELEASE_PAGE='https://github.com/ThunderConch/EasyHKMP/releases/latest'
 API_URL='https://github.com/hk-modding/api/releases/download'
 
@@ -51,15 +51,32 @@ extract() { # ZIP FOLDER
 # Copies files into a folder of the game. They get their real names only after all of them are there, so that a full disk or a
 # closed window never leaves half a file. The last one also changes last.
 NEW=.easyhkmp-new
+# A suffix alone does not prove ownership. Never reuse an interrupted run's staging file.
+STAGED=()
+reserve_stage() {
+    [ ! -e "$1" ] && [ ! -L "$1" ] && (set -C; : > "$1") 2>/dev/null || return 1
+    STAGED[${#STAGED[@]}]=$1
+}
+
+publish_stage() {
+    local i
+    [ ! -d "$2" ] && mv -f -- "$1" "$2" || return 1
+    for ((i = ${#STAGED[@]} - 1; i >= 0; i--)); do
+        if [ "${STAGED[$i]}" = "$1" ]; then STAGED[$i]=''; break; fi
+    done
+    return 0
+}
+
 replace_files() { # FOLDER FILES
     local folder=$1 file
     shift
     for file in "$@"; do
-        { cp -- "$file" "$folder/${file##*/}$NEW" && cmp -s -- "$file" "$folder/${file##*/}$NEW"; } || return 1
+        reserve_stage "$folder/${file##*/}$NEW" || return 1
+        { cp -p -- "$file" "$folder/${file##*/}$NEW" && cmp -s -- "$file" "$folder/${file##*/}$NEW"; } || return 1
     done
     sync -f -- "$folder" 2> /dev/null
     for file in "$@"; do
-        mv -f -- "$folder/${file##*/}$NEW" "$folder/${file##*/}" || return 1
+        publish_stage "$folder/${file##*/}$NEW" "$folder/${file##*/}" || return 1
     done
 }
 
@@ -148,7 +165,7 @@ ask_folder() {
     local answer path found
     step 'I could not find Hollow Knight by myself'
     if ! { : < /dev/tty; } 2> /dev/null; then
-        fail "Install Hollow Knight in Steam first. If you have it already, download EasyHKMP-Installer.sh (or extract EasyHKMP.zip) from $RELEASE_PAGE and run:
+        fail "Install Hollow Knight in Steam first. If you have it already, download EasyHKMP-Installer.sh (or extract EasyHKMP-shade.zip) from $RELEASE_PAGE and run:
   Single-file: bash EasyHKMP-Installer.sh --$action \"/path/to/Hollow Knight\"
   From ZIP:    bash install-linux.sh --$action \"/path/to/Hollow Knight\""
     fi
@@ -487,7 +504,7 @@ manifest_set() { # KIND RELPATH BEFORE AFTER [BACKUP_REL]
     local mf tmp kind rel before after bak new_bak
     mf=$(manifest_file)
     tmp="$mf$NEW"
-    [ ! -d "$tmp" ] || return 1
+    reserve_stage "$tmp" || return 1
     new_bak=${5:--}
     {
         printf '# EasyHKMP ownership manifest v2 (KIND\tRELPATH\tBEFORE_SHA256\tAFTER_SHA256\tBACKUP_REL)\n'
@@ -501,7 +518,7 @@ manifest_set() { # KIND RELPATH BEFORE AFTER [BACKUP_REL]
             done < "$mf"
         fi
         printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "$new_bak"
-    } > "$tmp" && mv -f -- "$tmp" "$mf"
+    } > "$tmp" && publish_stage "$tmp" "$mf"
 }
 
 manifest_clear_kind() { # KIND
@@ -509,7 +526,7 @@ manifest_clear_kind() { # KIND
     mf=$(manifest_file)
     [ -f "$mf" ] || return 0
     tmp="$mf$NEW"
-    [ ! -d "$tmp" ] || return 1
+    reserve_stage "$tmp" || return 1
     {
         printf '# EasyHKMP ownership manifest v2 (KIND\tRELPATH\tBEFORE_SHA256\tAFTER_SHA256\tBACKUP_REL)\n'
         while IFS=$'\t' read -r kind rel before after bak; do
@@ -519,7 +536,7 @@ manifest_clear_kind() { # KIND
             bak=$(manifest_default_bak "$kind" "$rel" "$bak")
             printf '%s\t%s\t%s\t%s\t%s\n' "$kind" "$rel" "$before" "$after" "$bak"
         done < "$mf"
-    } > "$tmp" && mv -f -- "$tmp" "$mf"
+    } > "$tmp" && publish_stage "$tmp" "$mf"
 }
 
 manifest_del() { # KIND RELPATH
@@ -527,7 +544,7 @@ manifest_del() { # KIND RELPATH
     mf=$(manifest_file)
     [ -f "$mf" ] || return 0
     tmp="$mf$NEW"
-    [ ! -d "$tmp" ] || return 1
+    reserve_stage "$tmp" || return 1
     {
         printf '# EasyHKMP ownership manifest v2 (KIND\tRELPATH\tBEFORE_SHA256\tAFTER_SHA256\tBACKUP_REL)\n'
         while IFS=$'\t' read -r kind rel before after bak; do
@@ -537,7 +554,7 @@ manifest_del() { # KIND RELPATH
             bak=$(manifest_default_bak "$kind" "$rel" "$bak")
             printf '%s\t%s\t%s\t%s\t%s\n' "$kind" "$rel" "$before" "$after" "$bak"
         done < "$mf"
-    } > "$tmp" && mv -f -- "$tmp" "$mf"
+    } > "$tmp" && publish_stage "$tmp" "$mf"
 }
 
 # Only allocate unused paths. Repair must not turn damaged bytes into a new restore point.
@@ -558,7 +575,7 @@ backup_owned_file() { # SRC BAK_FULL
     parent=${bak%/*}
     mkdir -p -- "$parent" || return 1
     [ ! -e "$bak" ] && [ ! -L "$bak" ] && [ ! -L "$bak$NEW" ] || return 1
-    [ ! -e "$bak$NEW" ] || [ -f "$bak$NEW" ] || return 1
+    reserve_stage "$bak$NEW" || return 1
     expected=$(sha256 "$src") || return 1
     case $expected in
         [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*)
@@ -568,7 +585,7 @@ backup_owned_file() { # SRC BAK_FULL
     cp -p -- "$src" "$bak$NEW" || { [ -f "$bak$NEW" ] && rm -f -- "$bak$NEW" 2> /dev/null; return 1; }
     actual=$(sha256 "$bak$NEW" 2> /dev/null) || { [ -f "$bak$NEW" ] && rm -f -- "$bak$NEW" 2> /dev/null; return 1; }
     [ "$actual" = "$expected" ] || { [ -f "$bak$NEW" ] && rm -f -- "$bak$NEW" 2> /dev/null; return 1; }
-    mv -f -- "$bak$NEW" "$bak" || { [ -f "$bak$NEW" ] && rm -f -- "$bak$NEW" 2> /dev/null; return 1; }
+    publish_stage "$bak$NEW" "$bak" || { [ -f "$bak$NEW" ] && rm -f -- "$bak$NEW" 2> /dev/null; return 1; }
     [ -f "$bak" ] || return 1
     final_sha=$(sha256 "$bak" 2> /dev/null) || return 1
     [ "$final_sha" = "$expected" ] || return 1
@@ -695,24 +712,35 @@ tx_record_target() { # DEST_PATH
 }
 
 tx_rollback() {
-    local i f mf
+    local i f mf failed=0 snap dest
     [ "$TX_ACTIVE" = 1 ] && [ "$TX_COMMITTED" = 0 ] || return 0
     TX_ACTIVE=0
     for ((i = 0; i < ${#TX_SNAP_DESTS[@]}; i++)); do
-        [ -f "${TX_SNAP_FILES[$i]}" ] && cp -p -- "${TX_SNAP_FILES[$i]}" "${TX_SNAP_DESTS[$i]}" 2> /dev/null || true
+        snap=${TX_SNAP_FILES[$i]}
+        dest=${TX_SNAP_DESTS[$i]}
+        if ! cmp -s "$snap" "$dest" && ! { cp -p -- "$snap" "$dest" && cmp -s "$snap" "$dest"; }; then
+            failed=1
+            hint "Could not restore $dest. Recover it from $snap."
+        fi
     done
-    for f in "${TX_ADDED_FILES[@]}"; do
-        [ -f "$f" ] && rm -f -- "$f" 2> /dev/null || true
-    done
-    for f in "${TX_NEW_BACKUPS[@]}"; do
-        [ -f "$f" ] && rm -f -- "$f" 2> /dev/null || true
+    for ((i = 0; i < ${#TX_ADDED_FILES[@]}; i++)); do
+        rm_checked "${TX_ADDED_FILES[$i]}" || failed=1
     done
     mf=$(manifest_file)
     if [ "$TX_MANIFEST_EXISTED" = 1 ]; then
-        [ -f "$TX_DIR/manifest.orig" ] && cp -p -- "$TX_DIR/manifest.orig" "$mf" 2> /dev/null || true
-    elif [ -f "$mf" ]; then
-        rm -f -- "$mf" 2> /dev/null || true
+        snap="$TX_DIR/manifest.orig"
+        cmp -s "$snap" "$mf" || { cp -p -- "$snap" "$mf" && cmp -s "$snap" "$mf"; } || failed=1
+    else
+        rm_checked "$mf" || failed=1
     fi
+    # Keep both recovery sources until we can prove that every rollback step succeeded.
+    if [ "$failed" != 0 ]; then
+        hint "Rollback incomplete. Kept recovery snapshots in $TX_DIR and permanent backups in $MANAGED/EasyHKMP-backups."
+        return 1
+    fi
+    for ((i = 0; i < ${#TX_NEW_BACKUPS[@]}; i++)); do
+        rm_checked "${TX_NEW_BACKUPS[$i]}" || true
+    done
     for ((i = ${#TX_ADDED_DIRS[@]} - 1; i >= 0; i--)); do
         rmdir -- "${TX_ADDED_DIRS[$i]}" 2> /dev/null || true
     done
@@ -853,7 +881,7 @@ is_mod_payload() {
 
 install_mod() { # SOURCE
     local -a mod_files=()
-    local target="$MANAGED/Mods/HKMP" file base fsha
+    local target="$MANAGED/Mods/HKMP" file base fsha row prior_after cur_sha
     step 'Installing the mod'
     is_valid_pe_dll "$1/HKMP.dll" || fail 'Required mod file HKMP.dll is missing, empty, or invalid.'
     is_valid_pe_dll "$1/BouncyCastle.Cryptography.dll" || fail 'Required dependency BouncyCastle.Cryptography.dll is missing, empty, or invalid.'
@@ -879,6 +907,21 @@ install_mod() { # SOURCE
         is_mod_payload "$base" || continue
         mod_files+=("$file")
         tx_record_target "$target/$base" || fail "Could not snapshot $base before modifying mod folder."
+        # HKMP.dll alone does not tell us whether a dependency or document was modified.
+        if [ -f "$target/$base" ] && ! cmp -s "$target/$base" "$file"; then
+            prior_after=''
+            if row=$(manifest_get MOD_FILE "Mods/HKMP/$base"); then
+                IFS=$'\t' read -r _ prior_after _ <<< "$row"
+            fi
+            cur_sha=$(sha256 "$target/$base") || fail "Could not read $base before replacement."
+            if [ -z "$cur_sha" ] || [ "$cur_sha" != "$prior_after" ]; then
+                allocate_backup_rel "mod-$base" conflict
+                backup_owned_file "$target/$base" "$MANAGED/$RESOLVED_BAK_REL" ||
+                    fail "Could not save the external copy of $base."
+                TX_NEW_BACKUPS[${#TX_NEW_BACKUPS[@]}]="$MANAGED/$RESOLVED_BAK_REL"
+                hint "Kept an external copy of $base in $MANAGED/$RESOLVED_BAK_REL"
+            fi
+        fi
     done
     replace_files "$target" "${mod_files[@]}" || fail 'Could not change the game folder. Is the disk full?'
     manifest_clear_kind MOD_FILE || fail 'Could not update EasyHKMP install manifest.'
@@ -915,7 +958,7 @@ choose_game() { # MANIFESTS
     if ! { : < /dev/tty; } 2> /dev/null; then
         for manifest in "${@:2}"; do
             hint "There is another copy of the game: $(game_folder "$manifest")"
-            hint "To run the same operation there, download EasyHKMP-Installer.sh (or extract EasyHKMP.zip) from $RELEASE_PAGE and run:"
+            hint "To run the same operation there, download EasyHKMP-Installer.sh (or extract EasyHKMP-shade.zip) from $RELEASE_PAGE and run:"
             printf '  Single-file: bash EasyHKMP-Installer.sh --%s %q\n' "$action" "$(game_folder "$manifest")"
             printf '  From ZIP:    bash install-linux.sh --%s %q\n' "$action" "$(game_folder "$manifest")"
         done
@@ -935,11 +978,15 @@ choose_game() { # MANIFESTS
 }
 
 finish() {
-    local code=$?
-    tx_rollback
-    [ -z "$TEMP" ] || rm -rf -- "$TEMP"
-    # Only there if something went wrong
-    [ -z "$MANAGED" ] || rm -f -- "$MANAGED"/*"$NEW" "$MANAGED/EasyHKMP-backups"/*"$NEW" "$MANAGED/Mods/HKMP"/*"$NEW" 2> /dev/null
+    local code=$? i
+    for ((i = 0; i < ${#STAGED[@]}; i++)); do
+        [ -z "${STAGED[$i]}" ] || rm -f -- "${STAGED[$i]}" 2> /dev/null
+    done
+    if tx_rollback; then
+        [ -z "$TEMP" ] || rm -rf -- "$TEMP"
+    else
+        code=1
+    fi
     if [ -n "$EASYHKMP_WINDOW" ]; then
         printf '\nPress Enter to close this window.'
         read -r < /dev/tty
@@ -991,9 +1038,9 @@ uninstall_all() {
             hint '현재 Assembly-CSharp.dll이 EasyHKMP가 설치한 사본과 달라(다른 버전/도구로 교체됨) 덮어쓰지 않고 보존했습니다.'
             hint 'Current Assembly-CSharp.dll differs from the EasyHKMP-installed copy (replaced externally); preserved both current DLL and backup.'
         elif [ -f "$own_bak" ] && is_valid_vanilla_dll "$own_bak" && [ "$bak_ver_ok" = 1 ] && [ "$(sha256 "$own_bak")" = "$main_before" ]; then
-            if cp -p -- "$own_bak" "$GAME_DLL$NEW" &&
+            if reserve_stage "$GAME_DLL$NEW" && cp -p -- "$own_bak" "$GAME_DLL$NEW" &&
                 [ "$(sha256 "$GAME_DLL$NEW")" = "$main_before" ] &&
-                mv -f -- "$GAME_DLL$NEW" "$GAME_DLL"; then
+                publish_stage "$GAME_DLL$NEW" "$GAME_DLL"; then
                 if ! rm_checked "$own_bak"; then
                     partial=1
                     keep_rows+=("MAIN	Assembly-CSharp.dll	$main_before	$main_after	$main_bak_rel")
@@ -1001,7 +1048,6 @@ uninstall_all() {
                 restored=1
                 echo 'Restored verified vanilla Assembly-CSharp.dll from EasyHKMP backup.'
             else
-                rm -f -- "$GAME_DLL$NEW" 2> /dev/null || true
                 fail 'Could not verify and restore vanilla Assembly-CSharp.dll.'
             fi
         else
@@ -1043,16 +1089,15 @@ uninstall_all() {
                     if [ ! -f "$orig" ]; then
                         # File is missing: restore original from verified backup or preserve backup + manifest!
                         if [ "$bak_sha" = "$before" ]; then
-                            if cp -p -- "$sib_bak" "$orig$NEW" &&
+                            if reserve_stage "$orig$NEW" && cp -p -- "$sib_bak" "$orig$NEW" &&
                                 [ "$(sha256 "$orig$NEW")" = "$before" ] &&
-                                mv -f -- "$orig$NEW" "$orig"; then
+                                publish_stage "$orig$NEW" "$orig"; then
                                 if ! rm_checked "$sib_bak"; then
                                     partial=1
                                     keep_rows+=("$kind	$rel	$before	$after	$bak")
                                 fi
                                 echo "Restored missing $rel from verified EasyHKMP backup."
                             else
-                                rm -f -- "$orig$NEW" 2> /dev/null || true
                                 partial=1
                                 keep_rows+=("$kind	$rel	$before	$after	$bak")
                                 hint "Failed to restore missing $rel; preserved backup and manifest."
@@ -1066,15 +1111,14 @@ uninstall_all() {
                         cur_sha=$(sha256 "$orig")
                         if [ "$cur_sha" = "$after" ]; then
                             if [ "$bak_sha" = "$before" ]; then
-                                if cp -p -- "$sib_bak" "$orig$NEW" &&
+                                if reserve_stage "$orig$NEW" && cp -p -- "$sib_bak" "$orig$NEW" &&
                                     [ "$(sha256 "$orig$NEW")" = "$before" ] &&
-                                    mv -f -- "$orig$NEW" "$orig"; then
+                                    publish_stage "$orig$NEW" "$orig"; then
                                     if ! rm_checked "$sib_bak"; then
                                         partial=1
                                         keep_rows+=("$kind	$rel	$before	$after	$bak")
                                     fi
                                 else
-                                    rm -f -- "$orig$NEW" 2> /dev/null || true
                                     partial=1
                                     keep_rows+=("$kind	$rel	$before	$after	$bak")
                                     hint "Skipped restoring $rel (verification failed)."
@@ -1171,17 +1215,7 @@ uninstall_all() {
     fi
 
     if [ "$owned_mod_count" -gt 0 ]; then
-        if [ -f "$hkmp_dir/EasyHKMP-updater-temp.txt" ]; then
-            while IFS= read -r uline; do
-                uline=${uline%$'\r'}
-                case $uline in
-                    .easyhkmp-upd-*)
-                        case $uline in */* | *..*) continue ;; esac
-                        [ -d "$hkmp_dir/$uline" ] && { rm -rf -- "$hkmp_dir/$uline" 2> /dev/null || partial=1; } ;;
-                esac
-            done < "$hkmp_dir/EasyHKMP-updater-temp.txt"
-            rm_checked "$hkmp_dir/EasyHKMP-updater-temp.txt" || partial=1
-        fi
+        # Legacy update folders may contain the only recoverable copies after a failed swap.
         if [ -d "$hkmp_dir" ]; then
             leftover=0
             for f in "$hkmp_dir"/* "$hkmp_dir"/.[!.]* "$hkmp_dir"/..?*; do
@@ -1249,10 +1283,10 @@ uninstall_all() {
 
     if [ "$partial" != 0 ]; then
         if [ ${#keep_rows[@]} -gt 0 ]; then
-            {
+            reserve_stage "$mf$NEW" && {
                 printf '# EasyHKMP ownership manifest v2 (KIND\tRELPATH\tBEFORE_SHA256\tAFTER_SHA256\tBACKUP_REL)\n'
                 for f in "${keep_rows[@]}"; do printf '%s\n' "$f"; done
-            } > "$mf$NEW" && mv -f -- "$mf$NEW" "$mf" || hint "Could not refresh $mf."
+            } > "$mf$NEW" && publish_stage "$mf$NEW" "$mf" || hint "Could not refresh $mf."
         elif [ "$restored" = 1 ] && [ -f "$mf" ]; then
             rm_checked "$mf" || hint "Could not remove $mf."
         fi

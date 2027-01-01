@@ -41,11 +41,6 @@ internal static class Updater {
     private const string ModFolder = "files/HKMP/";
 #endif
 
-    private const string OldExtension = UpdaterFileSwap.OldExtension;
-    private const string NewExtension = UpdaterFileSwap.NewExtension;
-
-    private static readonly string[] AllowedExtensions = [".dll", ".txt", ".md"];
-
     /// <summary>
     /// The newer version that can be installed, or null if there is none.
     /// </summary>
@@ -153,7 +148,8 @@ internal static class Updater {
                 throw new InvalidDataException("the download is damaged");
             }
 
-            UpdaterFileSwap.ReplaceFiles(ReadFiles(data), GetDirectory());
+            var recovery = UpdaterFileSwap.ReplaceFiles(ReadFiles(data), GetDirectory());
+            if (recovery != null) Logger.Warn($"Preserved previous mod files in {recovery}");
             installed = true;
             Logger.Info($"Installed version {AvailableVersion}, which starts with the next start of the game");
         } catch (Exception e) {
@@ -163,47 +159,17 @@ internal static class Updater {
         onFinish.Invoke(installed);
     }
 
-    private const string TempManifestName = UpdaterFileSwap.TempManifestName;
-    private const string StageDirPrefix = UpdaterFileSwap.StageDirPrefix;
-
     /// <summary>
-    /// Delete only temporary staging directories/files created by a previous in-game update (never user *.old/*.new files).
+    /// Remove verified backups of committed updates. Interrupted stages are left for recovery.
     /// </summary>
     public static void RemoveOldFiles() {
         try {
-            var dir = GetDirectory();
-            var manifest = Path.Combine(dir, TempManifestName);
-            if (!File.Exists(manifest)) return;
-
-            var remaining = new List<string>();
-            foreach (var raw in File.ReadAllLines(manifest)) {
-                var name = raw?.Trim();
-                if (string.IsNullOrEmpty(name) || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
-                    name.Contains("..") || name.Contains("/") || name.Contains("\\")) continue;
-
-                var full = Path.Combine(dir, name);
-                if (name.StartsWith(StageDirPrefix, StringComparison.Ordinal)) {
-                    try {
-                        if (Directory.Exists(full)) Directory.Delete(full, true);
-                    } catch {
-                        remaining.Add(name);
-                    }
-                    continue;
-                }
-
-                if (!name.EndsWith(OldExtension, StringComparison.Ordinal) &&
-                    !name.EndsWith(NewExtension, StringComparison.Ordinal)) continue;
-                try {
-                    if (File.Exists(full)) File.Delete(full);
-                } catch {
-                    remaining.Add(name);
-                }
-            }
-
-            if (remaining.Count == 0) File.Delete(manifest);
-            else File.WriteAllLines(manifest, remaining);
+            var directory = GetDirectory();
+            if (File.Exists(Path.Combine(directory, UpdaterFileSwap.TempManifestName)))
+                Logger.Warn($"Review legacy update backups before removing them from {directory}");
+            UpdaterFileSwap.RemoveOldFiles(directory);
         } catch (Exception e) {
-            Logger.Warn($"Could not delete the files of the previous version: {e.Message}");
+            Logger.Warn($"Could not clean up verified update backups: {e.Message}");
         }
     }
 
@@ -219,11 +185,11 @@ internal static class Updater {
         foreach (var entry in archive.Entries) {
             // Only files directly in the folder, so nothing can be written anywhere else
             if (entry.Name.Length == 0 || entry.FullName != ModFolder + entry.Name ||
-                entry.Name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
-                !AllowedExtensions.Contains(Path.GetExtension(entry.Name))) {
+                !UpdaterFileSwap.IsPayload(entry.Name)) {
                 continue;
             }
 
+            if (files.ContainsKey(entry.Name)) throw new InvalidDataException("duplicate mod file in download");
             using var stream = entry.Open();
             using var memory = new MemoryStream();
             stream.CopyTo(memory);

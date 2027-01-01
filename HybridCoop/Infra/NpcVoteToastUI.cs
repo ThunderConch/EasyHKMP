@@ -28,6 +28,7 @@ namespace EasyHKMP.HybridCoop.Infra
             _outcomeUntil = Time.unscaledTime + 2.4f;
         }
 
+        /// <summary>Displays a timed choice and treats expiry as a decline.</summary>
         public void ShowVote(string description, float timeoutSeconds, Action onAccept, Action onDecline)
         {
             _description = description;
@@ -42,6 +43,7 @@ namespace EasyHKMP.HybridCoop.Infra
             Core.NativeFx.PlayBeaconChime(urgent: false);
         }
 
+        /// <summary>Dismisses the prompt and releases its callbacks without selecting a choice.</summary>
         public void Hide()
         {
             _visible = false;

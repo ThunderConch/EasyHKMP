@@ -1125,6 +1125,7 @@ internal class UiManager : IUiManager {
     /// <param name="joinCode">The code for joining, or null if players connect with the IP address and port.</param>
     /// <param name="hasSteam">Whether friends can be invited through Steam.</param>
     /// <param name="isInternet">Whether the code has the IP address of the host in it.</param>
+    /// <param name="hybridRoom">Whether this room uses the two-player co-op lobby.</param>
     public void OnHostingStarted(string joinCode, bool hasSteam, bool isInternet, bool hybridRoom) {
         if (CoopHost.Current != null) {
             // There is nobody to invite, allow or kick with local co-op

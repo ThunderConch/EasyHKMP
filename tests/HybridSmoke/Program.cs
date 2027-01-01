@@ -4,6 +4,8 @@ using EasyHKMP.HybridCoop.Core;
 
 using EasyHKMP.HybridCoop.Exploration;
 
+UpdaterRecoveryRegression.Run(Check);
+
 var firstSeat = new BenchVisit { Scene = "White_Palace_01", Marker = "RestBench", X = 17, Y = 9 };
 var otherSeat = new BenchVisit { Scene = firstSeat.Scene, Marker = firstSeat.Marker, X = 38, Y = 9 };
 var visits = new HashSet<string> { firstSeat.Key };

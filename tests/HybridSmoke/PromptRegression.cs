@@ -69,11 +69,52 @@ internal static class PromptRegression {
             actions.down.IsPressed = actions.quickMap.WasPressed = true;
             check(!CoopInput.IsVoteInputBlocked && CoopInput.DeclinePressed(KeyCode.N),
                 "5-16: the next independent decline belongs to the NPC vote");
+            actions.quickMap.IsPressed = true;
+            CoopInput.ExclusivePromptActiveProvider = () => true;
+            check(!CoopInput.WarpPressed(KeyCode.G) && !CoopInput.WarpHeld(KeyCode.G, out _),
+                "5-17: the vote owns Down + Map when the warp controller runs first");
+            CoopInput.ExclusivePromptActiveProvider = null;
+            summon = true;
+            check(!CoopInput.WarpPressed(KeyCode.G) && !CoopInput.WarpHeld(KeyCode.G, out _),
+                "5-17: the summon owns Down + Map before the decline is consumed");
+            summon = false;
+            CoopInput.ConsumeDecline();
+            check(!CoopInput.WarpPressed(KeyCode.G) && !CoopInput.WarpHeld(KeyCode.G, out _),
+                "5-17: declining a prompt cannot start a warp later in the same frame");
+            Time.frameCount++;
+            check(CoopInput.WarpPressed(KeyCode.G) && CoopInput.WarpHeld(KeyCode.G, out bool pad) && pad,
+                "5-17: an independent Down + Map press still starts a warp");
+            CheckShopOrdering(check);
         } finally {
             CoopInput.ResetForTests();
             GameManager.instance = originalGame;
             Input.key = originalKey;
             Time.frameCount = originalFrame;
         }
+    }
+
+    private static void CheckShopOrdering(Action<bool, string> check) {
+        var book = new ShopReservationBook();
+        const string item = "slyNotch1";
+        book.Abort(item, 0, 4);
+        check(!book.TryReserve(item, 0, 4, 5f, out _) && book.TryReserve(item, 1, 4, 5f, out _),
+            "N27: an abort before its initial request cannot create a phantom reservation or block the other buyer");
+        book.Abort(item, 0, 3);
+        check(book.Release(item, 1, 4) && !book.TryReserve(item, 1, 4, 5f, out _) &&
+              !book.TryReserve(item, 0, 4, 5f, out _) && book.TryReserve(item, 0, 5, 5f, out _),
+            "N27: delayed abort cannot rewind the closed sequence, reopen a purchase or prevent a retry");
+        check(!book.TryReserve(item, 1, 6, 13f, out var probe) && probe.Owner == 0 && probe.Request == 5 &&
+              !book.TryReserve(item, 1, 6, 13.01f, out var duplicate) && duplicate.Request == 0 &&
+              book.Release(item, 0, 5), "N27: at exactly eight seconds only the old buyer is queried once");
+        book.Clear();
+        book.Abort(item, 0, int.MaxValue);
+        check(book.TryReserve(item, 0, 1, 15f, out _), "N27: the first request after sequence wrap is valid");
+        book.Clear();
+        check(book.TryReserve(item, 0, 1, 16f, out _), "N27: a new session starts with no closed requests");
+        check(!ShopReservationBook.CanCheckout(1, 2, item, item, 3f, 4f) &&
+              !ShopReservationBook.CanCheckout(1, 1, item, "slyNotch2", 3f, 4f) &&
+              !ShopReservationBook.CanCheckout(1, 1, item, item, 4f, 4f) &&
+              ShopReservationBook.CanCheckout(1, 1, item, item, 3.99f, 4f),
+            "N28: only the live checkout for the selected stock may debit before its four-second deadline");
     }
 }

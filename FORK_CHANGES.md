@@ -9,7 +9,7 @@ request are not included.
 
 ## ThunderConch/EasyHKMP Fork Additions (HybridCoop · Shade Revive · 1-Click Installer)
 
-Built on top of EasyHKMP (`v3.0.0-easy24`, Hollow Knight `1.5.12620` + Modding API `v78`, Shade-only candidate `3.0.0-easy24-hybrid20` / protocol `shade-12`, without Trial of Rivals):
+Built on top of EasyHKMP (`v3.0.0-easy24`, Hollow Knight `1.5.12620` + Modding API `v78`, Shade-only candidate `3.0.0-easy24-hybrid23` / protocol `shade-13`, without Trial of Rivals):
 
 - See the [audit fixes and remaining in-game checks](docs/qa/audit-c733a76-followup.md) for this candidate.
 - **HybridCoop Exploration & Dedicated Co-op Profiles**: Isolated co-op profile store (`HybridCoop/user*.dat` + `hybrid_coop_slot*.json`), deep-cloned uncommitted save snapshots + bench-only metadata merge + async callback bench re-merge (`N13` / `N16`), pre-clear JSON quarantine preventing stale metadata resurrection (`N14`), save-generation failure reporting (`N09`), automatic SaveBackup coverage, shared acquisition of key progression/charms/fragments/unique pickups (with persisted reward kinds & Void Heart/Carefree Melody preservation) while keeping charm loadouts, Geo, and Nailsmith upgrades personal, host rule reset on new profiles (`N12`), NPC branch voting with order/transition safety and Carry separation (`5-11` / `N10` / `M2-09`), host `F10` Ink & Soul settings menu, and disconnect progress saving.

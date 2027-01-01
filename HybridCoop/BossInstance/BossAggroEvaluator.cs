@@ -3,13 +3,20 @@ using System.Collections.Generic;
 
 namespace EasyHKMP.HybridCoop.BossInstance;
 
+/// <summary>One player's distance and combat state at the instant a boss evaluates targets.</summary>
 public readonly struct AggroCandidate {
+    /// <summary>Stable player key used to join the candidate to recent hits and fatigue.</summary>
     public readonly int PlayerKey;
+    /// <summary>Distance from the boss in world units.</summary>
     public readonly float Distance;
+    /// <summary>A downed player cannot be selected, even during the minimum hold.</summary>
     public readonly bool IsDowned;
+    /// <summary>A recent revival lifts the target lock and reduces this player's score.</summary>
     public readonly bool IsReviveProtected;
+    /// <summary>Focusing adds healing pressure to the target score.</summary>
     public readonly bool IsFocusing;
 
+    /// <summary>Captures the player's current state without changing the boss's threat history.</summary>
     public AggroCandidate(int playerKey, float distance, bool isDowned, bool isReviveProtected, bool isFocusing) {
         PlayerKey = playerKey;
         Distance = distance;
@@ -25,16 +32,27 @@ public readonly struct AggroCandidate {
 //   3) Continuous Target Fatigue (6~8s): gradually shifts aggro to the other alive partner for natural pacing.
 //   4) Heal Pressure (+14) & Post-Revive Protection (-1000): pressures distant solo heals while protecting
 //      just-revived players during their 2-second invulnerability window.
+/// <summary>Selects a living target using distance, recent damage, healing, revival protection and pursuit time.</summary>
 public sealed class BossAggroEvaluator {
+    /// <summary>Minimum seconds to hold a present, unprotected target that is still standing.</summary>
     public const float MinLockSeconds = 2.0f;
+    /// <summary>Age in seconds at which a hit stops contributing threat.</summary>
     public const float ThreatWindowSeconds = 3.0f;
+    /// <summary>Continuous pursuit time in seconds before a target with a living partner starts losing score.</summary>
     public const float FatigueStartSeconds = 6.0f;
+    /// <summary>Score penalty gained per second after sustained pursuit.</summary>
     public const float FatigueRatePerSecond = 14.0f;
+    /// <summary>Penalty points recovered per second while off target or fighting alone.</summary>
     public const float FatigueDecayPerSecond = 8.0f;
+    /// <summary>Maximum score reduction for sustained pursuit of one player.</summary>
     public const float FatigueMaxPenalty = 36.0f;
+    /// <summary>Maximum score contribution from recent damage after weighting.</summary>
     public const float ThreatCap = 25.0f;
+    /// <summary>Score added while a player focuses Soul.</summary>
     public const float FocusHealBonus = 14.0f;
+    /// <summary>Score subtracted during protection after revival.</summary>
     public const float ReviveProtectionPenalty = 1000.0f;
+    /// <summary>Minimum score advantage needed to replace a valid, unprotected target after its lock expires.</summary>
     public const float SwitchMargin = 4.5f;
 
     private readonly struct DamageSample {
@@ -53,19 +71,25 @@ public sealed class BossAggroEvaluator {
     private readonly Dictionary<int, float> _fatigue = new();
     private float _lastEvalTime = float.NegativeInfinity;
     private int _prevAliveCount;
+    /// <summary>Selected player key, or null when no living candidate is available.</summary>
     public int? CurrentTarget { get; private set; }
+    /// <summary>Time in seconds on the evaluation clock when the current minimum hold ends.</summary>
     public float LockedUntil { get; private set; } = float.NegativeInfinity;
+    /// <summary>Start time in seconds of the current pursuit, restarted when a sole survivor gains a partner.</summary>
     public float TrackingSince { get; private set; } = float.NegativeInfinity;
 
+    /// <summary>Returns the player's accumulated score penalty, or zero if none is recorded.</summary>
     public float GetFatiguePenalty(int playerKey) =>
         _fatigue.TryGetValue(playerKey, out float f) ? f : 0f;
 
+    /// <summary>Records a positive hit at the given evaluation time in seconds and discards expired samples.</summary>
     public void RecordDamage(int playerKey, int damage, float now) {
         if (damage <= 0) return;
         _samples.Add(new DamageSample(playerKey, damage, now));
         PruneSamples(now);
     }
 
+    /// <summary>Returns recent damage weighted by remaining lifetime, before score scaling and capping.</summary>
     public float GetRecentThreatDamage(int playerKey, float now) {
         PruneSamples(now);
         float total = 0f;
@@ -80,6 +104,7 @@ public sealed class BossAggroEvaluator {
         return total;
     }
 
+    /// <summary>Advances fatigue at the supplied time in seconds and returns the chosen player key or null.</summary>
     public int? SelectTarget(float now, IReadOnlyList<AggroCandidate> candidates) {
         if (candidates == null || candidates.Count == 0) {
             ClearTarget();
@@ -212,6 +237,7 @@ public sealed class BossAggroEvaluator {
         }
     }
 
+    /// <summary>Releases the lock and clears fatigue while retaining damage samples until they age out.</summary>
     public void ClearTarget() {
         CurrentTarget = null;
         LockedUntil = float.NegativeInfinity;

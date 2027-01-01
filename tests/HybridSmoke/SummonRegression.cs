@@ -4,6 +4,7 @@ using System.Reflection;
 using EasyHKMP.HybridCoop;
 using EasyHKMP.HybridCoop.BossInstance;
 using EasyHKMP.HybridCoop.Core;
+using EasyHKMP.HybridCoop.Infra;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -47,6 +48,8 @@ internal static class SummonRegression {
             Scale = Time.timeScale;
         }
 
+        internal void WalkAway() => _hero.transform.position = new Vector3(7f, 0, 0);
+
         internal void Offer(Peer receiver) {
             Net.other = receiver.Net;
             receiver.Net.other = Net;
@@ -66,6 +69,8 @@ internal static class SummonRegression {
         PlayerData.instance = new();
         Input.key = KeyCode.None;
         try {
+            CheckLateSummons(check);
+            CheckVoteOrdering(check);
             foreach (bool cancel in new[] { false, true }) {
                 using var host = new Peer(true);
                 using var guest = new Peer(false);
@@ -158,6 +163,120 @@ internal static class SummonRegression {
             (HeroController.instance, GameManager.instance, HybridCoopManager.Instance, PlayerData.instance,
                 SceneManager.current, Time.timeScale, Time.realtimeSinceStartup, Input.key) = saved;
             BossArenaDetector.InReviveRuleScene = BossArenaDetector.BossDefeatedHere = false;
+        }
+    }
+
+    private static void CheckLateSummons(Action<bool, string> check) {
+        foreach (string cause in new[] { "timeout", "distance", "cancel" }) {
+            using var host = new Peer(true);
+            using var guest = new Peer(false);
+            host.Offer(guest);
+            guest.Step(guest.Ui.accept);
+            // Read the acceptance before the requesting player's Update can see the changed state.
+            if (cause == "timeout") Time.realtimeSinceStartup += 15f;
+            if (cause == "distance") host.WalkAway();
+            if (cause == "cancel") Input.key = KeyCode.N;
+            host.Step();
+            Input.key = KeyCode.None;
+            guest.Step();
+            check(!host.Boss.HasPendingSummon && !guest.Boss.HasPendingSummon &&
+                  host.Coop.ascents == 0 && host.Scale == 1 && guest.Scale == 1,
+                $"M2-18: {cause} wins against acceptance arriving before Update");
+        }
+        {
+            using var host = new Peer(true);
+            using var guest = new Peer(false);
+            guest.Offer(host);
+            Time.realtimeSinceStartup += 15f;
+            host.Step(host.Ui.accept);
+            guest.Step();
+            check(!host.Boss.HasPendingSummon && host.Coop.ascents == 0 && !guest.Boss.HasPendingSummon,
+                "M2-18: UI accept before Update cannot restart an expired offer");
+        }
+        {
+            using var host = new Peer(true);
+            using var guest = new Peer(false);
+            host.Offer(guest);
+            guest.Step(guest.Ui.accept);
+            host.Step();
+            Time.realtimeSinceStartup += 1.1f;
+            host.Step();
+            host.Room = Arena;
+            host.Step();
+            guest.Step();
+            Time.realtimeSinceStartup += 1.1f;
+            guest.Step();
+            guest.Room = Arena;
+            guest.Step();
+            check(host.Scale < .001f && guest.Scale < .001f && host.Inbox.Count == 1,
+                "M2-18: both peers wait with the guest ready message delayed");
+            Time.realtimeSinceStartup += 9f;
+            host.Step();
+            guest.Step();
+            check(!host.Boss.HasPendingSummon && !guest.Boss.HasPendingSummon && host.Scale == 1 && guest.Scale == 1,
+                "M2-18: expired ready ACK releases both pauses instead of starting the fight");
+        }
+    }
+
+    private static void CheckVoteOrdering(Action<bool, string> check) {
+        using var host = new Peer(true);
+        using var guest = new Peer(false);
+        host.Net.other = guest.Net;
+        guest.Net.other = host.Net;
+        var local = new NpcVoteManager();
+        var remote = new NpcVoteManager();
+        var ui = new NpcVoteToastUI();
+        var hostData = new PlayerData();
+        var guestData = new PlayerData();
+        const string branch = nameof(PlayerData.nailsmithKilled);
+        const string other = nameof(PlayerData.nailsmithSpared);
+        void Host(Action act = null) { PlayerData.instance = hostData; host.Step(act); }
+        void Guest(Action act = null) { PlayerData.instance = guestData; guest.Step(act); }
+        void Call(NpcVoteManager target, string method, params object[] args) =>
+            typeof(NpcVoteManager).GetMethod(method, Private).Invoke(target, args);
+        local.Initialize(host.Net, host.Coop.Router, new NpcVoteToastUI(), host.Coop.Config);
+        remote.Initialize(guest.Net, guest.Coop.Router, ui, guest.Coop.Config);
+        try {
+            int commits = 0, cancels = 0;
+            void Ask() => local.RequestBranchAgreement(branch, branch, () => commits++, () => cancels++);
+            Host(Ask);
+            Guest(() => ui.accept());
+            Time.realtimeSinceStartup += 30f;
+            Host();
+            Guest();
+            check(commits == 0 && cancels == 1 && !remote.HasActiveVote && !local.HasActiveVote,
+                "M2-19: Accept at the 30-second boundary cannot execute an irreversible choice before Update");
+
+            Host(Ask);
+            Guest();
+            Time.realtimeSinceStartup += 30f;
+            Guest(() => ui.accept());
+            Host();
+            check(commits == 0 && cancels == 2 && !remote.HasActiveVote,
+                "M2-19: the recipient also refuses a click at the exact timeout");
+
+            Host(Ask);
+            Guest(() => ui.accept());
+            host.Inbox.Enqueue(host.Inbox.Peek());
+            Host();
+            check(commits == 1 && guest.Inbox.Count == 0,
+                "M2-20: duplicated acceptance cannot revoke the permit while the choice is running");
+
+            Host(() => Call(local, "OnFlagWritten", branch, true));
+            guest.Game.IsInSceneTransition = true;
+            Guest();
+            check(!guestData.nailsmithKilled, "M2-21: Commit waits for a stable scene, just like SyncDecision");
+            bool rejected = false;
+            Guest(() => remote.RequestBranchAgreement(other, other, null, () => rejected = true));
+            check(rejected && !remote.HasActiveVote,
+                "M2-21: the pending decision blocks the conflicting choice while loading");
+            guest.Game.IsInSceneTransition = false;
+            Guest(() => Call(remote, "Update"));
+            check(guestData.nailsmithKilled && !guestData.nailsmithSpared && remote.Decisions.Count == 1,
+                "M2-21: the delayed Commit is applied after loading and only on the recipient");
+        } finally {
+            Call(local, "OnDestroy");
+            Call(remote, "OnDestroy");
         }
     }
 }

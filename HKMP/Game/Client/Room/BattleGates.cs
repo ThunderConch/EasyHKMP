@@ -1,4 +1,5 @@
 // Part of Easy HKMP (2026-12), licensed under LGPL-2.1 like HKMP. See FORK_CHANGES.md.
+using UnityCompat = Hkmp.Util.UnityCompat;
 using System.Collections.Generic;
 using System.Linq;
 using HutongGames.PlayMaker.Actions;
@@ -136,7 +137,7 @@ internal class BattleGates {
     /// Find all gates in the room, and on which side of them the arena is.
     /// </summary>
     private static List<Gate> FindGates() {
-        var fsms = Object.FindObjectsOfType<PlayMakerFSM>();
+        var fsms = UnityCompat.FindAll<PlayMakerFSM>();
         var gateFsms = fsms.Where(fsm => fsm.FsmName == GateFsmName).ToList();
         if (gateFsms.Count == 0) {
             return [];

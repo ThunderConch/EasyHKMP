@@ -13,7 +13,7 @@ INSTALL ON STEAM DECK AND LINUX
 1. On a Steam Deck, hold the power button and choose "Switch to Desktop".
 2. Download EasyHKMP-Installer.sh from GitHub Releases and run:
    chmod +x EasyHKMP-Installer.sh && ./EasyHKMP-Installer.sh
-   (Or extract EasyHKMP.zip, open a terminal in that folder and run: bash install-linux.sh)
+   (Or extract EasyHKMP-shade.zip, open a terminal in that folder and run: bash install-linux.sh)
 3. When it's done, start the game. You don't need a password or launch options.
 Run it again if you change the Compatibility setting of the game in Steam.
 People on Windows, Linux and Steam Deck can play together.
@@ -22,7 +22,7 @@ INSTALL ON MAC (NEW)
 This part is new. The installer is tested on a Mac, but the game with the mod is not yet.
 1. Download EasyHKMP-Installer.command from GitHub Releases and run (right-click > Open,
    or run in Terminal: bash EasyHKMP-Installer.command).
-   (Or extract EasyHKMP.zip, open Terminal in that folder and run: bash install-mac.sh)
+   (Or extract EasyHKMP-shade.zip, open Terminal in that folder and run: bash install-mac.sh)
 2. If macOS refuses to change Hollow Knight, allow Terminal under
    System Settings > Privacy & Security > App Management, reopen Terminal and run it again.
 3. When it's done, start Hollow Knight from Steam. You don't need sudo or launch options.
