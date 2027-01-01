@@ -222,7 +222,31 @@ namespace EasyHKMP.HybridCoop.Revive
             orig(self, other);
         }
 
+        // P2-5: A boss roar takes control away like a cutscene does, but the fight goes on. The roar lock lets go as soon
+        // as the hit lands (HERO DAMAGED), which is before Die runs, so the hold must be noted before the hit is processed.
+        private bool _hitDuringRoarLock;
+
+        private static bool IsHeldByRoar(HeroController hero)
+        {
+            if (!hero.controlReqlinquished) return false;
+            foreach (var fsm in hero.GetComponents<PlayMakerFSM>())
+            {
+                if (fsm.FsmName != "Roar Lock") continue;
+                return fsm.ActiveStateName is "Lock Start" or "Flip" or "Set Push Direction" or "Check On Ground"
+                    or "Lock Grounded" or "Lock Air";
+            }
+            return false;
+        }
+
         private void OnHeroTakeDamage(On.HeroController.orig_TakeDamage orig, HeroController self,
+            GameObject source, GlobalEnums.CollisionSide side, int amount, int hazardType)
+        {
+            _hitDuringRoarLock = !IsProtected && IsHeldByRoar(self);
+            try { ApplyHeroDamage(orig, self, source, side, amount, hazardType); }
+            finally { _hitDuringRoarLock = false; }
+        }
+
+        private void ApplyHeroDamage(On.HeroController.orig_TakeDamage orig, HeroController self,
             GameObject source, GlobalEnums.CollisionSide side, int amount, int hazardType)
         {
             if (!IsProtected)
@@ -255,7 +279,8 @@ namespace EasyHKMP.HybridCoop.Revive
             var trial = HybridCoopManager.Instance?.TrialOfRivals;
             if (trial != null && (trial.IsMatchActive || trial.IsPrepPhase)) return orig(self);
             if (IsProtected) return EmptyCoroutine();
-            if (self.controlReqlinquished || GameManager.UnsafeInstance?.IsInSceneTransition == true) return orig(self);
+            if ((self.controlReqlinquished && !_hitDuringRoarLock) ||
+                GameManager.UnsafeInstance?.IsInSceneTransition == true) return orig(self);
             if (_encounterEnded || !HasPartnerInScene()) return orig(self);
 
             EncounterType encounter = BossArenaDetector.DetectCurrentEncounter();
@@ -296,6 +321,12 @@ namespace EasyHKMP.HybridCoop.Revive
             RemainingHits = MaxHitsForCurrentDown = encounter == EncounterType.Field
                 ? HpForDown(masks, 1)
                 : HpForDown(masks, DownCount);
+            if (_hitDuringRoarLock)
+            {
+                // The interrupted roar lock no longer gives control back by itself.
+                self.RegainControl();
+                self.StartAnimationControl();
+            }
             self.CancelSuperDash();
             if (!self.cState.onGround) RecoverFromHazard(self);
             _downedAcked = false;

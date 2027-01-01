@@ -75,6 +75,7 @@ API_STAGE="$ROOT/api-stage"
 mkdir -p "$API_STAGE"
 make_fake_dll "$API_STAGE/Assembly-CSharp.dll" "API-MODDED-V78" 1 "1.5.12620"
 make_valid_clr_dll "$API_STAGE/Mono.Cecil.dll" "API-CECIL"
+make_valid_clr_dll "$API_STAGE/TeamCherry.Localization.dll" "API-LOCALIZATION MonoMod"
 printf '<doc>api</doc>' > "$API_STAGE/ExtraApi.xml"
 printf 'dylib' > "$API_STAGE/libunityscenerepacker.dylib"
 API_ZIP="$ROOT/api.zip"
@@ -149,6 +150,7 @@ run_unix_suite() { # MODE(linux|mac)
         if [ "$mode" = linux ]; then touch "$g/hollow_knight.x86_64"; fi
         make_fake_dll "$m/Assembly-CSharp.dll" "VANILLA-12620" 0 "1.5.12620"
         make_valid_clr_dll "$m/Mono.Cecil.dll" "VANILLA-CECIL"
+        make_valid_clr_dll "$m/TeamCherry.Localization.dll" "VANILLA-LOCALIZATION"
         echo "$g"
     }
 
@@ -339,9 +341,12 @@ SH
     [ "$(sha256sum < "$m6/Mono.Cecil.dll" | cut -d ' ' -f 1)" = "$van6_sib" ] || { echo "FAIL [$mode] I-19 sibling DLL not restored!"; exit 1; }
     echo "PASS [$mode]: I-19 CRLF manifest uninstalls and restores both main + sibling cleanly (rc=0)"
 
-    # CASE 7: I-17 adopt-legacy control (same version 1.5.12620) restores vanilla cleanly (rc=0)
+    # CASE 7: I-17 / P2-3 adopt-legacy (same version 1.5.12620). hybrid16/17 backed up only Assembly-CSharp.dll,
+    # so uninstall restores that one, reports remaining Modding API TeamCherry.Localization.dll (rc=2), and finishes (rc=0) after Steam repair.
     local g7 m7 van7
     g7=$(mk_game adoptlegacy); m7="$g7/$managed_rel"
+    cp "$m7/TeamCherry.Localization.dll" "$ROOT/c7-vanilla-localization-$mode.dll"
+    cp "$API_STAGE/Mono.Cecil.dll" "$API_STAGE/TeamCherry.Localization.dll" "$API_STAGE/ExtraApi.xml" "$m7/"
     van7=$(sha256sum < "$m7/Assembly-CSharp.dll" | cut -d ' ' -f 1)
     cp "$m7/Assembly-CSharp.dll" "$m7/Assembly-CSharp.dll.vanilla.bak"
     make_fake_dll "$m7/Assembly-CSharp.dll" "API-MODDED-V78" 1 "1.5.12620"
@@ -350,9 +355,15 @@ SH
     HOME="$home_dir" bash "$work_script" --install "$g7" > "$ROOT/out.log" 2>&1 || { echo "FAIL [$mode] case7 upgrade"; exit 1; }
     HOME="$home_dir" bash "$work_script" --uninstall "$g7" > "$ROOT/out.log" 2>&1
     rc=$?
-    [ "$rc" = 0 ] || { echo "FAIL [$mode] I-17 adopt-legacy expected rc=0 got $rc"; cat "$ROOT/out.log"; exit 1; }
+    [ "$rc" = 2 ] || { echo "FAIL [$mode] I-17/P2-3 adopt-legacy expected rc=2 got $rc"; cat "$ROOT/out.log"; exit 1; }
+    grep -q 'Verify integrity of game files' "$ROOT/out.log" || { echo "FAIL [$mode] I-17/P2-3 did not print Steam file check hint"; cat "$ROOT/out.log"; exit 1; }
     [ "$(sha256sum < "$m7/Assembly-CSharp.dll" | cut -d ' ' -f 1)" = "$van7" ] || { echo "FAIL [$mode] I-17 adopt-legacy vanilla not restored!"; exit 1; }
-    echo "PASS [$mode]: I-17 adopt-legacy same-version restores vanilla cleanly (rc=0)"
+    cp "$ROOT/c7-vanilla-localization-$mode.dll" "$m7/TeamCherry.Localization.dll"
+    mkdir -p "$m7/Mods/HKMP"; printf '{}' > "$m7/Mods/HKMP/whitelist.json"
+    HOME="$home_dir" bash "$work_script" --uninstall "$g7" > "$ROOT/out.log" 2>&1
+    rc=$?
+    [ "$rc" = 0 ] || { echo "FAIL [$mode] I-17/P2-3 post-Steam-repair expected rc=0 got $rc"; cat "$ROOT/out.log"; exit 1; }
+    echo "PASS [$mode]: I-17/P2-3 adopt-legacy restores main DLL, reports leftovers (rc=2), clean after Steam repair (rc=0)"
 }
 
 if [ -n "${EASYHKMP_TEST_PACKAGE:-}" ]; then

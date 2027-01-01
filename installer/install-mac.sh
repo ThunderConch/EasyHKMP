@@ -528,6 +528,11 @@ verify_payload_checksums() { # FILES_ROOT FOLDER
     done
 }
 
+# P2-3: hybrid16/17 replaced TeamCherry.Localization.dll without recording it, so only its contents tell that it is the API's copy.
+is_api_localization_dll() { # PATH
+    [ -f "$1" ] && LC_ALL=C grep -aq 'MonoMod' "$1" 2> /dev/null
+}
+
 is_modded_dll() { # PATH
     [ -f "$1" ] && LC_ALL=C grep -aq 'ModHooks' "$1" 2> /dev/null
 }
@@ -1219,6 +1224,14 @@ uninstall_all() {
                 hint "순정 복원으로 Modding API가 제거되어 다른 모드(${other_mods}개)도 함께 비활성화됩니다(파일은 삭제되지 않음)."
             fi
         fi
+    fi
+
+    if [ "$restored" = 1 ] && is_api_localization_dll "$MANAGED/TeamCherry.Localization.dll"; then
+        partial=1
+        hint 'TeamCherry.Localization.dll과 일부 API 파일은 아직 Modding API 버전입니다(이전 버전 설치기가 순정 백업을 만들지 않음).'
+        hint 'TeamCherry.Localization.dll and some API files are still the Modding API version (an older installer kept no vanilla backup).'
+        hint 'Steam > 할로우 나이트 속성 > 설치된 파일 > "게임 파일 무결성 검사"를 실행하면 순정 파일로 돌아옵니다.'
+        hint 'Run Steam > Hollow Knight > Properties > Installed Files > "Verify integrity of game files" to get the vanilla file back.'
     fi
 
     step 'Removing Easy HKMP mod files'

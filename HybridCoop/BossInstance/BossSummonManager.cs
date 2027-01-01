@@ -30,6 +30,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
         private const float ReadyTimeScale = 0.0001f;
         private const float GateRange = 4f;
         private const float EntranceRange = 6.5f;
+        private const byte CancelReasonAlreadyDefeated = 1;
         private static bool _learnedEntranceSummon;
 
         // Uses BossArenaDetector's single authoritative regular-boss predicate table (M2-04).
@@ -437,7 +438,12 @@ namespace EasyHKMP.HybridCoop.BossInstance
                         break;
                     case BossInstanceEvent.SummonDecline when summon.Phase == Phase.OutgoingOffer:
                     case BossInstanceEvent.Cancel:
+                        bool alreadyDefeated = reader.BaseStream.Position < reader.BaseStream.Length &&
+                            reader.ReadByte() == CancelReasonAlreadyDefeated;
                         CancelPendingRequest("Partner cancelled boss summon.");
+                        if (alreadyDefeated)
+                            ShowStatusWhisper(Hkmp.Ui.CoopText.Pick("Your partner already defeated this boss.",
+                                "동료가 이미 쓰러뜨린 보스라 소환이 끝났습니다."));
                         break;
                     case BossInstanceEvent.GuestEnteredRoom when _transport.IsHost:
                         // This may even arrive before the guest's original SummonAccept.
@@ -614,8 +620,10 @@ namespace EasyHKMP.HybridCoop.BossInstance
             // If an ordinary boss is already defeated upon arrival, cancel cleanly instead of holding an empty room.
             if (IsOrdinaryBossDestination(summon.Scene) && !BossArenaDetector.HasUnbeatenRegularBoss(activeScene))
             {
-                SendEvent(BossInstanceEvent.Cancel, summon.Id);
+                SendEvent(BossInstanceEvent.Cancel, summon.Id, CancelReasonAlreadyDefeated);
                 CancelPendingRequest("Boss is already defeated.");
+                ShowStatusWhisper(Hkmp.Ui.CoopText.Pick("You already defeated this boss.",
+                    "이미 쓰러뜨린 보스라 소환이 끝났습니다."));
                 return;
             }
 
@@ -787,13 +795,14 @@ namespace EasyHKMP.HybridCoop.BossInstance
             }
         }
 
-        private void SendEvent(BossInstanceEvent type, int id)
+        private void SendEvent(BossInstanceEvent type, int id, byte reason = 0)
         {
             using (var stream = new MemoryStream())
             using (var writer = new BinaryWriter(stream))
             {
                 writer.Write((byte)type);
                 writer.Write(id);
+                if (reason != 0) writer.Write(reason);
                 _router.SendReliable(HybridPacketId.BossInstance, stream.ToArray());
             }
         }

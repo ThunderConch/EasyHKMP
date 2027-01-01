@@ -81,6 +81,7 @@ try {
     New-Item -ItemType Directory -Path $apiStage -Force | Out-Null
     New-FakeDll (Join-Path $apiStage 'Assembly-CSharp.dll') 'API-MODDED-V78' $true
     New-ValidClrDll (Join-Path $apiStage 'Mono.Cecil.dll') 'API-CECIL'
+    New-ValidClrDll (Join-Path $apiStage 'TeamCherry.Localization.dll') 'API-LOCALIZATION MonoMod'
     foreach ($file in 'MMHOOK_Assembly-CSharp.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.dll') {
         New-ValidClrDll (Join-Path $apiStage $file) $file
     }
@@ -114,6 +115,7 @@ try {
         New-Item -ItemType Directory -Path $m, $s, $b, $l -Force | Out-Null
         New-FakeDll (Join-Path $m 'Assembly-CSharp.dll') 'VANILLA-12620' $false
         New-ValidClrDll (Join-Path $m 'Mono.Cecil.dll') 'VANILLA-CECIL'
+        New-ValidClrDll (Join-Path $m 'TeamCherry.Localization.dll') 'VANILLA-LOCALIZATION'
         [IO.File]::WriteAllText((Join-Path $s 'user1.dat'), 'save-data')
         $settingsJson = @{ ManagedFolder = $m } | ConvertTo-Json
         $modsJson = @{ Mods = @{ HKMP = @{ Installed = $true; Enabled = $true; Pinned = $false } }; NotInModlinksMods = @{} } | ConvertTo-Json -Depth 5
@@ -280,8 +282,12 @@ try {
     if ((Get-Sha (Join-Path $c7.Managed 'Assembly-CSharp.dll.vanilla.bak')) -ne $old78Sha) { throw "FAIL I-17 adopt-old: legacy .vanilla.bak modified!" }
     Write-Host "PASS: Windows I-17 adopt-old refuses adopting 1.5.78 .vanilla.bak onto 1.5.12620 (rc=2)"
 
-    # CASE 8: I-17 adopt-legacy control (same version 1.5.12620 .vanilla.bak) restores cleanly (rc=0)
+    # CASE 8: I-17 / P2-3 adopt-legacy (same version 1.5.12620 .vanilla.bak). hybrid16/17 left every API file
+    # but backed up only Assembly-CSharp.dll, so uninstall restores that one, reports leftovers (rc=2), and finishes (rc=0) after Steam repair.
     $c8 = New-GameCopy 'adoptlegacy'
+    $c8Loc = Join-Path $c8.Managed 'TeamCherry.Localization.dll'
+    Copy-Item $c8Loc (Join-Path $root 'c8-vanilla-localization.dll')
+    foreach ($f in 'Mono.Cecil.dll', 'TeamCherry.Localization.dll', 'ExtraApi.xml') { Copy-Item (Join-Path $apiStage $f) (Join-Path $c8.Managed $f) -Force }
     $van8Sha = Get-Sha (Join-Path $c8.Managed 'Assembly-CSharp.dll')
     Copy-Item (Join-Path $c8.Managed 'Assembly-CSharp.dll') (Join-Path $c8.Managed 'Assembly-CSharp.dll.vanilla.bak') -Force
     New-FakeDll (Join-Path $c8.Managed 'Assembly-CSharp.dll') 'API-MODDED-V78' $true '1.5.12620'
@@ -289,9 +295,15 @@ try {
     New-ValidClrDll (Join-Path $c8.Managed 'Mods\HKMP\HKMP.dll') 'EASYHKMP-MOD-V16'
     $r = Run-Inst $c8; if ($r.Code -ne 0) { throw "CASE8 upgrade failed rc=$($r.Code)" }
     $r2 = Run-Inst $c8 -Uninstall
-    if ($r2.Code -ne 0) { throw "CASE8 uninstall failed rc=$($r2.Code): $($r2.Out)" }
+    if ($r2.Code -ne 2) { throw "CASE8 uninstall must report unbacked API files (rc=2), got $($r2.Code): $($r2.Out)" }
+    if ($r2.Out -notmatch 'Verify integrity of game files') { throw "CASE8 uninstall did not point to Steam's file check: $($r2.Out)" }
     if ((Get-Sha (Join-Path $c8.Managed 'Assembly-CSharp.dll')) -ne $van8Sha) { throw "CASE8 vanilla not restored!" }
-    Write-Host "PASS: Windows I-17 adopt-legacy same-version restores vanilla cleanly (rc=0)"
+    Copy-Item (Join-Path $root 'c8-vanilla-localization.dll') $c8Loc -Force
+    New-Item -ItemType Directory -Path (Join-Path $c8.Managed 'Mods\HKMP') -Force | Out-Null
+    [IO.File]::WriteAllText((Join-Path $c8.Managed 'Mods\HKMP\whitelist.json'), '{}')
+    $r3 = Run-Inst $c8 -Uninstall
+    if ($r3.Code -ne 0) { throw "CASE8 post-Steam-repair uninstall expected rc=0, got $($r3.Code): $($r3.Out)" }
+    Write-Host "PASS: Windows I-17/P2-3 adopt-legacy restores main DLL, reports leftovers (rc=2), clean after Steam repair (rc=0)"
 
     # CASE 9: I-18 REPAIR — deleting Mono.Cecil.dll after install and re-running -Install repairs it!
     $c9 = New-GameCopy 'repair'

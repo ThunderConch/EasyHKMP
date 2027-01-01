@@ -79,5 +79,32 @@ internal static class PrepRegression {
         ready.Invalidate();
         check(!ready.Matches(2, 4) && !ready.Receive(1, 1, 2, 4, 4, true),
             "PR-10: invalidation never resurrects an older packet");
+
+        // R5-03 (T1/T3/T5/T6): explicit guard tests killing mutations in HostTryCommitOnAck and GuestTryAckProposal/GuestTryCommit.
+        var gHost = new TrialPrepHandshake();
+        var gGuest = new TrialPrepHandshake();
+        gHost.Reset(true); gGuest.Reset(false);
+        uint gp = gHost.HostBeginProposal(1u, 1u, 1u, 0f);
+        check(!gGuest.GuestTryAckProposal(gp, 1u, 1u, 1u, 1u, 1u, true, 0f),
+            "R5-03 (T3): guest without initial ConfigSync refuses MatchStart");
+        gGuest.GuestOnConfigSync(0u, false);
+        gGuest.GuestRecordToggle();
+        check(!gGuest.GuestTryAckProposal(gp, 1u, 1u, 1u, 1u, 1u, true, 0f),
+            "R5-03 (T3): guest awaiting toggle echo refuses MatchStart");
+        gGuest.GuestOnConfigSync(gGuest.LastSentToggleSeq, false);
+        check(gGuest.GuestTryAckProposal(gp, 1u, 1u, 1u, 1u, 1u, true, 0f) &&
+              !gGuest.GuestTryCommit(gp + 1u, 1u, 0.1f) && !gGuest.GuestTryCommit(gp, 2u, 0.1f) &&
+              gGuest.IsGuestAwaitingCommit,
+            "R5-03 (T6): guest rejects commit for mismatched proposalId or matchGen");
+        check(!gHost.HostTryCommitOnAck(gp, 1u, 1u, 1u, currentRev: 2u, true, true, out _, 0.2f) && !gHost.HostAwaitingReceipt,
+            "R5-03 (T1): changed config revision stops Host commit");
+        gHost.HostCancelProposal(out _);
+        gp = gHost.HostBeginProposal(1u, 1u, 1u, 1f);
+        check(!gHost.HostTryCommitOnAck(gp, 1u, 1u, 1u, 1u, hostReadyAndFree: false, remoteStillReady: true, out _, 1.1f) && !gHost.HostAwaitingReceipt,
+            "R5-03 (T5): unready Host stops commit");
+        gHost.HostCancelProposal(out _);
+        gp = gHost.HostBeginProposal(1u, 1u, 1u, 2f);
+        check(!gHost.HostTryCommitOnAck(gp, 1u, 1u, 1u, 1u, hostReadyAndFree: true, remoteStillReady: false, out _, 2.1f) && !gHost.HostAwaitingReceipt,
+            "R5-03 (T5): unready Guest stops commit");
     }
 }

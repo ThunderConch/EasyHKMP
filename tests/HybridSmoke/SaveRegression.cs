@@ -28,6 +28,8 @@ internal static class SaveRegression {
             }
             string Read() => File.ReadAllText(path);
             using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None)) {
+                check(!CoopSlotMetadataStore.TryReadText(path, out string lockedText, attempts: 2, waitMs: 1) && lockedText == null,
+                    "P2-8: TryReadText reports a locked co-op file as unreadable rather than missing");
                 check(!CoopSlotMetadataStore.TryCaptureForSave(Read, Complete, _ => errors++, out string rejected)
                         && rejected == null && failures == 1 && errors == 1,
                     "N17: exclusive read lock blocks native save and signals failure exactly once");
@@ -35,6 +37,10 @@ internal static class SaveRegression {
                         && failures == 1 && errors == 2,
                     "N17: locked bench-only snapshot fails without throwing or overwriting metadata");
             }
+            check(CoopSlotMetadataStore.TryReadText(path, out string readable, attempts: 2, waitMs: 1) && readable == original,
+                "P2-8: TryReadText succeeds once the transient lock clears");
+            check(CoopSlotMetadataStore.TryReadText(path + ".absent", out string missing, attempts: 2, waitMs: 1) && missing == null,
+                "P2-8: TryReadText returns (true, null) when a slot genuinely has no co-op metadata yet");
             check(CoopSlotMetadataStore.TryCaptureForSave(Read, Complete, _ => errors++, out string snapshot)
                     && snapshot == original && failures == 1 && errors == 2,
                 "N17: unlocked retry hands the original data and callback to the native save");

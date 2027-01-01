@@ -10,8 +10,8 @@
 ### `D-01` 기본 브랜치(`easy-hkmp`) 통합 순서
 - **결정**: `[x] B안 전환 확정` — `easy-hkmp`에 HybridCoop, 그림자 부활, 결투의 시련 Phase 1·2, 2인 오디오 믹스와 순정 복원 설치기를 함께 배포합니다. `392a5dc`의 `hybrid20` / `trial-13`을 기반으로 한 이번 수정 후보는 `hybrid21` / `trial-14`입니다. `feat/shade-revive`는 결투 기능이 없는 스냅샷으로 보존합니다.
 - **과거 참조 아카이브 브랜치 안내 (`D07` · `D12`)**:
-  - `origin/gh-pages@795c75a` (`D07`): 업스트림 `Connor-Kasper` ZIP 다운로드 링크와 Mac 미지원 문구가 남아 있는 **비활성 과거 웹 트리**입니다. `.github/workflows/docs.yml`은 수동 `workflow_dispatch` 전용으로 제한되어 있으며, GitHub 저장소 설정의 Pages 게시 원본에서 제외되어야 합니다(웹 배포를 재개할 경우 현행 `ThunderConch/EasyHKMP` 페이지로 교체 필수).
-  - `codex/shade-qa@54603a6` (`D12`): 과거 그림자 QA 아카이브 트리이며 해당 트리의 `docs/design/README.md:29`가 가리키는 `04-trial-of-rivals/boss-brawl-gdd.md` 파일이 트리에 존재하지 않습니다. 현행 유효 설계 목차와 결투 GDD는 통합 브랜치 `easy-hkmp`의 [docs/design/README.md](README.md) 및 [04-trial-of-rivals/boss-brawl-gdd.md](04-trial-of-rivals/boss-brawl-gdd.md)를 기준으로 사용합니다.
+  - `origin/gh-pages` (`D07`): 업스트림 `Connor-Kasper` ZIP 다운로드 링크와 구 통계 안내를 현행 `ThunderConch/EasyHKMP` 안내로 교체 완료(`95903eb`). `.github/workflows/docs.yml`은 수동 `workflow_dispatch` 전용으로 유지합니다.
+  - `codex/shade-qa` (`D12`): 과거 그림자 QA 아카이브 목차의 누락 결투 기획서 링크를 통합판 `easy-hkmp`의 [04-trial-of-rivals/boss-brawl-gdd.md](04-trial-of-rivals/boss-brawl-gdd.md)로 연결 완료(`7841201`). 현행 기준 문서는 통합 브랜치 `easy-hkmp`의 [docs/design/README.md](README.md)입니다.
 
 ### `D-02` GitHub Releases 바이너리 업로드 시점 (404 해소)
 - **결정**: `[x] A안 확정` — 통합 후보는 [실기 판정표](../qa/in-game-qa-guide.md#10-최종-go--no-go-집계표) 55/55 PASS와 자동 시험·배포물 검사를 모두 통과해야 첫 태그(`v3.0.0-easy24-hybrid21`)를 붙이고 `EasyHKMP-Installer.exe`, `.command`, `.sh`, `EasyHKMP.zip`을 일괄 업로드합니다. 실패 또는 미실시 항목이 있으면 배포를 보류합니다. 보존판은 별도 34건을 적용합니다. 첫 릴리스 전에는 `python installer/package.py`로 직접 패키지를 생성합니다.

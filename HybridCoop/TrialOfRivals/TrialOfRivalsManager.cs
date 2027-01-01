@@ -1260,22 +1260,22 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         float landY = floorSample + 1.42f;
         Vector2 landPos = new(startPos.x, landY);
         int descentSteps = Min(3, Max(1, totalSteps - 1));
+        float descentTime = descentSteps * stepWait;
+        float descentStart = Max(0f, (totalSteps - 1) * stepWait - descentTime);
+        void PlaceAt(float elapsed) {
+            if (!hero) return;
+            Vector2 p = Vector2.Lerp(hoverPos, landPos, SmoothStep(0f, 1f, Clamp01((elapsed - descentStart) / descentTime)));
+            if (body) {
+                body.position = p;
+                SetVelocity(body, Vector2.zero);
+            } else {
+                hero.transform.position = new Vector3(p.x, p.y, hero.transform.position.z);
+            }
+        }
 
         for (int i = 1; i <= totalSteps; i++) {
             if (hero) {
-                Vector2 targetPos = hoverPos;
-                if (i == totalSteps) {
-                    targetPos = landPos;
-                } else if (i > totalSteps - descentSteps) {
-                    float du = (float)(i - (totalSteps - descentSteps)) / descentSteps;
-                    targetPos = Vector2.Lerp(hoverPos, landPos, SmoothStep(0f, 1f, du));
-                }
-                if (body) {
-                    body.position = targetPos;
-                    SetVelocity(body, Vector2.zero);
-                } else {
-                    hero.transform.position = new Vector3(targetPos.x, targetPos.y, hero.transform.position.z);
-                }
+                PlaceAt(i == totalSteps ? float.PositiveInfinity : (i - 1) * stepWait);
                 if (i <= whiteTarget) {
                     // Use HeroController.AddHealth(1) so even Joni's 1st mask fires HeroCtrl-Healed and restores HUD.
                     hero.AddHealth(1);
@@ -1287,11 +1287,17 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                 NativeFx.PlaySfx(NativeFx.TryGetNailArtChimeClip() ?? NativeFx.TryGetFocusHealClip(), 0.14f, pitch);
                 if (i == totalSteps) {
                     NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.36f, 1.18f);
-                    NativeFx.SpawnFocusBurst(targetPos, 0.85f, 0.6f);
+                    NativeFx.SpawnFocusBurst(landPos, 0.85f, 0.6f);
                 }
             }
             SyncLocalStockHud(force: true, shockwave: false);
-            if (i < totalSteps || totalSteps == 1) {
+            if (i < totalSteps) {
+                for (float waited = Time.deltaTime; waited < stepWait; waited += Time.deltaTime) {
+                    yield return null;
+                    PlaceAt((i - 1) * stepWait + waited);
+                }
+                yield return null;
+            } else if (totalSteps == 1) {
                 yield return new WaitForSeconds(stepWait);
             }
         }

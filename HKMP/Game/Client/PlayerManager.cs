@@ -794,11 +794,6 @@ internal class PlayerManager {
     }
 
     /// <summary>
-    /// Callback method for when the server settings are updated.
-    /// </summary>
-    /// <param name="pvpOrBodyDamageChanged">Whether the PvP or body damage settings changed.</param>
-    /// <param name="displayNamesChanged">Whether the display names setting changed.</param>
-    /// <summary>
     /// B11: Suppress or restore a remote player's contact DamageHero while transformed into a Trial boss.
     /// Recomputes live from current ServerSettings and teams on restore so mid-transform /set bodydamage changes apply cleanly.
     /// </summary>
@@ -829,6 +824,11 @@ internal class PlayerManager {
                LocalPlayerTeam.Equals(Team.None);
     }
 
+    /// <summary>
+    /// Callback method for when the server settings are updated.
+    /// </summary>
+    /// <param name="pvpOrBodyDamageChanged">Whether the PvP or body damage settings changed.</param>
+    /// <param name="displayNamesChanged">Whether the display names setting changed.</param>
     public void OnServerSettingsUpdated(bool pvpOrBodyDamageChanged, bool displayNamesChanged) {
         if (pvpOrBodyDamageChanged) {
             // Loop over all player objects
