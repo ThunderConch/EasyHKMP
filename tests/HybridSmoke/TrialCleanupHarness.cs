@@ -34,10 +34,9 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
     private readonly TrialSeriesState _series = new();
     private readonly TrialMatchConfig _config = new();
     private readonly TrialPrepHandshake _handshake = new();
-    private uint _lastAckedGuestToggleSeq;
     private byte[] _deferredNextPrepConfigSync;
     private uint _prepGen;
-    private bool _pendingRemoteReady;
+    private TrialReadySequence _readySequence = new();
     private uint _pendingPartnerArrivedSession;
     private uint _activeSessionId;
     private bool _groggyBonusAwarded;
@@ -45,8 +44,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
     private bool _isRematchPrep;
     private bool _partnerArrivedInArena;
     private bool _inCountdown;
-    private bool _incomingOffer;
-    private bool _outgoingOffer;
+    private readonly TrialEntry _entry = new();
     private bool _pendingStartAfterWarp;
     private bool _refillingStock;
     private bool _restoringFromBoss;
@@ -148,8 +146,6 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
             IsMatchActive = true,
             IsPrepPhase = true,
             _activeSessionId = 42u,
-            _pendingRemoteReady = true,
-            _lastAckedGuestToggleSeq = 4u,
             _deferredNextPrepConfigSync = new byte[] { 19, 3 },
             _arenaGeometryLatched = true,
             _partnerArrivedInArena = true,
@@ -182,6 +178,8 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         var savedLocalFlare = mgr._localGroggyAuraFlare;
 
         // Invoke the REAL production TrialOfRivalsManager.CleanupMatchState()!
+        mgr._handshake.HostApplyToggles(1, TrialConfigTarget.Stocks, 0, (_, _) => { });
+        mgr._readySequence.Receive(1, 1, 1, 1, 1, true);
         mgr.CleanupMatchState();
 
         check(Time.timeScale == 1f, "M6 production CleanupMatchState restores Time.timeScale to 1f even after UI exception");
@@ -193,7 +191,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         check(!mgr.IsMatchActive && !mgr.IsPrepPhase && mgr._activeSessionId == 0u &&
               mgr._prepGen == 0u && mgr._config.SessionId == 0u &&
               !mgr._pendingStartAfterWarp && !mgr._handshake.IsHostProposalPending &&
-              mgr._lastAckedGuestToggleSeq == 0u && mgr._deferredNextPrepConfigSync == null &&
+              mgr._handshake.AppliedToggleSeq == 0u && !mgr._readySequence.Matches(1, 1) && mgr._deferredNextPrepConfigSync == null &&
               mgr._endedTransformGens.Count == 0 && mgr._expiredKnockbackGens.Count == 0 &&
               mgr._endedJarIds.Count == 0 && mgr._pendingJarMinHits.Count == 0 &&
               mgr._series.HostWins == 0,

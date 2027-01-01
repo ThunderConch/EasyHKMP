@@ -84,22 +84,15 @@ namespace EasyHKMP.HybridCoop.Revive
 
             if (!shouldExist)
             {
-                if (_partnerShade)
-                {
-                    Destroy(_partnerShade.gameObject);
-                    _partnerShade = null;
-                    _partnerShadeEpisode = 0;
-                }
+                ClearPartnerShade();
                 return;
             }
 
             // S10: If a newer partner down episode arrived before the previous Revived packet cleared
             // the old ReviveShade, immediately destroy and respawn the Shade bound to the new episode.
-            if (_partnerShade && _partnerShadeEpisode != downed.PartnerDownEpisode)
+            if (_partnerShadeEpisode != 0 && _partnerShadeEpisode != downed.PartnerDownEpisode)
             {
-                Destroy(_partnerShade.gameObject);
-                _partnerShade = null;
-                _partnerShadeEpisode = 0;
+                ClearPartnerShade();
                 _partnerDownedAt = Time.unscaledTime;
                 _partnerMaxHits = Mathf.Max(1, _partnerRemainingHits);
             }
@@ -127,14 +120,16 @@ namespace EasyHKMP.HybridCoop.Revive
             }
         }
 
+        private void ClearPartnerShade()
+        {
+            if (_partnerShade) _partnerShade.Retire();
+            _partnerShade = null;
+            _partnerShadeEpisode = 0;
+        }
+
         private void OnDisable()
         {
-            if (_partnerShade)
-            {
-                Destroy(_partnerShade.gameObject);
-                _partnerShade = null;
-                _partnerShadeEpisode = 0;
-            }
+            ClearPartnerShade();
             FallenMask.Sync(ref _local, null, false);
             FallenMask.Sync(ref _remote, null, false);
         }
@@ -151,7 +146,11 @@ namespace EasyHKMP.HybridCoop.Revive
                 _partnerDownedAt = Time.unscaledTime;
                 _partnerMaxHits = Mathf.Max(1, remainingHits);
             }
-            if (!downed) _partnerMaxHits = 0;
+            if (!downed)
+            {
+                ClearPartnerShade();
+                _partnerMaxHits = 0;
+            }
             _partnerDowned = downed;
             _partnerDownCount = downCount;
             _partnerRemainingHits = remainingHits;

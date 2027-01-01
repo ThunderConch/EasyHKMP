@@ -1,20 +1,20 @@
 # EasyHKMP 기획 · 배포 의사결정 확정 기록 (Decisions Log)
 
-> **최종 갱신**: 2027-01-01 (최종 외부 적대적 재감사 `68e404e` 전 항목 48건 — P1 9건 + P2 39건 — 전량 해소, 3-OS 트랜잭션 롤백·체크섬·매니페스트 검증, 결투 3단계 개전 핸드셰이크·단독 ScoreSeq, 실코드 변이 M15/M6 포함 전량 격파)<br>
-> **버전 체계**: `easy-hkmp` / `feat/trial-of-rivals` = `3.0.0-easy24-hybrid20` (`trial-13`) · `feat/shade-revive` = `3.0.0-easy24-hybrid18` (`shade-10`)
+> `392a5dc` 이후 수정 후보의 배포 기준입니다. 과거 감사 기록과 이전 빌드의 검증 결과는 이번 후보의 출시 판정에서 제외합니다.<br>
+> **버전 체계**: 통합 후보 `3.0.0-easy24-hybrid21` (`trial-14`) · 보존판 수정 후보 `3.0.0-easy24-hybrid19` (`shade-11`)
 
 ---
 
 ## 1. 배포 · 브랜치 · 릴리스 전략
 
 ### `D-01` 기본 브랜치(`easy-hkmp`) 통합 순서
-- **결정**: `[x] B안 전환 확정 (통합 완료)` — 2인 실기 회귀·음향 검증(`codex/duo-audio-qa`, `codex/duo-mix-integration`), Phase 2 풀패키지, 최종 재감사(`68e404e`) 전 항목 하드닝까지 **HybridCoop + 그림자 부활 + 결투의 시련(호넷·거짓 기사·그림·선승제·스킨 거울) + 2인 오디오 믹스 + 매니페스트 v2/트랜잭션 롤백·체크섬 검증 설치기 순정 복원** 전체를 기본 브랜치 `easy-hkmp`(`3.0.0-easy24-hybrid20`, 프로토콜 `trial-13`)에 단일 통합 완료. (`feat/shade-revive`는 `3.0.0-easy24-hybrid18` / `shade-10` 스냅샷으로 보존.)
+- **결정**: `[x] B안 전환 확정` — `easy-hkmp`에 HybridCoop, 그림자 부활, 결투의 시련 Phase 1·2, 2인 오디오 믹스와 순정 복원 설치기를 함께 배포합니다. `392a5dc`의 `hybrid20` / `trial-13`을 기반으로 한 이번 수정 후보는 `hybrid21` / `trial-14`입니다. `feat/shade-revive`는 결투 기능이 없는 스냅샷으로 보존합니다.
 - **과거 참조 아카이브 브랜치 안내 (`D07` · `D12`)**:
   - `origin/gh-pages@795c75a` (`D07`): 업스트림 `Connor-Kasper` ZIP 다운로드 링크와 Mac 미지원 문구가 남아 있는 **비활성 과거 웹 트리**입니다. `.github/workflows/docs.yml`은 수동 `workflow_dispatch` 전용으로 제한되어 있으며, GitHub 저장소 설정의 Pages 게시 원본에서 제외되어야 합니다(웹 배포를 재개할 경우 현행 `ThunderConch/EasyHKMP` 페이지로 교체 필수).
   - `codex/shade-qa@54603a6` (`D12`): 과거 그림자 QA 아카이브 트리이며 해당 트리의 `docs/design/README.md:29`가 가리키는 `04-trial-of-rivals/boss-brawl-gdd.md` 파일이 트리에 존재하지 않습니다. 현행 유효 설계 목차와 결투 GDD는 통합 브랜치 `easy-hkmp`의 [docs/design/README.md](README.md) 및 [04-trial-of-rivals/boss-brawl-gdd.md](04-trial-of-rivals/boss-brawl-gdd.md)를 기준으로 사용합니다.
 
 ### `D-02` GitHub Releases 바이너리 업로드 시점 (404 해소)
-- **결정**: `[x] A안 확정` — 2인 원격 Steam 인게임 QA(`QA-01`~`QA-55`) 통과 직후 첫 태그(`v3.0.0-easy24-hybrid20`)로 통합 `easy-hkmp` 기반 `EasyHKMP-Installer.exe`, `.command`, `.sh`, `EasyHKMP.zip` 일괄 업로드. *(릴리스 태그 배포 전에는 자동 업데이터의 GitHub 최신 릴리스 조회가 404를 조용히 무시하고 수동 빌드/패키징 경로 `python installer/package.py`로 패키지를 생성합니다.)*
+- **결정**: `[x] A안 확정` — 통합 후보는 [실기 판정표](../qa/in-game-qa-guide.md#10-최종-go--no-go-집계표) 55/55 PASS와 자동 시험·배포물 검사를 모두 통과해야 첫 태그(`v3.0.0-easy24-hybrid21`)를 붙이고 `EasyHKMP-Installer.exe`, `.command`, `.sh`, `EasyHKMP.zip`을 일괄 업로드합니다. 실패 또는 미실시 항목이 있으면 배포를 보류합니다. 보존판은 별도 34건을 적용합니다. 첫 릴리스 전에는 `python installer/package.py`로 직접 패키지를 생성합니다.
 
 ### `D-03` 구버전 Hollow Knight (`1.5.78`) 병행 지원 여부
 - **결정**: `[x] A안 확정 (반영 완료)` — v1은 `1.5.12620` 단독 지원 유지. `install.ps1`/`install-linux.sh`/`install-mac.sh`의 미지원 구버전 안내와 `README-manual.txt` 모두 `1.5.78` 파일이 없는 단독 패키지에서 `'None' (1.5.12620)`을 권장하도록 통일 완료.
@@ -56,7 +56,7 @@
 
 ### `D-13` 공개 출시 전 버전 넘버링 · `README.md` 전면 개편 · 코드 서명
 - **결정**: `[x] 전부 확정 (반영 완료)`
-  1. 버전 분기: `feat/shade-revive` = `3.0.0-easy24-hybrid18` (`shade-10`), 통합 `easy-hkmp` / `feat/trial-of-rivals` = `3.0.0-easy24-hybrid20` (`trial-13`, `Updater.cs` 호환 순차 업그레이드 및 프로토콜 충돌 방지).
+  1. 버전 분기: 보존판 수정 후보 = `3.0.0-easy24-hybrid19` (`shade-11`), 통합 후보 = `3.0.0-easy24-hybrid21` (`trial-14`). 두 계열과 이전 프로토콜은 서로 호환되지 않습니다.
   2. 루트 `README.md`: HybridCoop·그림자 부활·결투의 시련·2인 외형 구분·오디오 믹스·1-Click 설치기 중심 한/영 문서 전면 개편 완료.
   3. 코드 서명: 미서명 배포 + `README.md`/릴리스 노트에 SmartScreen(`추가 정보 → 실행`)·Gatekeeper(`우클릭 → 열기`) 안내 명시.
 

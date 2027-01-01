@@ -20,6 +20,9 @@ internal sealed class TrialStockHud : MonoBehaviour {
     private string _prepPrompt;
     private float _promptShownAt;
     private float _promptExpireAt;
+    private int _lastPromptFrame = -2;
+
+    internal bool PromptVisible => !string.IsNullOrEmpty(_prepPrompt) && _lastPromptFrame >= Time.frameCount - 1;
 
     internal bool Active { get; set; }
     internal int MaxStocks { get; set; } = 3;
@@ -34,6 +37,7 @@ internal sealed class TrialStockHud : MonoBehaviour {
                 _prepPrompt = value;
                 _promptShownAt = Time.unscaledTime;
                 _promptExpireAt = 0f;
+                _lastPromptFrame = -2;
             }
         }
     }
@@ -42,6 +46,7 @@ internal sealed class TrialStockHud : MonoBehaviour {
         _prepPrompt = text;
         _promptShownAt = Time.unscaledTime;
         _promptExpireAt = Time.unscaledTime + Max(1f, durationSeconds);
+        _lastPromptFrame = -2;
     }
 
     internal void ResetTracker(int stocks) {
@@ -97,7 +102,11 @@ internal sealed class TrialStockHud : MonoBehaviour {
                 _prepPrompt = null;
                 _promptExpireAt = 0f;
             } else {
-                CoopHud.DelayedWhisper(_prepPrompt, Time.unscaledTime - _promptShownAt, delay: 0.25f);
+                const float delay = 0.25f;
+                float elapsed = Time.unscaledTime - _promptShownAt;
+                CoopHud.DelayedWhisper(_prepPrompt, elapsed, delay);
+                // DelayedWhisper initially skips drawing while nearly transparent. Wait for half its 0.85s fade.
+                if (elapsed >= delay + 0.425f) _lastPromptFrame = Time.frameCount;
             }
         }
 

@@ -455,10 +455,6 @@ namespace EasyHKMP.HybridCoop.Exploration
                 return;
             }
 
-            // Never re-grant charms or keys that were already permanently given away (e.g. Fragile charms at Divine, Sly's key).
-            if (GivenAwayItemPolicy.ShouldSkipRegrant(name, SharedItemTable.GivenAway, data.GetBoolInternal))
-                return;
-
             // After Grimm Troupe banishment, ignore late gotCharm_40 syncs until Nymm grants Carefree Melody (level 5) (N11).
             if (name == "gotCharm_40" &&
                 GrimmBanishPolicy.ShouldSkipCharm40Grant(data.destroyedNightmareLantern, data.grimmChildLevel))
@@ -467,7 +463,9 @@ namespace EasyHKMP.HybridCoop.Exploration
                 return;
             }
 
-            SharedBoolFlags.Add(name);
+            // Giving an item away suppresses its local grant, but partners still need the acquisition history.
+            if (!CoopProgressPolicy.RecordAcquisition(SharedBoolFlags, name, SharedItemTable.GivenAway, data.GetBoolInternal))
+                return;
 
             bool alreadyTrue = data.GetBoolInternal(name);
             if (alreadyTrue)

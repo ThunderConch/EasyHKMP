@@ -389,16 +389,18 @@ internal class ConnectInterface {
         ShowPage(_lobbyPage);
     }
 
-    internal void SetHybridLobbyState(bool hosting, bool partnerPresent, bool localReady, bool partnerReady, bool canStart) {
+    internal void SetHybridLobbyState(bool hosting, bool partnerPresent, bool localReady, bool partnerReady,
+        bool canStart, bool partnerWantsTrial) {
         _lobbyInvite.SetInteractable(hosting);
         _lobbyCopy.SetInteractable(hosting && _lobbyCode != null);
         _lobbyProfile.SetInteractable(!localReady);
         _lobbyProfile.SetText(localReady ? CoopText.Pick("Profile ready", "내 프로필 준비 완료") : CoopText.Pick("Choose co-op profile", "코옵 프로필 선택"));
         _lobbyStart.SetInteractable(canStart);
         _lobbyStart.SetText(hosting ? CoopText.Pick("Start co-op", "코옵 시작") : CoopText.Pick("Waiting for the host to start", "호스트의 시작을 기다리는 중"));
-        _lobbyStatus.SetText(partnerPresent
-            ? partnerReady ? CoopText.Pick("Partner ready", "동료 준비 완료") : CoopText.Pick("Partner is choosing a profile", "동료가 코옵 프로필을 선택하는 중")
-            : CoopText.Pick("Waiting for a partner", "동료가 참가하기를 기다리는 중"));
+        _lobbyStatus.SetText(!partnerPresent ? CoopText.Pick("Waiting for a partner", "동료가 참가하기를 기다리는 중")
+            : !partnerReady ? CoopText.Pick("Partner is choosing a profile", "동료가 코옵 프로필을 선택하는 중")
+            : partnerWantsTrial ? CoopText.Pick("Partner ready for Trial of Rivals", "동료가 결투의 시련을 요청했습니다")
+            : CoopText.Pick("Partner ready", "동료 준비 완료"));
     }
 
     /// <summary>

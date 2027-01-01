@@ -258,7 +258,10 @@ internal static class BrawlBossCommon {
                 var z = Active[i];
                 if (!z) continue;
                 bool match = actionId != 0 ? z._actionId == actionId : z._slot == slot;
-                if (match) UnityEngine.Object.Destroy(z.gameObject);
+                if (!match) continue;
+                // Destroy is deferred until the end of the frame. Stop Update immediately.
+                z.enabled = false;
+                UnityEngine.Object.Destroy(z.gameObject);
             }
         }
 

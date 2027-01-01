@@ -42,6 +42,15 @@ internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
 
     internal Vector3 CurrentPosition => transform.position;
 
+    private bool CanAttack {
+        get {
+            var downed = HybridCoopManager.Instance?.Downed;
+            return isActiveAndEnabled && downed != null && ReviveEncounterRules.CanAttack(
+                _episode, downed.PartnerDownEpisode, downed.IsPartnerDowned, downed.IsDowned,
+                downed.HasRegularBossVictory);
+        }
+    }
+
     internal static ReviveShade Spawn(ushort partnerId, HybridPacketRouter router, Transform shell,
         Renderer refBody, bool awakening, bool isBoss, int downCount, int remaining, int maxHits, uint episode) {
         if (!shell || !refBody) return null;
@@ -93,13 +102,21 @@ internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
 
     internal void DefeatAndReturnSoul() {
         SoulReturn.Launch(transform.position, _shell, _refBody);
+        Retire();
+    }
+
+    internal void Retire() {
+        // Destroy runs at end of frame. Stop damage and collision responses right now.
+        enabled = false;
+        if (_collider) _collider.enabled = false;
+        ShadeVoidOrb.ClearAll();
         Destroy(gameObject);
     }
 
     private void Update() {
         var hero = HeroController.SilentInstance;
-        if (!hero || !_shell) {
-            Destroy(gameObject);
+        if (!hero || !_shell || !CanAttack) {
+            Retire();
             return;
         }
 
@@ -229,10 +246,11 @@ internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
         var go = new GameObject("HybridCoop Shade Orb");
         go.transform.position = transform.position;
         var orb = go.AddComponent<ShadeVoidOrb>();
-        orb.Launch(dir * 8.2f, _refBody);
+        orb.Launch(this, dir * 8.2f, _refBody);
     }
 
     public void Hit(HitInstance hit) {
+        if (!CanAttack) return;
         var coop = HybridCoopManager.Instance;
         int damage = RemoteDownedHitbox.GetReviveHitDamage(hit, _isAwakening);
         if (_router == null || coop == null || coop.Downed.IsDowned ||
@@ -268,7 +286,7 @@ internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
     }
 
     private void OnTriggerEnter2D(Collider2D other) {
-        if (!other) return;
+        if (!other || !CanAttack) return;
         var fluke = other.GetComponent<SpellFluke>();
         if (!fluke || other.GetComponentInParent<Hkmp.Animation.RemoteNail>() != null) return;
         int flukeDmg = PlayerData.instance?.equippedCharm_19 == true ? 5 : 4;
@@ -288,18 +306,22 @@ internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
 
     private sealed class ShadeVoidOrb : MonoBehaviour {
         private static readonly System.Collections.Generic.List<ShadeVoidOrb> Active = new();
+        private ReviveShade _owner;
         private Vector3 _vel;
         private SoulFlare _flare;
         private float _born;
 
         internal static void ClearAll() {
             for (int i = Active.Count - 1; i >= 0; i--) {
-                if (Active[i]) Destroy(Active[i].gameObject);
+                if (!Active[i]) continue;
+                Active[i].enabled = false;
+                Destroy(Active[i].gameObject);
             }
             Active.Clear();
         }
 
-        internal void Launch(Vector3 velocity, Renderer refBody) {
+        internal void Launch(ReviveShade owner, Vector3 velocity, Renderer refBody) {
+            _owner = owner;
             _vel = velocity;
             _born = Time.time;
             _flare = new SoulFlare(gameObject, refBody);
@@ -307,7 +329,7 @@ internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
         }
 
         private void Update() {
-            if (Time.time - _born > 2.6f) {
+            if (!_owner || !_owner.CanAttack || Time.time - _born > 2.6f) {
                 Destroy(gameObject);
                 return;
             }

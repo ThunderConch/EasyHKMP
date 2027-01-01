@@ -205,6 +205,32 @@ dotnet build HKMPServer/HKMPServer.csproj -c Release -p:References=/path/to/Mana
 
 Make sure to build `HKMP/HKMP.csproj` first (passing `-p:References=/path/to/Managed` to both commands). `HKMPServer.csproj` references `HKMP.dll` and `Newtonsoft.Json.dll` as output-directory dependencies (they are NOT embedded into a single-file `HKMPServer.exe`), so deploy the entire `HKMPServer/bin/Release/net472/` folder together.
 
+### Optional release check in GitHub Actions
+
+Push and pull request checks run on GitHub-hosted Linux runners with mock game files.
+The `.NET CI` manual input `verify_release_packages` defaults to off. Enabling it also checks
+the real ZIP from a first build, then builds the standalone server. It does not publish a release.
+
+1. Set the repository Actions variable `HK_REFS_DIR` to an absolute path on a dedicated Linux
+   runner. Mount a read-only copy of the complete 1.5.12620 Managed folder with API v78 there,
+   outside the checkout. Keep these assemblies off GitHub.
+2. Use a disposable runner labeled `self-hosted`, `linux`, `easyhkmp-release`. Restrict its runner
+   group to this trusted workflow and protected branches. Require review of the
+   `easyhkmp-release` environment and restrict deployment to those branches. Keep the runner
+   offline for untrusted changes. Provision Bash, Python 3.9+, Perl, unzip, GNU coreutils and
+   the dependencies of the .NET 9 SDK. The runner needs no game installation or user saves.
+3. Dispatch the workflow on a reviewed, protected branch with the checkbox enabled. A hosted job
+   checks the branch and variable before requesting the dedicated runner. The packaging job checks
+   the references, builds the client via `installer/package.py`, installs the ZIP's two DLLs in
+   temporary Linux and macOS directory layouts, verifies their bytes and checks vanilla restoration.
+   These tests use the offline API fixture. Native launches and in-game checks remain manual.
+
+To repeat only the ZIP check after packaging, run this from the checkout that produced the files.
+
+```bash
+EASYHKMP_TEST_PACKAGE="$PWD/installer/EasyHKMP.zip" bash tests/test_unix_installers.sh
+```
+
 ## Patreon
 If you like this project and are interested in its development, consider becoming a supporter on
 [Patreon](https://www.patreon.com/Extremelyd1). You will get access to development posts, sneak peeks
