@@ -71,10 +71,9 @@ public sealed partial class TrialOfRivalsManager {
                     _series.ResetForSession();
                     _config.ResetForSession(0u, _config.EnabledBossMask, _transport?.IsHost ?? true);
                     _handshake.Reset(_transport?.IsHost ?? true);
-                    _lastAckedGuestToggleSeq = 0u;
                     _deferredNextPrepConfigSync = null;
                     _prepGen = 0u;
-                    _pendingRemoteReady = false;
+                    _readySequence = new TrialReadySequence();
                     _pendingPartnerArrivedSession = 0u;
                     _activeSessionId = 0u;
                     _groggyBonusAwarded = false;
@@ -84,8 +83,7 @@ public sealed partial class TrialOfRivalsManager {
                     _isRematchPrep = false;
                     _partnerArrivedInArena = false;
                     _inCountdown = false;
-                    _incomingOffer = false;
-                    _outgoingOffer = false;
+                    _entry.Clear();
                     _pendingStartAfterWarp = false;
                     _refillingStock = false;
                     _restoringFromBoss = false;

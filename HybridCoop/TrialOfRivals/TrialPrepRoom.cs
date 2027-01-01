@@ -28,6 +28,7 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
     private Action _onReadyToggle;
     private Action _onExitStrike;
     private Action _onPrepInterrupted;
+    private Func<bool> _inputLocked;
     private Action _onCharmsChanged;
     private Func<bool> _onOpenSkinPicker;
     private Func<bool> _isSkinPickerOpen;
@@ -97,6 +98,7 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
         Action onReadyToggle,
         Action onExitStrike,
         Action onPrepInterrupted,
+        Func<bool> inputLocked,
         Action onCharmsChanged,
         Func<bool> onOpenSkinPicker,
         Func<bool> isSkinPickerOpen,
@@ -116,6 +118,7 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
         room._onReadyToggle = onReadyToggle;
         room._onExitStrike = onExitStrike;
         room._onPrepInterrupted = onPrepInterrupted;
+        room._inputLocked = inputLocked;
         room._onCharmsChanged = onCharmsChanged;
         room._onOpenSkinPicker = onOpenSkinPicker;
         room._isSkinPickerOpen = isSkinPickerOpen;
@@ -654,6 +657,8 @@ internal sealed class TrialPrepRoom : MonoBehaviour {
             return;
         }
 
+        // Do not take a seat or clear Ready before a pending start decision is resolved.
+        if (_inputLocked?.Invoke() == true) return;
         if (Time.unscaledTime >= _nextStationInteractAt && actions.up.WasPressed && !hero.controlReqlinquished) {
             if (nearMirror && (!nearBench || mirrorDist <= benchDist)) {
                 _nextStationInteractAt = Time.unscaledTime + 0.35f;

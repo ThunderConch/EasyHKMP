@@ -730,6 +730,8 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
         private Vector3 _origin;
         private float _facing;
         private float _spawnTime;
+        private float _lastAge;
+        private Vector2? _lastHeroOffset;
         private bool _harmLocalHero;
         private bool _hitOnce;
         private Action<Vector2> _onHitHero;
@@ -752,31 +754,42 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
             proj._facing = facing >= 0f ? 1f : -1f;
             proj._spawnTime = Time.time;
             proj._harmLocalHero = harmLocalHero;
+            if (harmLocalHero) proj._lastHeroOffset = proj.HeroOffset();
             proj._onHitHero = onHitHero;
             if (refBody) proj._flare = new SoulFlare(go, refBody);
         }
 
+        private Vector2? HeroOffset() {
+            var hero = HeroController.SilentInstance;
+            if (!hero) return null;
+            var offset = hero.transform.position - _origin;
+            return new Vector2(_facing * offset.x, offset.y);
+        }
+
         private void Update() {
             float age = Time.time - _spawnTime;
-            const float total = 0.72f;
-            if (age >= total) {
+            if (_harmLocalHero && !_hitOnce) {
+                var current = HeroOffset();
+                if (current.HasValue) {
+                    var previous = _lastHeroOffset ?? current.Value;
+                    if (TrialNeedlePath.SweptHit(_lastHeroOffset.HasValue ? _lastAge : age, age,
+                            previous.x, previous.y, current.Value.x, current.Value.y, out float hitDistance)) {
+                        _hitOnce = true;
+                        _onHitHero?.Invoke(new Vector2(_origin.x + _facing * hitDistance, _origin.y));
+                    }
+                }
+                _lastHeroOffset = current;
+                _lastAge = age;
+            }
+            if (age >= TrialNeedlePath.Lifetime) {
                 Destroy(gameObject);
                 return;
             }
 
-            float t = age / total;
-            float dist = Sin(t * PI) * 11.5f;
+            float dist = TrialNeedlePath.Distance(age);
             transform.position = _origin + new Vector3(_facing * dist, 0f, 0f);
             Vector3 originLocal = transform.InverseTransformPoint(_origin);
             _flare?.DrawHornetNeedle(Vector3.zero, originLocal, _facing, Time.time);
-
-            if (_harmLocalHero && !_hitOnce) {
-                var hero = HeroController.SilentInstance;
-                if (hero && Vector2.Distance(hero.transform.position, transform.position) <= 1.25f) {
-                    _hitOnce = true;
-                    _onHitHero?.Invoke(transform.position);
-                }
-            }
         }
 
         private void OnDestroy() {

@@ -88,16 +88,22 @@ internal sealed class BossSoulJar : MonoBehaviour, IHitResponder {
     }
 
     internal void ApplyHitsRemaining(int remaining) {
-        int clamped = Max(0, remaining);
         // TC-05: Monotonic guard — stale out-of-order updates can never increase remaining jar hits.
-        if (clamped >= _hitsRemaining) return;
+        if (remaining >= _hitsRemaining || !TrialJarState.HasLandedFromHitCount(remaining)) return;
+        if (!_bounced) {
+            // The state packet may overtake the spawn or arrive mid-drop. Move the hitbox as well
+            // as the art immediately, without replaying the landing sounds after the first crack.
+            _landed = _bounced = true;
+            transform.position = _groundPos;
+            if (_trail) _trail.Stop();
+        }
         _hitFlash = 1f;
         _wobble = 1f;
-        int cracks = TrialJarState.MaxHits - clamped;
+        int cracks = TrialJarState.MaxHits - remaining;
         if (!CollectorGlass.Contact(0.36f + cracks * 0.09f, 0.82f + cracks * 0.12f)) {
             NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.36f + cracks * 0.08f, 1.55f + cracks * 0.12f);
         }
-        _hitsRemaining = clamped;
+        _hitsRemaining = remaining;
     }
 
     internal void Shatter(Transform winner) {
@@ -140,7 +146,9 @@ internal sealed class BossSoulJar : MonoBehaviour, IHitResponder {
         _hitFlash = Max(0f, _hitFlash - dt * 4.2f);
         _wobble = Max(0f, _wobble - dt * 4.8f);
 
-        if (age < DropDuration) {
+        if (_bounced) {
+            transform.position = _groundPos;
+        } else if (age < DropDuration) {
             float t = Clamp01(age / DropDuration);
             float ease = t * t;
             transform.position = _groundPos + Vector3.up * (DropHeight * (1f - ease));
@@ -157,11 +165,9 @@ internal sealed class BossSoulJar : MonoBehaviour, IHitResponder {
                 float bt = Clamp01(bAge / BounceDuration);
                 transform.position = _groundPos + Vector3.up * (Sin(PI * bt) * BounceHeight);
             } else {
-                if (!_bounced) {
-                    _bounced = true;
-                    if (!CollectorGlass.Contact(0.18f, 1.22f)) {
-                        NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.18f, 1.85f);
-                    }
+                _bounced = true;
+                if (!CollectorGlass.Contact(0.18f, 1.22f)) {
+                    NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.18f, 1.85f);
                 }
                 transform.position = _groundPos;
             }

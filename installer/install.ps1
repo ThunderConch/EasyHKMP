@@ -208,6 +208,16 @@ function Get-NormalPath([string] $Path) { [IO.Path]::GetFullPath(($Path -replace
 
 function Get-AssemblyName([string] $Path) { try { [Reflection.AssemblyName]::GetAssemblyName($Path).Name } catch { } }
 
+# P2-3: hybrid16/17 replaced TeamCherry.Localization.dll without recording it, so only its contents tell that it is the API's copy.
+function Test-IsApiLocalizationDll([string] $Path) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    try {
+        return [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($Path)).IndexOf('MonoMod', [StringComparison]::Ordinal) -ge 0
+    } catch {
+        return $false
+    }
+}
+
 function Test-IsModdedGameDll([string] $GameDll) {
     if (-not (Test-Path -LiteralPath $GameDll)) { return $false }
     try {
@@ -276,7 +286,9 @@ function Test-IsValidPeDll([string] $Path) {
 
 function Assert-PayloadChecksums([string] $FolderName, [string] $SourceDir, [string[]] $RequiredFiles) {
     $checksumPath = Join-Path $PSScriptRoot 'checksums.tsv'
-    if (-not (Test-Path -LiteralPath $checksumPath -PathType Leaf)) { return }
+    if (-not (Test-Path -LiteralPath $checksumPath -PathType Leaf)) {
+        throw 'Missing files/checksums.tsv. Re-extract or re-download the complete EasyHKMP installer.'
+    }
     $expected = @{}
     foreach ($rawLine in Get-Content -LiteralPath $checksumPath -Encoding UTF8) {
         $line = "$rawLine".TrimEnd("`r")
@@ -304,17 +316,15 @@ function Test-ApiInstallComplete([string] $Managed, [hashtable] $ManifestRows, $
     $dll = Join-Path $Managed 'Assembly-CSharp.dll'
     if (-not (Test-Path -LiteralPath $dll -PathType Leaf)) { return $false }
     if ((Get-Sha256 $dll) -ne $Version.ApiGameHash) { return $false }
-    $tracked = @($ManifestRows.Values | Where-Object { $_.Kind -in 'SIBLING', 'API_ADDED' })
-    if ($tracked.Count -gt 0) {
-        foreach ($row in $tracked) {
-            $name = $row.RelPath
-            if (-not $name -or $name.Contains('\') -or $name.Contains('/') -or $name.Contains('..')) { continue }
-            $f = Join-Path $Managed $name
-            if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { return $false }
-            if ((Get-Sha256 $f).ToLowerInvariant() -ne $row.AfterSha) { return $false }
-        }
-        return $true
+    foreach ($row in $ManifestRows.Values) {
+        if ($row.Kind -notin 'SIBLING', 'API_ADDED') { continue }
+        $name = $row.RelPath
+        if (-not $name -or $name.Contains('\') -or $name.Contains('/') -or $name.Contains('..')) { continue }
+        $f = Join-Path $Managed $name
+        if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { return $false }
+        if ((Get-Sha256 $f).ToLowerInvariant() -ne $row.AfterSha) { return $false }
     }
+    # Identical pre-existing dependencies deliberately have no ownership row.
     foreach ($core in @('MMHOOK_Assembly-CSharp.dll', 'Mono.Cecil.dll', 'MonoMod.Utils.dll', 'MonoMod.RuntimeDetour.dll')) {
         if (-not (Test-IsValidPeDll (Join-Path $Managed $core))) { return $false }
     }
@@ -378,21 +388,12 @@ function Write-InstallManifest([string] $Managed, [hashtable] $Rows) {
     Move-Item -LiteralPath $tmp -Destination $path -Force
 }
 
-function Resolve-OwnedBackupRel([string] $Managed, [string] $FileName, [hashtable] $ManifestRows, [string] $ManifestKey) {
-    $bakDir = Join-Path $Managed 'EasyHKMP-backups'
-    $prior = if ($ManifestRows.ContainsKey($ManifestKey)) { $ManifestRows[$ManifestKey] } else { $null }
-    if ($prior -and $prior.BackupRel -and $prior.BackupRel -ne '-' -and -not $prior.BackupRel.Contains('..')) {
-        $priorFull = Join-Path $Managed ($prior.BackupRel -replace '/', '\')
-        if ((Test-Path -LiteralPath $priorFull -PathType Leaf) -and
-            (Get-Sha256 $priorFull).ToLowerInvariant() -eq $prior.BeforeSha) {
-            return $prior.BackupRel
-        }
-    }
-    $rel = "EasyHKMP-backups/$FileName.vanilla.bak"
+function New-BackupRelativePath([string] $Managed, [string] $FileName, [string] $Suffix = 'vanilla.bak') {
+    $rel = "EasyHKMP-backups/$FileName.$Suffix"
     $full = Join-Path $Managed ($rel -replace '/', '\')
     $idx = 2
     while (Test-Path -LiteralPath $full) {
-        $rel = "EasyHKMP-backups/$FileName.$idx.vanilla.bak"
+        $rel = "EasyHKMP-backups/$FileName.$idx.$Suffix"
         $full = Join-Path $Managed ($rel -replace '/', '\')
         $idx++
     }
@@ -406,8 +407,8 @@ function Backup-OwnedFile([string] $SrcPath, [string] $BakPath) {
         New-Item -ItemType Directory -Path $bakParent -Force -ErrorAction Stop | Out-Null
     }
     $tmpBak = "$BakPath.tmp"
-    if (Test-Path -LiteralPath $tmpBak -PathType Container) {
-        throw "Backup temporary path '$tmpBak' is obstructed by a directory."
+    if (Test-Path -LiteralPath $tmpBak) {
+        throw "Backup temporary path '$tmpBak' already exists."
     }
     try {
         Copy-Item -LiteralPath $SrcPath -Destination $tmpBak -Force -ErrorAction Stop
@@ -415,7 +416,8 @@ function Backup-OwnedFile([string] $SrcPath, [string] $BakPath) {
             (Get-Sha256 $tmpBak).ToLowerInvariant() -ne $expectedSha) {
             throw "SHA256 verification failed for backup $(Split-Path $BakPath -Leaf)."
         }
-        Move-Item -LiteralPath $tmpBak -Destination $BakPath -Force -ErrorAction Stop
+        # The two-argument Move fails on a collision. A verified original must never be a write target.
+        [IO.File]::Move($tmpBak, $BakPath)
         if (-not (Test-Path -LiteralPath $BakPath -PathType Leaf) -or
             (Get-Sha256 $BakPath).ToLowerInvariant() -ne $expectedSha) {
             throw "Final backup verification failed for $(Split-Path $BakPath -Leaf)."
@@ -823,7 +825,10 @@ function Install-Everything {
                 if ((Get-Sha256 $zip) -ne $version.ApiZipHash) { throw 'The download of the Modding API is damaged. Try again.' }
 
                 $files = Join-Path $temp 'files'
-                Expand-Archive -LiteralPath $zip -DestinationPath $files
+                # Windows PowerShell can inherit a PowerShell 7 Archive module that
+                # expects a newer overload. This fresh folder never needs overwrite.
+                Add-Type -AssemblyName System.IO.Compression.FileSystem
+                [IO.Compression.ZipFile]::ExtractToDirectory($zip, $files)
                 # The game's main file goes last: it is how the check above knows that everything was copied
                 $apiFiles = @(Get-ChildItem -LiteralPath $files -File | Where-Object { $_.Extension -in '.dll', '.xml' } |
                     Sort-Object { $_.Name -eq 'Assembly-CSharp.dll' })
@@ -842,11 +847,10 @@ function Install-Everything {
                 $mainBakRel = $null
                 $mainBakFull = $null
                 if ($wasVanillaBeforeApi) {
-                    $mainBakRel = Resolve-OwnedBackupRel $managed 'Assembly-CSharp.dll' $manifestRows 'MAIN|Assembly-CSharp.dll'
+                    $mainBakRel = New-BackupRelativePath $managed 'Assembly-CSharp.dll'
                     $mainBakFull = Join-Path $managed ($mainBakRel -replace '/', '\')
-                    $mainBakExisted = Test-Path -LiteralPath $mainBakFull -PathType Leaf
                     $mainBeforeSha = Backup-OwnedFile $gameDll $mainBakFull
-                    if (-not $mainBakExisted) { $txNewBackups.Add($mainBakFull) }
+                    $txNewBackups.Add($mainBakFull)
                 }
 
                 $pendingRows = @{}
@@ -858,27 +862,36 @@ function Install-Everything {
                     if ($apiFile.Name -ne 'Assembly-CSharp.dll') {
                         $sibKey = "SIBLING|$($apiFile.Name)"
                         $addKey = "API_ADDED|$($apiFile.Name)"
-                        if (-not (Test-Path -LiteralPath $dest)) {
-                            if ($pendingRows.ContainsKey($sibKey)) {
-                                $priorSib = $pendingRows[$sibKey]
-                                $pendingRows[$sibKey] = [pscustomobject]@{ Kind = 'SIBLING'; RelPath = $apiFile.Name; BeforeSha = $priorSib.BeforeSha; AfterSha = $apiSha; BackupRel = $priorSib.BackupRel }
-                            } else {
-                                $pendingRows[$addKey] = [pscustomobject]@{ Kind = 'API_ADDED'; RelPath = $apiFile.Name; BeforeSha = '-'; AfterSha = $apiSha; BackupRel = '-' }
+                        $snap = $txSnapshots[$dest.ToLowerInvariant()]
+                        $prior = if ($pendingRows.ContainsKey($sibKey)) { $pendingRows[$sibKey] } else { $pendingRows[$addKey] }
+                        if ($prior -and $prior.Kind -eq 'SIBLING') {
+                            # A repair owns only the new API bytes. Its source is never a new vanilla baseline.
+                            if (-not $prior.BackupRel -or $prior.BackupRel.Contains('..') -or [IO.Path]::IsPathRooted($prior.BackupRel)) {
+                                throw "Invalid backup path for $($apiFile.Name)."
                             }
-                        } else {
-                            $curSha = (Get-Sha256 $dest).ToLowerInvariant()
-                            $priorSib = if ($pendingRows.ContainsKey($sibKey)) { $pendingRows[$sibKey] } else { $null }
-                            if ($priorSib -and ($curSha -eq $apiSha -or $curSha -eq $priorSib.AfterSha)) {
-                                $pendingRows[$sibKey] = [pscustomobject]@{ Kind = 'SIBLING'; RelPath = $apiFile.Name; BeforeSha = $priorSib.BeforeSha; AfterSha = $apiSha; BackupRel = $priorSib.BackupRel }
-                            } elseif ($curSha -ne $apiSha) {
-                                $sibBakRel = Resolve-OwnedBackupRel $managed $apiFile.Name $pendingRows $sibKey
-                                $sibBakFull = Join-Path $managed ($sibBakRel -replace '/', '\')
-                                $sibBakExisted = Test-Path -LiteralPath $sibBakFull -PathType Leaf
-                                $sibBakSha = Backup-OwnedFile $dest $sibBakFull
-                                if (-not $sibBakExisted) { $txNewBackups.Add($sibBakFull) }
-                                $pendingRows.Remove($addKey)
-                                $pendingRows[$sibKey] = [pscustomobject]@{ Kind = 'SIBLING'; RelPath = $apiFile.Name; BeforeSha = $sibBakSha; AfterSha = $apiSha; BackupRel = $sibBakRel }
+                            $priorFull = Join-Path $managed ($prior.BackupRel -replace '/', '\')
+                            if (-not (Test-Path -LiteralPath $priorFull -PathType Leaf) -or
+                                (Get-Sha256 $priorFull).ToLowerInvariant() -ne $prior.BeforeSha) {
+                                throw "Cannot repair $($apiFile.Name): the original backup is missing or damaged. Preserved existing files."
                             }
+                            $pendingRows.Remove($addKey)
+                            $pendingRows[$sibKey] = [pscustomobject]@{ Kind = 'SIBLING'; RelPath = $apiFile.Name; BeforeSha = $prior.BeforeSha; AfterSha = $apiSha; BackupRel = $prior.BackupRel }
+                        } elseif ($prior -or -not $snap) {
+                            $pendingRows[$addKey] = [pscustomobject]@{ Kind = 'API_ADDED'; RelPath = $apiFile.Name; BeforeSha = '-'; AfterSha = $apiSha; BackupRel = '-' }
+                        } elseif ($snap.Sha -ne $apiSha) {
+                            $sibBakRel = New-BackupRelativePath $managed $apiFile.Name
+                            $sibBakFull = Join-Path $managed ($sibBakRel -replace '/', '\')
+                            $sibBakSha = Backup-OwnedFile $snap.Snap $sibBakFull
+                            $txNewBackups.Add($sibBakFull)
+                            $pendingRows[$sibKey] = [pscustomobject]@{ Kind = 'SIBLING'; RelPath = $apiFile.Name; BeforeSha = $sibBakSha; AfterSha = $apiSha; BackupRel = $sibBakRel }
+                        }
+                        if ($prior -and $snap -and $snap.Sha -notin @($apiSha, $prior.BeforeSha, $prior.AfterSha) -and
+                            (Get-Item -LiteralPath $snap.Snap).Length -gt 0) {
+                            $conflictRel = New-BackupRelativePath $managed $apiFile.Name 'conflict'
+                            $conflictFull = Join-Path $managed $conflictRel
+                            [void](Backup-OwnedFile $snap.Snap $conflictFull)
+                            $txNewBackups.Add($conflictFull)
+                            Write-Host "Kept an external copy of $($apiFile.Name) at $conflictFull"
                         }
                     } elseif ($mainBeforeSha) {
                         $pendingRows['MAIN|Assembly-CSharp.dll'] = [pscustomobject]@{
@@ -925,11 +938,10 @@ function Install-Everything {
             $legacyVer = Find-Version $legacyBak
             if ($legacyVer -and $legacyVer.Game -eq $version.Game) {
                 try {
-                    $adoptRel = Resolve-OwnedBackupRel $managed 'Assembly-CSharp.dll' $manifestRows 'MAIN|Assembly-CSharp.dll'
+                    $adoptRel = New-BackupRelativePath $managed 'Assembly-CSharp.dll'
                     $adoptFull = Join-Path $managed ($adoptRel -replace '/', '\')
-                    $adoptExisted = Test-Path -LiteralPath $adoptFull -PathType Leaf
                     $adoptBeforeSha = Backup-OwnedFile $legacyBak $adoptFull
-                    if (-not $adoptExisted) { $txNewBackups.Add($adoptFull) }
+                    $txNewBackups.Add($adoptFull)
                     $curModdedSha = (Get-Sha256 $gameDll).ToLowerInvariant()
                     $manifestRows['MAIN|Assembly-CSharp.dll'] = [pscustomobject]@{
                         Kind = 'MAIN'; RelPath = 'Assembly-CSharp.dll'; BeforeSha = $adoptBeforeSha; AfterSha = $curModdedSha; BackupRel = $adoptRel
@@ -1223,6 +1235,14 @@ function Uninstall-Everything {
         }
     }
 
+    if ($restoredVanilla -and (Test-IsApiLocalizationDll (Join-Path $managed 'TeamCherry.Localization.dll'))) {
+        $partial = $true
+        Write-Host 'TeamCherry.Localization.dll과 일부 API 파일은 아직 Modding API 버전입니다(이전 버전 설치기가 순정 백업을 만들지 않음).' -ForegroundColor Yellow
+        Write-Host 'TeamCherry.Localization.dll and some API files are still the Modding API version (an older installer kept no vanilla backup).' -ForegroundColor Yellow
+        Write-Host 'Steam > 할로우 나이트 속성 > 설치된 파일 > "게임 파일 무결성 검사"를 실행하면 순정 파일로 돌아옵니다.' -ForegroundColor Yellow
+        Write-Host 'Run Steam > Hollow Knight > Properties > Installed Files > "Verify integrity of game files" to get the vanilla file back.' -ForegroundColor Yellow
+    }
+
     $modsRoot = Join-Path $managed 'Mods'
     if (Test-Path -LiteralPath $modsRoot) {
         $otherMods = @(Get-ChildItem -LiteralPath $modsRoot -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin 'HKMP', 'Disabled' })
@@ -1292,8 +1312,13 @@ function Uninstall-Everything {
             }
         }
     } elseif (Test-Path -LiteralPath $hkmpDir) {
-        $partial = $true
-        Write-Host "No EasyHKMP ownership manifest found; preserved existing $hkmpDir (may belong to another HKMP install or user configs)." -ForegroundColor Yellow
+        # A previous uninstall may have finished MOD_FILE before another row could be restored.
+        if (@(Get-ChildItem -LiteralPath $hkmpDir -File -Filter '*.dll' -Force).Count -gt 0) {
+            $partial = $true
+            Write-Host "No ownership record for the remaining DLLs in $hkmpDir. Preserved existing files." -ForegroundColor Yellow
+        } else {
+            Write-Host "No mod DLLs remain. Preserved user files in $hkmpDir."
+        }
     } else {
         Write-Host 'Mods\HKMP was already absent.'
     }
@@ -1328,15 +1353,20 @@ function Uninstall-Everything {
     Write-Host 'Player save files and backup folders were NOT modified or deleted.' -ForegroundColor Green
 
     $manifestFile = Get-ManifestPath $managed
-    if ($partial) {
-        if ($remainingRows.Count -gt 0) {
-            try { Write-InstallManifest $managed $remainingRows } catch { }
+    if ($remainingRows.Count -gt 0) {
+        $partial = $true
+        try { Write-InstallManifest $managed $remainingRows } catch {
+            Write-Host "Could not update the remaining ownership records: $($_.Exception.Message)" -ForegroundColor Yellow
         }
+    } elseif ($hasManifest -and -not (Remove-FileChecked $manifestFile)) {
+        $partial = $true
+        Write-Host 'Could not remove the completed EasyHKMP ownership manifest.' -ForegroundColor Yellow
+    }
+    if ($partial) {
         Write-Host "`n부분 복원 완료(일부 항목 미복원 또는 외부 파일 보존). 위 안내를 확인하세요. / Partial uninstall: some items could not be automatically restored (see notes above)." -ForegroundColor Yellow
         exit 2
     }
 
-    if (Test-Path -LiteralPath $manifestFile -PathType Leaf) { Remove-Item -LiteralPath $manifestFile -Force -ErrorAction SilentlyContinue }
     $legacyAdded = Join-Path $managed 'EasyHKMP-api-added.txt'
     if (Test-Path -LiteralPath $legacyAdded -PathType Leaf) { Remove-Item -LiteralPath $legacyAdded -Force -ErrorAction SilentlyContinue }
     Write-Host "`n완료! 순정 복원 작업이 끝났습니다. / Done! Uninstall complete." -ForegroundColor Green

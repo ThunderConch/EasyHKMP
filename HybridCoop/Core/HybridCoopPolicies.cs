@@ -63,19 +63,69 @@ public static class CoopBenchMergePolicy {
 }
 
 public static class CoopSlotMetadataStore {
+    // P2-8: Brief retry on transient AV/backup read locks before treating metadata as unreadable.
+    // Returns (true, null) ONLY when the file genuinely does not exist; returns (false, null) when locked.
+    public static bool TryReadText(string metaPath, out string text, int attempts = 5, int waitMs = 60) {
+        text = null;
+        if (string.IsNullOrEmpty(metaPath)) return false;
+        for (int attempt = 1; ; attempt++) {
+            try {
+                text = File.ReadAllText(metaPath);
+                return true;
+            } catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) {
+                return true;
+            } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+                if (attempt >= attempts) return false;
+                System.Threading.Thread.Sleep(waitMs);
+            }
+        }
+    }
+
+    // An orphan left by an older build is not proof that the player meant to delete it.
+    // Keep the displaced file available for recovery, outside the active slot name.
+    public static bool TryPrepareFreshProfile(string metaPath) =>
+        TryMoveAside(metaPath, "orphan", out _);
+
     // Phase 1 of N14 atomic slot clear: quarantine the JSON BEFORE calling native ClearSaveFile.
     // If the JSON is read-locked or unmovable, returns false so the caller aborts native .dat deletion.
-    public static bool TryQuarantineBeforeClear(string metaPath, out string quarantinedPath) {
+    public static bool TryQuarantineBeforeClear(string metaPath, out string quarantinedPath) =>
+        TryMoveAside(metaPath, "clearing", out quarantinedPath);
+
+    private static bool TryMoveAside(string metaPath, string reason, out string quarantinedPath) {
         quarantinedPath = null;
-        if (string.IsNullOrEmpty(metaPath) || !File.Exists(metaPath)) return true;
-        string candidate = $"{metaPath}.clearing.{Guid.NewGuid():N}";
+        if (string.IsNullOrEmpty(metaPath)) return false;
+        string candidate = $"{metaPath}.{reason}.{Guid.NewGuid():N}";
         try {
+            // File.Exists also returns false on access errors. Only a missing file is safe to skip.
+            using (File.Open(metaPath, FileMode.Open, FileAccess.Read, FileShare.None)) { }
             File.Move(metaPath, candidate);
             quarantinedPath = candidate;
+            return true;
+        } catch (FileNotFoundException) {
             return true;
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
             return false;
         }
+    }
+
+    // Native save must never start with an inaccessible or incomplete metadata snapshot.
+    // Only the failure path owns completion here. Success passes it on to the native callback.
+    public static bool TryCaptureForSave<T>(Func<T> capture, Action<bool> completion,
+        Action<Exception> onError, out T snapshot) where T : class {
+        Exception failure = null;
+        try {
+            snapshot = capture();
+            if (snapshot != null) return true;
+        } catch (Exception ex) {
+            snapshot = null;
+            failure = ex;
+        }
+        try {
+            if (failure != null) onError?.Invoke(failure);
+        } finally {
+            completion?.Invoke(false);
+        }
+        return false;
     }
 
     // Phase 2 of N14 atomic slot clear: delete quarantined JSON on native success, or restore on failure.
@@ -100,6 +150,24 @@ public static class CoopSlotMetadataStore {
     }
 }
 
+public static class CoopProgressPolicy {
+    private static readonly string[] Spells = { "fireballLevel", "quakeLevel", "screamLevel" };
+
+    public static void MergeDedicatedSpells(IDictionary<string, int> shared, Func<string, int> readPlayerInt) {
+        foreach (string key in Spells) {
+            int level = readPlayerInt(key);
+            if (level is >= 1 and <= 2 && (!shared.TryGetValue(key, out int known) || known < level))
+                shared[key] = level;
+        }
+    }
+
+    public static bool RecordAcquisition(ISet<string> shared, string flag,
+        IDictionary<string, string> givenAway, Func<string, bool> readPlayerBool) {
+        shared.Add(flag);
+        return !GivenAwayItemPolicy.ShouldSkipRegrant(flag, givenAway, readPlayerBool);
+    }
+}
+
 public sealed class RescueHitTracker {
     private uint _episode;
     private uint _nextSeq;
@@ -121,12 +189,13 @@ public sealed class RescueHitTracker {
         return _nextSeq;
     }
 
-    public int AcknowledgeUpTo(uint episode, uint ackedSeq) {
+    // DownedProgress echoes the individual hit, not a cumulative delivery watermark.
+    public int AcknowledgeHit(uint episode, uint ackedSeq) {
         if (episode != _episode) return 0;
-        if (ackedSeq > 0) {
-            for (int i = _unacked.Count - 1; i >= 0; i--) {
-                if (_unacked[i].Seq <= ackedSeq) _unacked.RemoveAt(i);
-            }
+        for (int i = 0; i < _unacked.Count; i++) {
+            if (_unacked[i].Seq != ackedSeq) continue;
+            _unacked.RemoveAt(i);
+            break;
         }
         return SumUnacked();
     }

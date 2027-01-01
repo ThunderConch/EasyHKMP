@@ -79,6 +79,16 @@ namespace EasyHKMP.HybridCoop.Revive
         private int _downedRejectCount;
         private readonly RescueHitTracker _rescueHits = new();
 
+        internal bool HasRegularBossVictory
+        {
+            get
+            {
+                if (_activeRegularBossScene == null || _encounterEnded) return false;
+                var scene = UnitySceneManager.GetActiveScene();
+                return scene.name == _activeRegularBossScene && BossArenaDetector.HasConfirmedRegularVictory(scene);
+            }
+        }
+
         internal bool IsBossReviveContext(Scene scene)
         {
             if (BossArenaDetector.IsReviveRuleScene()) return true;
@@ -212,7 +222,31 @@ namespace EasyHKMP.HybridCoop.Revive
             orig(self, other);
         }
 
+        // P2-5: A boss roar takes control away like a cutscene does, but the fight goes on. The roar lock lets go as soon
+        // as the hit lands (HERO DAMAGED), which is before Die runs, so the hold must be noted before the hit is processed.
+        private bool _hitDuringRoarLock;
+
+        private static bool IsHeldByRoar(HeroController hero)
+        {
+            if (!hero.controlReqlinquished) return false;
+            foreach (var fsm in hero.GetComponents<PlayMakerFSM>())
+            {
+                if (fsm.FsmName != "Roar Lock") continue;
+                return fsm.ActiveStateName is "Lock Start" or "Flip" or "Set Push Direction" or "Check On Ground"
+                    or "Lock Grounded" or "Lock Air";
+            }
+            return false;
+        }
+
         private void OnHeroTakeDamage(On.HeroController.orig_TakeDamage orig, HeroController self,
+            GameObject source, GlobalEnums.CollisionSide side, int amount, int hazardType)
+        {
+            _hitDuringRoarLock = !IsProtected && IsHeldByRoar(self);
+            try { ApplyHeroDamage(orig, self, source, side, amount, hazardType); }
+            finally { _hitDuringRoarLock = false; }
+        }
+
+        private void ApplyHeroDamage(On.HeroController.orig_TakeDamage orig, HeroController self,
             GameObject source, GlobalEnums.CollisionSide side, int amount, int hazardType)
         {
             if (!IsProtected)
@@ -245,7 +279,8 @@ namespace EasyHKMP.HybridCoop.Revive
             var trial = HybridCoopManager.Instance?.TrialOfRivals;
             if (trial != null && (trial.IsMatchActive || trial.IsPrepPhase)) return orig(self);
             if (IsProtected) return EmptyCoroutine();
-            if (self.controlReqlinquished || GameManager.UnsafeInstance?.IsInSceneTransition == true) return orig(self);
+            if ((self.controlReqlinquished && !_hitDuringRoarLock) ||
+                GameManager.UnsafeInstance?.IsInSceneTransition == true) return orig(self);
             if (_encounterEnded || !HasPartnerInScene()) return orig(self);
 
             EncounterType encounter = BossArenaDetector.DetectCurrentEncounter();
@@ -272,6 +307,8 @@ namespace EasyHKMP.HybridCoop.Revive
             _episode++;
             _downedScene = UnitySceneManager.GetActiveScene().name;
             _downedEncounter = encounter;
+            if (encounter == EncounterType.NormalBoss && BossArenaDetector.IsOrdinaryBossScene(_downedScene))
+                _activeRegularBossScene = _downedScene;
             if (encounter == EncounterType.Pantheon)
                 DownCount = _pantheonDownCount = Math.Min(_pantheonDownCount + 1, byte.MaxValue);
             else if (encounter == EncounterType.Field)
@@ -284,6 +321,12 @@ namespace EasyHKMP.HybridCoop.Revive
             RemainingHits = MaxHitsForCurrentDown = encounter == EncounterType.Field
                 ? HpForDown(masks, 1)
                 : HpForDown(masks, DownCount);
+            if (_hitDuringRoarLock)
+            {
+                // The interrupted roar lock no longer gives control back by itself.
+                self.RegainControl();
+                self.StartAnimationControl();
+            }
             self.CancelSuperDash();
             if (!self.cState.onGround) RecoverFromHazard(self);
             _downedAcked = false;
@@ -336,7 +379,8 @@ namespace EasyHKMP.HybridCoop.Revive
                     bool isResync = !IsPartnerDowned && packet.Episode == PartnerDownEpisode &&
                         packet.Episode > _completedPartnerEpisode;
                     if (packet.TargetPlayerId != sender || (!isResync && packet.Episode <= PartnerDownEpisode)) return;
-                    bool allowedScene = IsBossReviveContext(UnitySceneManager.GetActiveScene()) || AllowFieldRevive;
+                    bool bossContext = IsBossReviveContext(UnitySceneManager.GetActiveScene());
+                    bool allowedScene = bossContext || AllowFieldRevive;
                     if (!awakening && (!allowedScene || _encounterEnded ||
                         packet.DownCount == 0 || packet.RemainingHits == 0))
                     {
@@ -369,6 +413,8 @@ namespace EasyHKMP.HybridCoop.Revive
                     else HybridCoopManager.Instance?.ReviveUI?.Fracture();
                     PartnerDownEpisode = packet.Episode;
                     PartnerDownScene = packet.Scene;
+                    if (bossContext && BossArenaDetector.IsOrdinaryBossScene(packet.Scene))
+                        _activeRegularBossScene = packet.Scene;
                     _remoteProtectedUntil = 0f;
                     _rescueHits.Reset();
                     _soulGranted = 0;
@@ -445,10 +491,12 @@ namespace EasyHKMP.HybridCoop.Revive
                         break;
                     }
                     if (packet.TargetPlayerId != sender || !IsPartnerDowned || packet.Episode != PartnerDownEpisode ||
-                        packet.DownCount != PartnerDownCount || packet.RemainingHits > PartnerRemainingHits ||
+                        packet.DownCount != PartnerDownCount ||
                         (packet.EventType == ReviveEventType.DownedProgress) != (packet.RemainingHits > 0)) return;
 
-                    _rescueHits.AcknowledgeUpTo(packet.Episode, packet.HitSeq);
+                    // A reordered progress packet can acknowledge an in-flight hit even when its HP is stale.
+                    _rescueHits.AcknowledgeHit(packet.Episode, packet.HitSeq);
+                    if (packet.RemainingHits > PartnerRemainingHits) return;
                     int damageDealt = PartnerRemainingHits - packet.RemainingHits;
                     if (damageDealt > 0 && !IsDowned && HeroController.instance)
                     {
@@ -819,6 +867,13 @@ namespace EasyHKMP.HybridCoop.Revive
             if (_hitVoice && (!_hitVoice.isPlaying || !_transport.IsConnected)) RestoreHitGain();
             if (!_transport.IsConnected || !hero) return;
 
+            // Resolve confirmed victories before wipe/retry processing and outside the slower safety scan.
+            if (HasRegularBossVictory)
+            {
+                EndEncounter();
+                return;
+            }
+
             // S2: If finite one-shot lethal rescue grace timed out without Revived confirmation, finalize wipe now.
             if (IsPartnerDowned && _rescueHits.HasExpiredGrace(PartnerDownEpisode, Time.unscaledTime))
             {
@@ -882,16 +937,11 @@ namespace EasyHKMP.HybridCoop.Revive
                 }
             }
 
-            // S6: Never end the encounter prematurely during multi-phase boss transitions while the room's
-            // boss defeat flag is still unbeaten (or while either player is still downed in a dream boss).
-            if (!_encounterEnded && !float.IsNegativeInfinity(_lastRegularBossAlive))
-            {
-                bool ordinaryRoom = BossArenaDetector.IsOrdinaryBossScene(scene.name);
-                bool bossDefeated = ordinaryRoom
-                    ? !BossArenaDetector.HasUnbeatenRegularBoss(scene) && now - _lastRegularBossAlive >= 2.5f
-                    : !IsDowned && !IsPartnerDowned && now - _lastRegularBossAlive >= 6.5f;
-                if (bossDefeated) EndEncounter();
-            }
+            // Rooms without a victory predicate still need a quiet period between phases.
+            if (!_encounterEnded && !float.IsNegativeInfinity(_lastRegularBossAlive) &&
+                !BossArenaDetector.IsOrdinaryBossScene(scene.name) &&
+                !IsDowned && !IsPartnerDowned && now - _lastRegularBossAlive >= 6.5f)
+                EndEncounter();
 
             if (hero.cState.onGround && !hero.cState.hazardDeath && !hero.cState.transitioning &&
                 TryGroundedPosition(hero, hero.transform.position, 1.5f, out Vector2 safe)) _lastSafePosition = safe;

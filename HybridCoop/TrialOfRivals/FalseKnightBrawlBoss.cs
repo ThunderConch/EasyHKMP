@@ -198,6 +198,8 @@ internal sealed class FalseKnightBrawlBoss : IBrawlBoss {
     // Uses TryConsumeLandImpact(actionId) independently of MarkEnded so out-of-order BossActionEnd never drops the shockwave!
     public void OnRemoteLandImpact(Vector2 landPos, float facing, uint actionId) {
         if (!IsActive || _isLocal || !_remoteActionOrder.TryConsumeLandImpact(actionId)) return;
+        // Touchdown ends the moving plunge even when its recovery/end packet is late.
+        BrawlBossCommon.SharedRemoteStrikeZone.EndAction(actionId, BossAttackSlot.AirAttack);
         float f = facing >= 0f ? 1f : -1f;
         PlayAnim("Land", "Rage", "Idle");
         MaceSlamArcFx.Spawn(new Vector2(landPos.x + f * 0.8f, landPos.y + 0.3f), f, 0f, _refBody, PlaySlamSfx, shakeCamera: true);
@@ -205,7 +207,7 @@ internal sealed class FalseKnightBrawlBoss : IBrawlBoss {
         BrawlBossCommon.SharedRemoteStrikeZone.Spawn(
             followTarget: null, worldOrLocalPos: new Vector2(landPos.x, landPos.y + 0.2f), size: new Vector2(4.8f, 2.1f),
             duration: 0.18f, windupDelay: 0f,
-            onHitHero: p => _onRemoteAttackHitLocal?.Invoke(2, p), slot: BossAttackSlot.AirAttack, actionId: 0u);
+            onHitHero: p => _onRemoteAttackHitLocal?.Invoke(2, p));
     }
 
     public void PlayRemoteAction(BossAttackSlot slot, Vector2 pos, float facing, uint actionId, float ownerRemainingSeconds = 15f) {

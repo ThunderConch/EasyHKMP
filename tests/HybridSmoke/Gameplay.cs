@@ -306,8 +306,112 @@ class Gameplay {
         check(g.boss.HasActiveEncounter && g.scale==1,
             "M2-08: pre-entered guest enters fighting state cleanly");
 
+        RunSummonOverlapTests(check);
+        RunVoteHoldTests(check);
+
         // Regression 7 (M9 / N10 / N11 / M2-09 / 5-11): Real production NpcVoteManager tests!
         RunNpcVoteProductionTests(check);
+    }
+
+    static void RunSummonOverlapTests(Action<bool,string> check) {
+        static (Gameplay host, Gameplay guest) Pair() {
+            var h = new Gameplay(true) { scene = "Crossroads_04" };
+            var g = new Gameplay(false) { scene = "Crossroads_04" };
+            h.net.other = g.net;
+            g.net.other = h.net;
+            return (h, g);
+        }
+        TransitionPoint.TransitionPoints.Clear();
+        TransitionPoint.TransitionPoints.Add(new TransitionPoint { targetScene = "Crossroads_10", entryPoint = "left1" });
+        foreach (bool enterDuringAscent in new[] { true, false }) {
+            var (h, g) = Pair();
+            h.net.IsSceneHost = false;
+            h.Tick(KeyCode.B); g.Tick(); g.ui.accept();
+            h.Tick();
+            if (enterDuringAscent) {
+                g.scene = "Crossroads_10";
+                g.Tick();
+            }
+            Time.realtimeSinceStartup += 1.1f;
+            h.Tick();
+            h.scene = "Crossroads_10";
+            h.Tick();
+            if (!enterDuringAscent) {
+                check(h.scale == 1 && g.coop.ascents == 0,
+                    "M2-12: host waits for scene authority while guest is still outside");
+                g.scene = "Crossroads_10";
+                g.game.IsInSceneTransition = true;
+                g.Tick(); h.Tick(); g.Tick();
+                check(g.boss.HasPendingSummon && g.game.pending == null,
+                    "M2-12: host readiness during the guest's manual transition is deferred");
+                g.game.IsInSceneTransition = false;
+            }
+            g.Tick(); h.Tick(); g.Tick();
+            Time.realtimeSinceStartup += 1f;
+            h.Tick(); g.Tick();
+            check(h.boss.HasActiveEncounter && g.boss.HasActiveEncounter && h.scale == 1 && g.scale == 1 &&
+                  g.coop.ascents == 0 && g.game.pending == null,
+                $"M2-12: guest walking in after acceptance joins without reloading (during ascent={enterDuringAscent})");
+        }
+
+        foreach (bool cancelToo in new[] { false, true }) {
+            var (h, g) = Pair();
+            h.Tick(KeyCode.B); g.Tick();
+            if (cancelToo) h.Tick(KeyCode.N);
+            g.Select(); g.ui.decline();
+            h.Tick(); g.Tick();
+            check(!h.boss.HasPendingSummon && !g.boss.HasPendingSummon,
+                $"M2-13: both offers close after decline (simultaneous cancel={cancelToo})");
+            g.Tick(KeyCode.B); h.Tick();
+            check(h.ui.accept != null, $"M2-13: reverse first offer arrives (simultaneous cancel={cancelToo})");
+        }
+
+        var (host, guest) = Pair();
+        CoopInput.ExclusivePromptActiveProvider = () => HybridCoopManager.Instance == guest.coop;
+        try {
+            guest.Select();
+            guest.boss.SendBossSummonRequest("Crossroads_10", "left1");
+            check(!guest.boss.HasPendingSummon, "5-12: exclusive invitation blocks direct summon initiation");
+            host.Tick(KeyCode.B);
+            check(host.boss.HasPendingSummon, "5-12: summon owns the invitation slot while pending");
+            guest.Tick(); host.Tick();
+            check(!host.boss.HasPendingSummon && !guest.boss.HasPendingSummon && guest.ui.accept == null,
+                "5-12: a conflicting incoming summon is declined without opening a second prompt");
+        } finally {
+            CoopInput.ExclusivePromptActiveProvider = null;
+        }
+    }
+
+    static void RunVoteHoldTests(Action<bool,string> check) {
+        var hold = new CoopInput.VoteAcceptHold();
+        var actions = GameManager.instance.inputActions;
+        bool blocked = false;
+        float previousTime = Time.unscaledTime;
+        CoopInput.TextInputActiveProvider = () => blocked;
+        bool Sample(float time, bool held) {
+            Time.frameCount++;
+            Time.unscaledTime = time;
+            actions.up.IsPressed = actions.quickMap.IsPressed = held;
+            return hold.Sample();
+        }
+        try {
+            hold.Open();
+            check(!Sample(0f, false) && !Sample(0.65f, true) && hold.Seconds == 0f && !Sample(0.67f, false),
+                "5-14: first held sample after a 650 ms frame does not turn a tap into consent");
+            Sample(1f, true);
+            hold.Open();
+            blocked = true;
+            bool acceptedWhileBlocked = Sample(1.1f, true);
+            blocked = false;
+            check(!acceptedWhileBlocked && !Sample(1.2f, true) && !Sample(2f, true) && hold.Seconds == 0f,
+                "5-14: holding through chat or pause does not count as release and a new press");
+            check(!Sample(2.1f, false) && !Sample(2.2f, true) && !Sample(2.79f, true) && Sample(2.81f, true),
+                "5-14: fresh 590 ms hold is rejected and 610 ms hold is accepted");
+        } finally {
+            CoopInput.TextInputActiveProvider = null;
+            actions.up.IsPressed = actions.quickMap.IsPressed = false;
+            Time.unscaledTime = previousTime;
+        }
     }
 
     static void RunNpcVoteProductionTests(Action<bool,string> check) {
@@ -431,5 +535,58 @@ class Gameplay {
             "5-11: receiving an NPC proposal cancels any pending Carry offer so prompts never overlap");
         guestVote.CancelPendingVote("cleanup");
         hostVote.CancelPendingVote("cleanup");
+
+        // R5-05 (N1/S5): a dropped connection forgets old vote numbers and permits, because a restarted partner counts from 1 again.
+        SelectHost(); hostVote.RestoreDecisions(Array.Empty<string>());
+        SelectGuest(); guestVote.RestoreDecisions(Array.Empty<string>());
+        guestVote.CancelPendingVote("disconnect");
+        SelectHost();
+        hostCoop.Router.SendReliable(HybridPacketId.NpcVote, sentPayloads[1]);
+        SelectGuest();
+        guestNet.Read();
+        check(guestVote.HasActiveVote, "R5-05: vote numbers closed in the old session do not block the same number after a reconnect");
+        guestVote.CancelPendingVote("cleanup");
+        SelectHost(); hostNet.Read(); hostVote.CancelPendingVote("cleanup");
+
+        bool agreed = false;
+        hostVote.RequestBranchAgreement(nameof(PlayerData.nailsmithKilled), "Kill", () => agreed = true, null);
+        SelectGuest(); guestNet.Read(); guestVoteUi.accept();
+        SelectHost(); hostNet.Read();
+        check(agreed, "R5-05: partner approval grants the local permit");
+        hostVote.CancelPendingVote("disconnect");
+        hostVote.RequestBranchAgreement(nameof(PlayerData.nailsmithSpared), "Spare", null, null);
+        check(hostVote.HasActiveVote, "R5-05: a permit from the old session does not block the opposite choice after a reconnect");
+        hostVote.CancelPendingVote("cleanup");
+        SelectGuest(); guestVote.CancelPendingVote("cleanup");
+
+        // R5-02 (P3-2): when one player already defeated the boss, both peers display a clear status whisper explaining why the summon ended.
+        TransitionPoint.TransitionPoints.Clear();
+        TransitionPoint.TransitionPoints.Add(new TransitionPoint { targetScene = "Crossroads_10", entryPoint = "left1" });
+        var whisperField = typeof(BossSummonManager).GetField("_statusWhisper", BindingFlags.NonPublic | BindingFlags.Instance);
+        foreach (bool hostAlreadyWon in new[] { true, false }) {
+            Gameplay sh = new(true), sg = new(false);
+            sh.net.other = sg.net; sg.net.other = sh.net;
+            sh.scene = sg.scene = "Crossroads_04";
+            sh.Tick(KeyCode.B); sg.Tick();
+            sg.Select(); sg.ui.accept(); sh.Tick(); sg.Tick();
+            Time.realtimeSinceStartup += 1.1f; sh.Tick();
+            sh.scene = "Crossroads_10";
+            BossArenaDetector.BossDefeatedHere = hostAlreadyWon;
+            sh.Tick();
+            BossArenaDetector.BossDefeatedHere = false;
+            sg.Tick();
+            if (!hostAlreadyWon) {
+                Time.realtimeSinceStartup += 1.1f; sg.Tick();
+                sg.scene = "Crossroads_10";
+                BossArenaDetector.BossDefeatedHere = true;
+                sg.Tick();
+                BossArenaDetector.BossDefeatedHere = false;
+                sh.Tick();
+            }
+            string hostText = (string)whisperField.GetValue(sh.boss), guestText = (string)whisperField.GetValue(sg.boss);
+            check(!string.IsNullOrEmpty(hostText) && !string.IsNullOrEmpty(guestText) && hostText != guestText && sh.scale == 1 && sg.scale == 1,
+                $"R5-02: both peers display why summon ended when {(hostAlreadyWon ? "host" : "guest")} already beat the boss");
+        }
+        TransitionPoint.TransitionPoints.Clear();
     }
 }

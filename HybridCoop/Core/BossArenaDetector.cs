@@ -7,25 +7,8 @@ using UnitySceneManager = UnityEngine.SceneManagement.SceneManager;
 
 namespace EasyHKMP.HybridCoop.Core
 {
-    public enum EncounterType : byte
-    {
-        Field = 0,
-        NormalBoss = 1,
-        DreamBoss = 2,
-        Pantheon = 3,
-        Colosseum = 4
-    }
-
     public static class BossArenaDetector
     {
-        private static readonly HashSet<string> NonCombatGodhomeScenes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "GG_Atrium", "GG_Atrium_Roof", "GG_Workshop", "GG_Spa", "GG_Pipeway", "GG_Shortcut", "GG_Waterways",
-            "GG_Unlock", "GG_Unlock_Wastes", "GG_Boss_Door_Entrance", "GG_Land_of_Storms", "GG_Blue_Room",
-            "GG_End_Sequence", "GG_Entrance_Cutscene", "GG_Engine", "GG_Engine_Prime", "GG_Engine_Root",
-            "GG_Wyrm", "GG_Unn", "GG_Door_5_Finale"
-        };
-
         private static int _cachedSceneHandle;
         private static float _nextScan;
         private static bool _liveRegularBoss;
@@ -35,7 +18,7 @@ namespace EasyHKMP.HybridCoop.Core
         public static bool IsPantheonScene(string sceneName = null)
         {
             sceneName ??= UnitySceneManager.GetActiveScene().name;
-            return sceneName.StartsWith("GG_", StringComparison.OrdinalIgnoreCase) && !NonCombatGodhomeScenes.Contains(sceneName);
+            return ReviveEncounterRules.GodhomeEncounter(sceneName, BossSequenceController.IsInSequence) == EncounterType.Pantheon;
         }
 
         public static bool IsPantheonSpaScene(string sceneName = null) =>
@@ -54,7 +37,7 @@ namespace EasyHKMP.HybridCoop.Core
         public static bool IsDreamEncounter(string sceneName = null)
         {
             sceneName ??= UnitySceneManager.GetActiveScene().name;
-            return IsDreamBossScene(sceneName) || IsPantheonScene(sceneName);
+            return IsDreamBossScene(sceneName) || ReviveEncounterRules.IsGodhomeBossRoom(sceneName);
         }
 
         public static bool IsAscendingArena(string sceneName = null)
@@ -73,17 +56,18 @@ namespace EasyHKMP.HybridCoop.Core
         public static EncounterType DetectCurrentEncounter()
         {
             Scene scene = UnitySceneManager.GetActiveScene();
-            if (IsPantheonScene(scene.name)) return EncounterType.Pantheon;
+            var godhome = ReviveEncounterRules.GodhomeEncounter(scene.name, BossSequenceController.IsInSequence);
+            if (godhome.HasValue) return godhome.Value;
             if (IsColosseumScene(scene.name)) return EncounterType.Colosseum;
             if (IsDreamBossScene(scene.name)) return EncounterType.DreamBoss;
             return HybridCoopManager.Instance?.BossSummon?.HasActiveEncounter == true || HasLiveRegularBoss(scene)
                 ? EncounterType.NormalBoss : EncounterType.Field;
         }
 
-        internal static bool HasLiveRegularBoss(Scene scene)
+        internal static bool HasLiveRegularBoss(Scene scene, bool refresh = false)
         {
             float now = Time.unscaledTime;
-            if (scene.handle != _cachedSceneHandle || now >= _nextScan)
+            if (refresh || scene.handle != _cachedSceneHandle || now >= _nextScan)
             {
                 _cachedSceneHandle = scene.handle;
                 _nextScan = now + 0.35f;
@@ -94,6 +78,17 @@ namespace EasyHKMP.HybridCoop.Core
 
         internal static bool IsOrdinaryBossScene(string sceneName) =>
             !string.IsNullOrEmpty(sceneName) && RegularBossUnbeatenPredicates.ContainsKey(sceneName);
+
+        internal static bool HasConfirmedRegularVictory(Scene scene)
+        {
+            var data = PlayerData.instance;
+            if (!scene.IsValid() || data == null || string.IsNullOrEmpty(scene.name) ||
+                !RegularBossUnbeatenPredicates.TryGetValue(scene.name, out var unbeaten) || unbeaten(data))
+                return false;
+
+            // The cached live result can predate the final hit. Never use a phase gap alone as victory.
+            return !HasLiveRegularBoss(scene, refresh: true);
+        }
 
         // Detects both active and dormant/waiting regular bosses (e.g. Mantis Lords seated on thrones,
         // Watcher Knights before waking, Collector before dropping) without lighting up defeated rooms,
@@ -131,7 +126,8 @@ namespace EasyHKMP.HybridCoop.Core
             ["Fungus3_archive_02"] = d => !d.defeatedMegaJelly && !d.killedMegaJellyfish,
             ["Ruins1_23"] = d => !d.killedMageKnight,
             ["Ruins1_24"] = d => !d.mageLordDefeated,
-            ["Ruins1_31b"] = d => d.fireballLevel < 2,
+            // P3-3: The game saves this arena under the neighbouring room's name, and only when the player leaves the room.
+            ["Ruins1_31b"] = d => d.fireballLevel < 2 && !IsSavedAsDone("Battle Scene v2", "Ruins1_31"),
             ["Ruins2_03"] = d => !d.killedBlackKnight,
             ["Ruins2_11"] = d => !d.collectorDefeated,
             ["Waterways_05"] = d => !d.defeatedDungDefender,
@@ -149,6 +145,9 @@ namespace EasyHKMP.HybridCoop.Core
             ["Grimm_Main_Tent"] = d => d.troupeInTown && d.grimmChildLevel >= 2 && !d.killedGrimm,
             ["Room_Final_Boss_Core"] = d => !d.killedHollowKnight
         };
+
+        private static bool IsSavedAsDone(string id, string sceneName) =>
+            SceneData.instance?.FindMyState(new PersistentBoolData { id = id, sceneName = sceneName })?.activated == true;
 
         private static bool HasBossInRoom(Scene room, bool liveOnly)
         {

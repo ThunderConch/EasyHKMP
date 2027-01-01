@@ -33,7 +33,13 @@ public enum TrialEvent : byte {
     MatchStartAck = 27,
     BossLandImpact = 28,
     MatchStartCommit = 29,
-    MatchStartCancel = 30
+    MatchStartCancel = 30,
+    MatchEndAck = 31,
+    MatchStartReject = 32,
+    MatchStartReceipt = 33,
+    MatchStartActivate = 34,
+    CountdownDone = 35,
+    BossTransformStarted = 39
 }
 
 public enum TrialConfigTarget : byte {
@@ -325,6 +331,9 @@ public sealed class TrialJarState {
     public const float MinSpawnInterval = 20f;
     public const float MaxSpawnInterval = 25f;
 
+    // A host-accepted hit proves both the drop and the bounce have already finished.
+    public static bool HasLandedFromHitCount(int remaining) => remaining > 0 && remaining < MaxHits;
+
     public int JarId { get; private set; }
     public bool Active { get; private set; }
     public int HitsRemaining { get; private set; }
@@ -468,6 +477,10 @@ public sealed class TrialSeriesState {
     public bool PendingAwardAnimation { get; private set; }
     public uint ScoreSeq { get; private set; }
     public uint LastScoredMatchGen { get; private set; }
+    public uint PendingOutcomeGen { get; private set; }
+    public uint SettledMatchGen { get; private set; }
+    public bool AwaitingOutcomeReceipt => PendingOutcomeGen != 0u;
+    private float _receiptDeadline;
 
     public bool IsSeriesComplete => WinsTarget > 0 && (HostWins >= WinsTarget || GuestWins >= WinsTarget);
     public bool IsHostMatchPoint => WinsTarget > 0 && !IsSeriesComplete && HostWins == WinsTarget - 1;
@@ -490,6 +503,7 @@ public sealed class TrialSeriesState {
     }
 
     public void SetTarget(byte winsTarget) {
+        if (AwaitingOutcomeReceipt) return;
         WinsTarget = TrialMatchConfig.NormalizeWinsTarget(winsTarget);
         ResetScores();
     }
@@ -513,9 +527,7 @@ public sealed class TrialSeriesState {
         uint? scoreSeq = null, bool newSession = false, uint? lastScoredMatchGen = null) {
         if (newSession) {
             ScoreSeq = 0u;
-            LastScoredMatchGen = 0u;
-            _scoredMatchWinners.Clear();
-            _voidedMatchGens.Clear();
+            ResetMatchGuards();
         }
         if (scoreSeq.HasValue && scoreSeq.Value != 0 && scoreSeq.Value < ScoreSeq) {
             return false;
@@ -540,29 +552,69 @@ public sealed class TrialSeriesState {
         return true;
     }
 
-    // Host-authoritative void: tracks every scored round in the active set so even if Host already advanced
-    // to a subsequent round before Guest's 3s MatchAbort arrived, the voided round's win is still rolled back (TC-01).
-    public bool VoidMatch(uint matchGen) {
-        if (matchGen == 0 || !_voidedMatchGens.Add(matchGen)) return false;
-        if (_scoredMatchWinners.TryGetValue(matchGen, out bool scoredHostWon)) {
-            _scoredMatchWinners.Remove(matchGen);
-            if (scoredHostWon && HostWins > 0) HostWins--;
-            else if (!scoredHostWon && GuestWins > 0) GuestWins--;
-            if (LastScoredMatchGen == matchGen) {
-                LastScoredMatchGen = 0u;
-                PendingAwardAnimation = false;
-                HasLastWinner = false;
-            }
-            ScoreSeq++;
-            return true;
-        }
-        return false;
+    // A surviving guest also observes the end through a zero-stock report or the next prep snapshot.
+    // Repeated packets must never extend this deadline.
+    public static void ObserveMatchEnd(float now, ref bool waiting, ref float deadline) {
+        if (waiting) return;
+        waiting = true;
+        deadline = now + 3f;
     }
 
-    public bool RecordRoundWin(bool hostWon, uint matchGen = 0) {
+    // Host waits for the guest's decision. Guest waits for that decision to appear in a host snapshot.
+    public void AwaitOutcomeReceipt(uint matchGen, float now) {
+        if (matchGen == 0u || matchGen == PendingOutcomeGen || matchGen == SettledMatchGen) return;
+        PendingOutcomeGen = matchGen;
+        _receiptDeadline = now + 12f;
+    }
+
+    public bool OutcomeReceiptExpired(float now) => AwaitingOutcomeReceipt && now >= _receiptDeadline;
+
+    public bool CanApplyOutcomeSnapshot(uint settledMatchGen) =>
+        AwaitingOutcomeReceipt ? settledMatchGen == PendingOutcomeGen : settledMatchGen >= SettledMatchGen;
+
+    public bool ConfirmOutcome(uint matchGen) {
+        if (!AwaitingOutcomeReceipt || PendingOutcomeGen != matchGen) return false;
+        SettledMatchGen = matchGen;
+        PendingOutcomeGen = 0u;
+        return true;
+    }
+
+    // A timeout can arrive before the host has received the final stock update. The currently
+    // playing round may be cancelled then, but a rejected proposal must never reserve a future ID.
+    public bool TryAbortPlayedMatch(uint matchGen, uint currentGen, bool playing) {
+        if (matchGen == 0u || matchGen != currentGen || matchGen == SettledMatchGen ||
+            (!playing && matchGen != PendingOutcomeGen)) return false;
+        if (_scoredMatchWinners.ContainsKey(matchGen)) return VoidMatch(matchGen);
+        if (!playing || !_voidedMatchGens.Add(matchGen)) return false;
+        SettledMatchGen = matchGen;
+        PendingOutcomeGen = 0u;
+        ScoreSeq++;
+        return true;
+    }
+
+    public bool VoidMatch(uint matchGen) {
+        if (matchGen == SettledMatchGen) return false;
+        if (!_scoredMatchWinners.TryGetValue(matchGen, out bool scoredHostWon)) return false;
+        if (matchGen == 0 || !_voidedMatchGens.Add(matchGen)) return false;
+        _scoredMatchWinners.Remove(matchGen);
+        if (scoredHostWon && HostWins > 0) HostWins--;
+        else if (!scoredHostWon && GuestWins > 0) GuestWins--;
+        if (LastScoredMatchGen == matchGen) {
+            LastScoredMatchGen = 0u;
+            PendingAwardAnimation = false;
+            HasLastWinner = false;
+        }
+        ConfirmOutcome(matchGen);
+        ScoreSeq++;
+        return true;
+    }
+
+    public bool RecordRoundWin(bool hostWon, uint matchGen = 0, float now = 0f) {
+        if (IsSeriesComplete && AwaitingOutcomeReceipt) return false;
         if (matchGen != 0 && (_voidedMatchGens.Contains(matchGen) || _scoredMatchWinners.ContainsKey(matchGen))) {
             return false;
         }
+        AwaitOutcomeReceipt(matchGen, now);
         if (WinsTarget == 0) {
             if (matchGen != 0) {
                 _scoredMatchWinners[matchGen] = hostWon;
@@ -591,6 +643,8 @@ public sealed class TrialSeriesState {
     }
 
     public void ResetMatchGuards() {
+        PendingOutcomeGen = SettledMatchGen = 0u;
+        _receiptDeadline = 0f;
         LastScoredMatchGen = 0u;
         _scoredMatchWinners.Clear();
         _voidedMatchGens.Clear();
@@ -600,7 +654,7 @@ public sealed class TrialSeriesState {
 
     // Called when both rivals Ready up for the next round: clears completed series sockets for a fresh set.
     public bool ResetIfCompletedForNewMatch() {
-        if (!IsSeriesComplete) return false;
+        if (AwaitingOutcomeReceipt || !IsSeriesComplete) return false;
         ResetScores();
         return true;
     }
@@ -629,6 +683,76 @@ public static class TrialCharmSnapshot {
     }
 }
 
+// Host starts the guest's transformation before the guest receives it. The first
+// owner sample may correct this provisional deadline. Subsequent samples can only
+// shorten it, so delayed actions and retransmitted acknowledgements cannot renew it.
+internal sealed class TrialBossClock {
+    internal const float MaxStartSkew = 1.5f;
+    internal float EndsAt { get; private set; }
+    private float _latestEnd;
+    private float _duration;
+    private bool _active;
+
+    internal void Start(float now, float duration, bool waitingForGuest) {
+        _active = true;
+        _duration = duration;
+        EndsAt = now + duration;
+        _latestEnd = EndsAt + (waitingForGuest ? MaxStartSkew : 0f);
+    }
+
+    internal bool ObserveOwner(float now, float remaining) {
+        if (!_active || now >= EndsAt || !(remaining >= 0f && remaining <= _duration)) return false;
+        EndsAt = _latestEnd = Math.Min(_latestEnd, now + remaining);
+        return now < EndsAt;
+    }
+
+    internal void Stop() => _active = false;
+}
+
+// Needle-space X is positive along the throw direction. Test relative motion
+// separately on the way out and back, including the last frame before despawn.
+internal static class TrialNeedlePath {
+    internal const float Lifetime = 0.72f;
+    private const float Peak = Lifetime * 0.5f;
+    private const float Radius = 1.25f;
+
+    internal static float Distance(float age) =>
+        age <= 0f || age >= Lifetime ? 0f : 11.5f * (float)Math.Sin(age / Lifetime * Math.PI);
+
+    internal static bool SweptHit(float from, float to, float x0, float y0, float x1, float y1,
+        out float hitDistance) {
+        hitDistance = 0f;
+        if (from >= Lifetime || to < from) return false;
+        if (to > Lifetime) {
+            float fraction = (Lifetime - from) / (to - from);
+            x1 = x0 + (x1 - x0) * fraction;
+            y1 = y0 + (y1 - y0) * fraction;
+            to = Lifetime;
+        }
+        if (from < Peak && to > Peak) {
+            float fraction = (Peak - from) / (to - from);
+            float midX = x0 + (x1 - x0) * fraction;
+            float midY = y0 + (y1 - y0) * fraction;
+            return SegmentHit(Distance(from), Distance(Peak), x0, y0, midX, midY, out hitDistance) ||
+                   SegmentHit(Distance(Peak), Distance(to), midX, midY, x1, y1, out hitDistance);
+        }
+        return SegmentHit(Distance(from), Distance(to), x0, y0, x1, y1, out hitDistance);
+    }
+
+    private static bool SegmentHit(float start, float end, float x0, float y0, float x1, float y1,
+        out float hitDistance) {
+        float x = x0 - start;
+        float dx = x1 - end - x;
+        float dy = y1 - y0;
+        float lengthSquared = dx * dx + dy * dy;
+        float t = lengthSquared > 0f ? Math.Max(0f, Math.Min(1f, -(x * dx + y0 * dy) / lengthSquared)) : 0f;
+        float nearX = x + dx * t;
+        float nearY = y0 + dy * t;
+        hitDistance = start + (end - start) * t;
+        return nearX * nearX + nearY * nearY <= Radius * Radius;
+    }
+}
+
 // B02: Per-transform action ordering tracker so:
 //   1) Out-of-order BossActionEnd arriving BEFORE BossAction discards the late BossAction start.
 //   2) False Knight landing impact (BossLandImpact OR landed payload on BossActionEnd) fires EXACTLY ONCE
@@ -644,7 +768,7 @@ public sealed class TrialActionOrderTracker {
 
     public bool TryStart(uint actionId) {
         if (actionId == 0) return true;
-        return !_endedIds.Contains(actionId);
+        return !_endedIds.Contains(actionId) && !_landedIds.Contains(actionId);
     }
 
     public bool TryConsumeLandImpact(uint actionId) {
@@ -657,10 +781,59 @@ public sealed class TrialActionOrderTracker {
     }
 }
 
-// PR-01 & PR-07: Pure C# 3-step Prep Room start handshake (MatchStart -> MatchStartAck -> MatchStartCommit/Cancel)
-// plus Guest initial-config & toggle-sequence gating. Compiled into BOTH HKMP.dll and HybridSmoke!
+// A Ready update can precede ConfigSync or even arena load. Bind it to the rules it describes.
+public sealed class TrialReadySequence {
+    private uint _next;
+    private uint _last;
+    private uint _prep;
+    private uint _revision;
+    private bool _ready;
+
+    public uint Next() => ++_next;
+
+    public bool Receive(uint session, uint currentSession, uint prep, uint revision, uint sequence, bool ready) {
+        if (session == 0 || session != currentSession || prep == 0 || sequence <= _last || prep < _prep)
+            return false;
+        _last = sequence;
+        _prep = prep;
+        _revision = revision;
+        _ready = ready;
+        return true;
+    }
+
+    public bool Matches(uint prep, uint revision) => _ready && _prep == prep && _revision == revision;
+    public void Invalidate() => _ready = false;
+}
+
+// A proposal is reversible until the guest has acknowledged the exact commit.
+// Only the final activation starts the countdown or clears a completed series.
 public sealed class TrialPrepHandshake {
+    // Arm before sending the guest receipt or the host activation. This also accepts
+    // a peer countdown that finishes before our activation packet arrives.
+    private uint _countdownId;
+    public bool PeerCountdownDone { get; private set; }
+
+    private void ArmCountdown(uint id) {
+        _countdownId = id;
+        PeerCountdownDone = false;
+    }
+
+    public bool FinishPeerCountdown(uint id) {
+        if (id == 0 || id != _countdownId) return false;
+        PeerCountdownDone = true;
+        return true;
+    }
+
     private uint _nextProposalId;
+    private uint _lastClosedProposal;
+    private readonly Dictionary<uint, (TrialConfigTarget Target, byte Arg)> _toggles = new();
+    private const int ToggleWindow = 64;
+    public uint AppliedToggleSeq { get; private set; }
+    public bool HostAwaitingReceipt { get; private set; }
+    public bool GuestAwaitingActivation { get; private set; }
+    public bool GuestInputLocked => GuestLockedProposalId != 0;
+    public bool GuestActivationExpired(float now) => GuestAwaitingActivation && now >= GuestCommitDeadline;
+
 
     // Host-side pending proposal lock
     public uint ActiveProposalId { get; private set; }
@@ -676,16 +849,21 @@ public sealed class TrialPrepHandshake {
     public uint GuestLockedPrepGen { get; private set; }
     public uint GuestLockedRev { get; private set; }
     public float GuestCommitDeadline { get; private set; }
-    public bool IsGuestAwaitingCommit => GuestLockedProposalId != 0u;
+    public bool IsGuestAwaitingCommit => GuestInputLocked && !GuestAwaitingActivation;
 
     public bool HasInitialConfig { get; private set; }
     public uint LastSentToggleSeq { get; private set; }
     public uint LastAckedToggleSeq { get; private set; }
     public bool IsGuestAwaitingToggleSync => LastSentToggleSeq > LastAckedToggleSeq;
-    public bool CanGuestToggleConfig => HasInitialConfig && !IsGuestAwaitingCommit;
-    public bool CanGuestReady => HasInitialConfig && !IsGuestAwaitingToggleSync && !IsGuestAwaitingCommit;
+    public bool CanGuestToggleConfig => HasInitialConfig && !GuestInputLocked && LastSentToggleSeq - LastAckedToggleSeq < ToggleWindow;
+    public bool CanGuestReady => HasInitialConfig && !IsGuestAwaitingToggleSync && !GuestInputLocked;
 
     public void Reset(bool isHost) {
+        ArmCountdown(0);
+        _toggles.Clear();
+        AppliedToggleSeq = 0;
+        HostAwaitingReceipt = GuestAwaitingActivation = false;
+        _lastClosedProposal = 0;
         ActiveProposalId = 0u;
         PendingMatchGen = 0u;
         PendingPrepGen = 0u;
@@ -704,6 +882,7 @@ public sealed class TrialPrepHandshake {
     public uint HostBeginProposal(uint matchGen, uint prepGen, uint rev, float now, float timeoutSeconds = 4.0f) {
         unchecked { _nextProposalId++; }
         if (_nextProposalId == 0u) _nextProposalId = 1u;
+        HostAwaitingReceipt = false;
         ActiveProposalId = _nextProposalId;
         PendingMatchGen = matchGen;
         PendingPrepGen = prepGen;
@@ -713,6 +892,7 @@ public sealed class TrialPrepHandshake {
     }
 
     public bool HostCancelProposal(out uint cancelledProposalId) {
+        HostAwaitingReceipt = false;
         cancelledProposalId = ActiveProposalId;
         if (ActiveProposalId == 0u) return false;
         ActiveProposalId = 0u;
@@ -731,35 +911,42 @@ public sealed class TrialPrepHandshake {
         return false;
     }
 
-    // Host re-verifies ALL guards (same proposalId, matchGen, prepGen, rev, both still ready & free)
-    // before committing; returns true to emit MatchStartCommit, or false to emit MatchStartCancel.
     public bool HostTryCommitOnAck(
         uint proposalId, uint matchGen, uint prepGen,
         uint currentPrepGen, uint currentRev,
         bool hostReadyAndFree, bool remoteStillReady,
-        out uint commitMatchGen
+        out uint commitMatchGen, float now
     ) {
         commitMatchGen = 0u;
-        bool valid = ActiveProposalId != 0u &&
-            proposalId == ActiveProposalId &&
-            matchGen == PendingMatchGen &&
-            prepGen == PendingPrepGen &&
-            currentPrepGen == PendingPrepGen &&
-            currentRev == PendingRev &&
-            hostReadyAndFree && remoteStillReady;
-        if (valid) {
-            commitMatchGen = PendingMatchGen;
-            ActiveProposalId = 0u;
-            PendingMatchGen = 0u;
-            PendingPrepGen = 0u;
-            PendingRev = 0u;
-            HostAckDeadline = 0f;
-            return true;
+        if (!IsHostProposalPending || HostAwaitingReceipt || proposalId != ActiveProposalId ||
+            matchGen != PendingMatchGen || prepGen != PendingPrepGen ||
+            currentPrepGen != PendingPrepGen || currentRev != PendingRev ||
+            !hostReadyAndFree || !remoteStillReady || now >= HostAckDeadline) return false;
+        commitMatchGen = PendingMatchGen;
+        HostAwaitingReceipt = true;
+        HostAckDeadline = now + 4f;
+        return true;
+    }
+
+    public bool HostTryActivate(uint proposalId, uint matchGen, float now) {
+        if (!HostAwaitingReceipt || proposalId != ActiveProposalId || matchGen != PendingMatchGen ||
+            now >= HostAckDeadline) return false;
+        ArmCountdown(proposalId);
+        HostCancelProposal(out _);
+        return true;
+    }
+
+    // Never acknowledge a gap: each toggle changes the state, so even two requests for
+    // the same tablet must be applied exactly once, in the order the guest sent them.
+    public bool HostApplyToggles(uint seq, TrialConfigTarget target, byte arg, Action<TrialConfigTarget, byte> apply) {
+        if (seq <= AppliedToggleSeq || seq - AppliedToggleSeq > ToggleWindow || _toggles.ContainsKey(seq)) return false;
+        _toggles.Add(seq, (target, arg));
+        uint previous = AppliedToggleSeq;
+        while (_toggles.TryGetValue(AppliedToggleSeq + 1u, out var request)) {
+            apply(request.Target, request.Arg);
+            _toggles.Remove(++AppliedToggleSeq);
         }
-        if (ActiveProposalId != 0u && (proposalId == ActiveProposalId || !hostReadyAndFree || !remoteStillReady)) {
-            HostCancelProposal(out _);
-        }
-        return false;
+        return AppliedToggleSeq != previous;
     }
 
     public uint GuestRecordToggle() {
@@ -770,7 +957,7 @@ public sealed class TrialPrepHandshake {
 
     public void GuestOnConfigSync(uint ackedToggleSeq, bool configChanged) {
         HasInitialConfig = true;
-        if (ackedToggleSeq > LastAckedToggleSeq) LastAckedToggleSeq = ackedToggleSeq;
+        if (ackedToggleSeq <= LastSentToggleSeq && ackedToggleSeq > LastAckedToggleSeq) LastAckedToggleSeq = ackedToggleSeq;
         if (configChanged && GuestLockedProposalId != 0u) {
             GuestUnlock();
         }
@@ -781,7 +968,7 @@ public sealed class TrialPrepHandshake {
         uint currentPrepGen, uint currentRev,
         bool guestReadyAndFree, float now, float timeoutSeconds = 4.0f
     ) {
-        if (proposalId == 0u || !CanGuestReady || !guestReadyAndFree ||
+        if (proposalId == 0u || proposalId <= _lastClosedProposal || !CanGuestReady || !guestReadyAndFree ||
             prepGen != currentPrepGen || rev != currentRev) {
             return false;
         }
@@ -793,32 +980,40 @@ public sealed class TrialPrepHandshake {
         return true;
     }
 
-    public bool GuestTryCommit(uint proposalId, uint matchGen, out uint committedMatchGen) {
-        committedMatchGen = 0u;
-        if (GuestLockedProposalId == 0u || proposalId != GuestLockedProposalId || matchGen != GuestLockedMatchGen) {
+    public bool GuestTryCommit(uint proposalId, uint matchGen, float now) {
+        if (!IsGuestAwaitingCommit || proposalId != GuestLockedProposalId ||
+            matchGen != GuestLockedMatchGen || now >= GuestCommitDeadline) return false;
+        ArmCountdown(proposalId);
+        GuestAwaitingActivation = true;
+        GuestCommitDeadline = now + 12f;
+        return true;
+    }
+
+    public bool GuestTryActivate(uint proposalId, uint matchGen) {
+        if (!GuestAwaitingActivation || proposalId != GuestLockedProposalId || matchGen != GuestLockedMatchGen)
             return false;
-        }
-        committedMatchGen = GuestLockedMatchGen;
         GuestUnlock();
         return true;
     }
 
     public bool GuestCancelProposal(uint proposalId) {
-        if (GuestLockedProposalId == 0u) return false;
-        if (proposalId != 0u && proposalId != GuestLockedProposalId) return false;
+        // A cancellation can arrive before the proposal, or after a later one.
+        if (proposalId == 0u) return false;
+        _lastClosedProposal = Math.Max(_lastClosedProposal, proposalId);
+        if (!GuestInputLocked || GuestLockedProposalId != proposalId) return false;
         GuestUnlock();
         return true;
     }
 
     public bool GuestCheckCommitTimeout(float now) {
-        if (GuestLockedProposalId != 0u && now >= GuestCommitDeadline) {
-            GuestUnlock();
-            return true;
-        }
-        return false;
+        if (!IsGuestAwaitingCommit || now < GuestCommitDeadline) return false;
+        GuestUnlock();
+        return true;
     }
 
-    public void GuestUnlock() {
+    private void GuestUnlock() {
+        _lastClosedProposal = Math.Max(_lastClosedProposal, GuestLockedProposalId);
+        GuestAwaitingActivation = false;
         GuestLockedProposalId = 0u;
         GuestLockedMatchGen = 0u;
         GuestLockedPrepGen = 0u;

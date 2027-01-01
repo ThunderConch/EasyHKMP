@@ -763,7 +763,7 @@ Gameplay.Run(Check);
           rescueTracker.ReachesLethal(episode: 1, knownRemainingHits: 15) &&
           !rescueTracker.ReachesLethal(episode: 1, knownRemainingHits: 19),
         "S2: RescueHitTracker detects cumulative unacked lethal (9+9 >= 15) for multi-hit rescue");
-    int remAfterAck1 = rescueTracker.AcknowledgeUpTo(episode: 1, ackedSeq: sSeq1);
+    int remAfterAck1 = rescueTracker.AcknowledgeHit(episode: 1, ackedSeq: sSeq1);
     Check(remAfterAck1 == 9 && rescueTracker.SumUnacked() == 9 &&
           !rescueTracker.ReachesLethal(episode: 1, knownRemainingHits: 15),
         "S2: acknowledging seq 1 subtracts only hit 1 and keeps hit 2 (9 dmg) in flight");
@@ -805,42 +805,28 @@ Gameplay.Run(Check);
     Check(pc1 == 40 && pc2 == 14 && partialCapBucket.CurrentHp == 82 && bigNail == 54 && bigNailBucket.CurrentHp == 82,
         "R1: TrialArmorBucket enforces partial castRemaining (14) after full drain and clamps oversized single hit to 40% (54)");
 
-    // R8 + D20 (Kill M15): Production transport SendOutgoing / RelayPacket / DispatchIncoming with recording sinks!
-    int sentReliable = 0, sentUnreliable = 0, relayed = 0, dispatchedCount = 0;
+    TransportHarness.Verify(Check);
+    int relayed = 0, dispatchedCount = 0;
     foreach (HybridPacketId pid in Enum.GetValues(typeof(HybridPacketId))) {
         byte raw = (byte)pid;
-        int prevRel = sentReliable, prevUnrel = sentUnreliable, prevRelay = relayed, prevDisp = dispatchedCount;
-        bool okSendRel = EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.SendOutgoing(
-            true, raw, new byte[] { raw }, 2048, reliable: true,
-            (_, _) => sentReliable++, (_, _) => sentUnreliable++);
-        bool okSendUnrel = EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.SendOutgoing(
-            true, raw, new byte[] { raw }, 2048, reliable: false,
-            (_, _) => sentReliable++, (_, _) => sentUnreliable++);
+        int prevRelay = relayed, prevDisp = dispatchedCount;
         bool okRelay = EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.RelayPacket(raw, hasValidPair: true, () => relayed++);
         bool okDisp = EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.DispatchIncoming(
             true, 1, 1, raw, new byte[] { raw }, (_, _, _) => dispatchedCount++);
-        Check(okSendRel && okSendUnrel && okRelay && okDisp &&
-              sentReliable == prevRel + 1 && sentUnreliable == prevUnrel + 1 &&
-              relayed == prevRelay + 1 && dispatchedCount == prevDisp + 1,
-            $"D20/M15: EasyHKMPTransportDispatch enqueues exactly once for {pid} ({raw}) across reliable/unreliable/relay/incoming");
+        Check(okRelay && okDisp && relayed == prevRelay + 1 && dispatchedCount == prevDisp + 1,
+            $"R8: EasyHKMPTransportDispatch enqueues exactly once for {pid} ({raw}) across relay/incoming");
     }
-    int beforeReject = sentReliable + sentUnreliable + relayed + dispatchedCount;
+    int beforeReject = relayed + dispatchedCount;
     foreach (byte badId in new byte[] { 199, 209 }) {
-        Check(!EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.SendOutgoing(true, badId, new byte[] { 1 }, 2048, true, (_, _) => sentReliable++, (_, _) => sentUnreliable++) &&
-              !EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.RelayPacket(badId, true, () => relayed++) &&
+        Check(!EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.RelayPacket(badId, true, () => relayed++) &&
               !EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.DispatchIncoming(true, 1, 1, badId, new byte[] { 1 }, (_, _, _) => dispatchedCount++),
-            $"D20/M15: EasyHKMPTransportDispatch drops unallocated ID {badId}");
+            $"R8: EasyHKMPTransportDispatch drops unallocated ID {badId}");
     }
-    Check(!EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.SendOutgoing(false, (byte)HybridPacketId.TrialOfRivals, new byte[] { 1 }, 2048, true, (_, _) => sentReliable++, (_, _) => sentUnreliable++) &&
-          !EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.RelayPacket((byte)HybridPacketId.TrialOfRivals, false, () => relayed++) &&
+    Check(!EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.RelayPacket((byte)HybridPacketId.TrialOfRivals, false, () => relayed++) &&
           !EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.DispatchIncoming(true, 1, 2, (byte)HybridPacketId.TrialOfRivals, new byte[] { 1 }, (_, _, _) => dispatchedCount++) &&
           !EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.DispatchIncoming(false, 1, 1, (byte)HybridPacketId.TrialOfRivals, new byte[] { 1 }, (_, _, _) => dispatchedCount++) &&
-          sentReliable + sentUnreliable + relayed + dispatchedCount == beforeReject,
-        "D20/M15: EasyHKMPTransportDispatch enqueues 0 times on disconnected, invalid pair, wrong sender, or bad ID");
-    bool oversizedThrew = false;
-    try { EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.SendOutgoing(true, (byte)HybridPacketId.TrialOfRivals, new byte[2049], 2048, true, (_, _) => { }, (_, _) => { }); }
-    catch (ArgumentOutOfRangeException) { oversizedThrew = true; }
-    Check(oversizedThrew, "D20: EasyHKMPTransportDispatch.SendOutgoing throws on oversized payload (> 2048 bytes)");
+          relayed + dispatchedCount == beforeReject,
+        "R8: EasyHKMPTransportDispatch rejects disconnected clients, invalid pairs, wrong senders and bad IDs");
 
     // N15: Server BossSettings monotonic sequence extraction ignores room-latch [0xFF,0xFE] and rejects out-of-order [12 ON, 11 OFF]
     byte[] MakeBossSettings(bool share, uint seq) {
@@ -960,18 +946,20 @@ Gameplay.Run(Check);
     Check(guestAcked1 && guestHs.IsGuestAwaitingCommit,
         "PR-01: Guest ACKs MatchStart(pid=1) and STAYS locked in Prep waiting for MatchStartCommit");
     bool hostCancelled1 = hostHs.HostCancelProposal(out uint cancelledPid); // Host hit Stocks tablet mid-ACK!
-    bool hostCommittedStale = hostHs.HostTryCommitOnAck(prop1, 1u, 1u, currentPrepGen: 1u, currentRev: 2u, hostReadyAndFree: false, remoteStillReady: false, out _);
+    bool hostCommittedStale = hostHs.HostTryCommitOnAck(prop1, 1u, 1u, currentPrepGen: 1u, currentRev: 2u, hostReadyAndFree: false, remoteStillReady: false, out _, 10.1f);
     bool guestCancelled1 = guestHs.GuestCancelProposal(cancelledPid);
     Check(hostCancelled1 && cancelledPid == prop1 && !hostCommittedStale && guestCancelled1 && !guestHs.IsGuestAwaitingCommit,
         "PR-01: Host mid-ACK rule change cancels proposal so neither peer enters combat desynchronized");
-    // Normal 3-step happy path on new rev=2 -> BOTH commit to matchGen=1!
+    // Normal acknowledged start on new rev=2 -> BOTH commit to matchGen=1!
     uint prop2 = hostHs.HostBeginProposal(matchGen: 1u, prepGen: 1u, rev: 2u, now: 12f);
     Check(prop2 != prop1 &&
           guestHs.GuestTryAckProposal(prop2, 1u, 1u, 2u, 1u, 2u, true, 12.05f) &&
-          hostHs.HostTryCommitOnAck(prop2, 1u, 1u, 1u, 2u, true, true, out uint hostGen) &&
-          guestHs.GuestTryCommit(prop2, hostGen, out uint guestGen) &&
-          hostGen == 1u && guestGen == 1u && !guestHs.IsGuestAwaitingCommit,
-        "PR-01: 3-step MatchStart -> MatchStartAck -> MatchStartCommit advances both peers cleanly with unique proposalId");
+          hostHs.HostTryCommitOnAck(prop2, 1u, 1u, 1u, 2u, true, true, out uint hostGen, 12.1f) &&
+          guestHs.GuestTryCommit(prop2, hostGen, 12.2f) &&
+          hostHs.HostTryActivate(prop2, hostGen, 12.3f) &&
+          guestHs.GuestTryActivate(prop2, hostGen) &&
+          hostGen == 1u && !guestHs.GuestInputLocked,
+        "PR-01: Commit receipt and activation advance both peers cleanly with unique proposalId");
 
     // TC-12 & TC-01: Host-only ScoreSeq + MatchEnd carrying authoritative score + late MatchAbort voiding prior round even after round 2 starts!
     var hostSeries2 = new EasyHKMP.HybridCoop.TrialOfRivals.TrialSeriesState();
@@ -1072,6 +1060,12 @@ Gameplay.Run(Check);
     EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.VerifyProductionCleanupMatchState(Check);
 }
 
+SaveRegression.Run(Check);
+ShadeRegression.Run(Check);
+EntryRegression.Run(Check);
+SeriesRegression.Run(Check);
+BossRegression.Run(Check);
+PrepRegression.Run(Check);
 static void Check(bool condition, string name) {
     if (!condition) throw new Exception(name);
     Console.WriteLine("PASS: " + name);

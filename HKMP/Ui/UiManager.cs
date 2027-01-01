@@ -776,7 +776,12 @@ internal class UiManager : IUiManager {
     /// the save menu.
     /// </summary>
     private void OnStartNewGame(On.GameManager.orig_StartNewGame orig, GameManager self, bool permaDeathMode, bool bossRushMode) {
-        _dedicatedProfileSelection?.PrepareNewProfile(self.profileID);
+        if (_dedicatedProfileSelection != null && !_dedicatedProfileSelection.TryPrepareNewProfile(self.profileID)) {
+            ReturnToMultiplayerMenuFromSaveSelection(CoopText.Pick(
+                "Could not reset this co-op profile. Check save folder access and choose the profile again.",
+                "코옵 프로필을 초기화할 수 없습니다. 저장 폴더의 접근 권한을 확인하고 다시 선택하세요."));
+            return;
+        }
         if (DeferHybridLobbyGame(() => self.StartNewGame(permaDeathMode, bossRushMode))) return;
         orig(self, permaDeathMode, bossRushMode);
         EndSaveSlotSelection(true);
@@ -787,6 +792,12 @@ internal class UiManager : IUiManager {
     /// the save menu.
     /// </summary>
     private void OnContinueGame(On.GameManager.orig_ContinueGame orig, GameManager self) {
+        if (_dedicatedProfileSelection?.MetadataLoadFailed == true) {
+            ReturnToMultiplayerMenuFromSaveSelection(CoopText.Pick(
+                "Could not read this co-op profile. Check save folder access and choose the profile again.",
+                "코옵 프로필을 읽을 수 없습니다. 저장 폴더의 접근 권한을 확인하고 다시 선택하세요."));
+            return;
+        }
         if (DeferHybridLobbyGame(self.ContinueGame)) return;
         orig(self);
         EndSaveSlotSelection(true);
@@ -797,14 +808,17 @@ internal class UiManager : IUiManager {
             _hybridLobby = HybridCoopManager.Instance.Lobby;
             _hybridLobby.Changed += RefreshHybridLobby;
         }
-        _hybridLobby.Open(hosting);
+        _hybridLobby.Open(hosting, EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.PendingMenuLaunch);
         if (_soloConnectOverlayOpen || EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession) {
             // Player is already in-game via the Colosseum solo signpost (Trial-Only session):
             // skip co-op profile selection regardless of ConnectEvent callback order, keep the invite/waiting
             // HUD visible, and auto-launch straight into the Trial Prep Room once the partner is ready.
             _connectGroup?.SetActive(true);
             _hybridLobby.AutoStartWhenPartnerReady = hosting;
-            _hybridLobby.SetReady(CloseSoloConnectOverlay);
+            _hybridLobby.SetReady(() => {
+                BeginLobbyEntry();
+                CloseSoloConnectOverlay();
+            });
         }
         ShowHybridLobbyPage();
     }
@@ -817,7 +831,14 @@ internal class UiManager : IUiManager {
     private void RefreshHybridLobby() {
         if (IsInHybridLobby) {
             _connectInterface.SetHybridLobbyState(_hybridLobby.IsHosting, _hybridLobby.PartnerPresent,
-                _hybridLobby.LocalReady, _hybridLobby.PartnerReady, _hybridLobby.CanStart);
+                _hybridLobby.LocalReady, _hybridLobby.PartnerReady, _hybridLobby.CanStart, _hybridLobby.PartnerWantsTrial);
+        }
+    }
+
+    private void BeginLobbyEntry() {
+        EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.PendingMenuLaunch = false;
+        if (_hybridLobby.LocalWantsTrial) {
+            HybridCoopManager.Instance?.TrialOfRivals?.BeginLobbyLaunch(_hybridLobby.PartnerWantsTrial);
         }
     }
 
@@ -832,6 +853,7 @@ internal class UiManager : IUiManager {
         yield return GoToMultiplayerMenu();
         if (!IsInHybridLobby) yield break;
         _hybridLobby.SetReady(() => {
+            BeginLobbyEntry();
             IH.StopUIInput();
             _connectGroup.SetActive(false);
             UM.uiAudioPlayer.PlayStartGame();

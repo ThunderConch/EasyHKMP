@@ -9,7 +9,6 @@ namespace EasyHKMP.HybridCoop.Infra
     /// </summary>
     public class NpcVoteToastUI : MonoBehaviour
     {
-        private const float GamepadConfirmHoldSeconds = 0.60f;
         private bool _visible;
         internal bool IsVisible => _visible;
         private int _openedFrame = -1;
@@ -17,8 +16,7 @@ namespace EasyHKMP.HybridCoop.Infra
         private float _remainingSeconds;
         private float _timeoutSeconds;
         private float _shownAt;
-        private float _gamepadAcceptHold;
-        private bool _gamepadWasHeldOnOpen;
+        private Core.CoopInput.VoteAcceptHold _gamepadAcceptHold;
         private Action _onAccept;
         private Action _onDecline;
         private string _outcomeText;
@@ -36,8 +34,7 @@ namespace EasyHKMP.HybridCoop.Infra
             _remainingSeconds = timeoutSeconds;
             _timeoutSeconds = Mathf.Max(1f, timeoutSeconds);
             _shownAt = Time.unscaledTime;
-            _gamepadAcceptHold = 0f;
-            _gamepadWasHeldOnOpen = Core.CoopInput.IsVoteAcceptGamepadHeld();
+            _gamepadAcceptHold.Open();
             _onAccept = onAccept;
             _onDecline = onDecline;
             _visible = true;
@@ -48,8 +45,7 @@ namespace EasyHKMP.HybridCoop.Infra
         public void Hide()
         {
             _visible = false;
-            _gamepadAcceptHold = 0f;
-            _gamepadWasHeldOnOpen = false;
+            _gamepadAcceptHold = default;
             _onAccept = null;
             _onDecline = null;
         }
@@ -67,7 +63,11 @@ namespace EasyHKMP.HybridCoop.Infra
             }
 
             var manager = Core.HybridCoopManager.Instance;
-            if (manager?.BossSummonUI?.IsVisible == true) return;
+            if (manager?.BossSummonUI?.IsVisible == true)
+            {
+                _gamepadAcceptHold.Block();
+                return;
+            }
             // Require a fresh press on a frame after the irreversible vote prompt opened.
             if (Time.frameCount <= _openedFrame) return;
             var cfg = manager?.Config;
@@ -76,34 +76,19 @@ namespace EasyHKMP.HybridCoop.Infra
 
             // Keyboard uses Y (distinct from Carry G). Gamepad requires a deliberate 0.60s hold of Up+QuickMap
             // so a quick Carry tap can NEVER accidentally confirm an irreversible NPC branch (5-11).
-            bool accepted = Core.CoopInput.IsVoteAcceptKeyPressed(acceptKey);
-            if (!accepted)
-            {
-                bool gpHeld = Core.CoopInput.IsVoteAcceptGamepadHeld();
-                if (!gpHeld)
-                {
-                    _gamepadWasHeldOnOpen = false;
-                    _gamepadAcceptHold = 0f;
-                }
-                else if (!_gamepadWasHeldOnOpen)
-                {
-                    _gamepadAcceptHold += Time.unscaledDeltaTime;
-                    if (_gamepadAcceptHold >= GamepadConfirmHoldSeconds)
-                        accepted = true;
-                }
-            }
+            bool accepted = Core.CoopInput.IsVoteAcceptKeyPressed(acceptKey) || _gamepadAcceptHold.Sample();
 
             if (accepted)
             {
                 Core.CoopInput.ConsumeAccept();
-                _gamepadAcceptHold = 0f;
+                _gamepadAcceptHold = default;
                 _visible = false;
                 _onAccept?.Invoke();
             }
             else if (Core.CoopInput.DeclinePressed(declineKey))
             {
                 Core.CoopInput.ConsumeDecline();
-                _gamepadAcceptHold = 0f;
+                _gamepadAcceptHold = default;
                 _visible = false;
                 _onDecline?.Invoke();
             }
@@ -131,9 +116,9 @@ namespace EasyHKMP.HybridCoop.Infra
             KeyCode dec = cfg?.DeclineKey ?? KeyCode.N;
             if (Core.HybridCoopManager.Instance?.BossSummonUI?.IsVisible != true)
             {
-                if (_gamepadAcceptHold > 0.02f)
+                if (_gamepadAcceptHold.Seconds > 0.02f)
                 {
-                    int pct = Mathf.Clamp(Mathf.RoundToInt(_gamepadAcceptHold / GamepadConfirmHoldSeconds * 100f), 1, 100);
+                    int pct = Mathf.Clamp(Mathf.RoundToInt(_gamepadAcceptHold.Seconds / Core.CoopInput.VoteAcceptHold.RequiredSeconds * 100f), 1, 100);
                     Hkmp.Ui.CoopHud.Whisper(
                         Hkmp.Ui.CoopText.Pick($"Confirming decision... {pct}%", $"결정 동의 중... {pct}%"), 0.5f);
                 }
