@@ -1,4 +1,5 @@
 // Part of Easy HKMP (2026-12), licensed under LGPL-2.1 like HKMP. See FORK_CHANGES.md.
+using UnityCompat = Hkmp.Util.UnityCompat;
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -457,8 +458,8 @@ internal class ShadeSync {
         }
 
         var body = shade.Object.GetComponent<Rigidbody2D>();
-        body.velocity = Vector2.zero;
-        body.isKinematic = true;
+        UnityCompat.SetVelocity(body, Vector2.zero);
+        UnityCompat.SetKinematic(body, true);
 
         shade.Object.AddComponent<PositionInterpolation>();
 

@@ -40,7 +40,7 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
     private Action<int, Vector2> _onRemoteAttackHitLocal;
     private Func<bool> _isRoarLocked;
     private Action<BossAttackSlot, uint, bool, Vector2, float> _onLocalActionEnd;
-    private Action<Vector2> _onLocalApexOrbs;
+    private Action<Vector2, uint> _onLocalApexOrbs;
 
     private GameObject _visualRoot;
     private GameObject _overlayGo;
@@ -89,7 +89,7 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
         Action<int, Vector2> onRemoteAttackHitLocal,
         Func<bool> isRoarLocked = null,
         Action<BossAttackSlot, uint, bool, Vector2, float> onLocalActionEnd = null,
-        Action<Vector2> onLocalApexOrbs = null,
+        Action<Vector2, uint> onLocalApexOrbs = null,
         Action<Vector2, float, uint> onLocalLandImpact = null) {
         End(false);
         if (!host) return;
@@ -155,7 +155,7 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
         _teleportCd = Max(0f, _teleportCd - dt);
 
         if (_isLocal) {
-            TickLocalControl(dt, roarLocked);
+            TickLocalControl(dt, roarLocked || (_isRoarLocked?.Invoke() ?? false));
         } else {
             // B08: Only update facing from host scale when not locked in a remote attack animation.
             if (Time.time >= _remoteActionLockUntil) {
@@ -193,16 +193,16 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
         }
     }
 
-    public void OnRemoteApexOrbs(Vector2 apexPos) {
+    public void OnRemoteApexOrbs(Vector2 apexPos, uint actionId) {
         // B05: Spawn the 3 remote arcing flame orbs at the exact authoritative apex coordinates sent by local Grimm.
-        if (!IsActive || _isLocal) return;
+        if (!IsActive || _isLocal || !_remoteActionOrder.TryConsumeApex(actionId)) return;
         PlayFlameSfx();
         SpawnUppercutOrbs(apexPos, followOrigin: null, delay: 0f, harmLocalHero: true);
     }
 
     public void OnRemoteLandImpact(Vector2 landPos, float facing, uint actionId) { }
 
-    public void PlayRemoteAction(BossAttackSlot slot, Vector2 pos, float facing, uint actionId, float ownerRemainingSeconds = 15f) {
+    public void PlayRemoteAction(BossAttackSlot slot, Vector2 pos, float facing, uint actionId, float ownerRemainingSeconds = 15f, float age = 0f) {
         if (!IsActive || !_host || !_remoteActionOrder.TryStart(actionId)) return;
         _facing = facing >= 0f ? 1f : -1f;
         _remoteLockActionId = actionId;
@@ -210,32 +210,34 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
 
         switch (slot) {
             case BossAttackSlot.GroundAttack:
-                _remoteActionLockUntil = Time.time + Min(0.72f, ownerRemainingSeconds);
+                _remoteActionLockUntil = Time.time + Max(0f, Min(0.72f, ownerRemainingSeconds) - age);
                 PlayAnim("Uppercut Antic", "Uppercut", "Slash Antic", "Slash", "Idle");
                 NativeFx.PlaySfx(NativeFx.TryGetShadowDashClip(), 0.62f, 1.22f);
-                if (ownerRemainingSeconds > 0.14f) {
+                var uppercut = new TrialStrikeTiming(ownerRemainingSeconds, age, 0.14f, 0.56f);
+                if (uppercut.CanStart) {
                     BrawlBossCommon.SharedRemoteStrikeZone.Spawn(
                         _host, new Vector2(_facing * 0.85f, 0.35f), new Vector2(2.5f, 2.7f),
-                        duration: Min(0.56f, ownerRemainingSeconds), windupDelay: 0.14f,
+                        duration: uppercut.Duration, windupDelay: uppercut.Windup,
                         onHitHero: p => _onRemoteAttackHitLocal?.Invoke(2, p), slot: BossAttackSlot.GroundAttack, actionId: actionId);
                 }
                 // B05: Orbs spawn on exact authoritative BossApexOrbs arrival (no blind position guess).
                 break;
 
             case BossAttackSlot.AirAttack:
-                _remoteActionLockUntil = Time.time + Min(0.52f, ownerRemainingSeconds);
+                _remoteActionLockUntil = Time.time + Max(0f, Min(0.52f, ownerRemainingSeconds) - age);
                 PlayAnim("Air Dash", "Slash", "Evade", "Idle");
                 NativeFx.PlaySfx(NativeFx.TryGetDashClip(), 0.65f, 1.32f);
-                if (ownerRemainingSeconds > 0.10f) {
+                var kick = new TrialStrikeTiming(ownerRemainingSeconds, age, 0.10f, 0.48f);
+                if (kick.CanStart) {
                     BrawlBossCommon.SharedRemoteStrikeZone.Spawn(
                         _host, new Vector2(_facing * 0.55f, -0.30f), new Vector2(2.4f, 2.1f),
-                        duration: Min(0.48f, ownerRemainingSeconds), windupDelay: 0.10f,
+                        duration: kick.Duration, windupDelay: kick.Windup,
                         onHitHero: p => _onRemoteAttackHitLocal?.Invoke(1, p), slot: BossAttackSlot.AirAttack, actionId: actionId);
                 }
                 break;
 
             case BossAttackSlot.GroundSpell:
-                _remoteActionLockUntil = Time.time + Min(0.42f, ownerRemainingSeconds);
+                _remoteActionLockUntil = Time.time + Max(0f, Min(0.42f, ownerRemainingSeconds) - age);
                 PlayAnim("Cast", "Cast Antic", "Spike Attack", "Idle");
                 PlayFlameSfx();
                 if (ownerRemainingSeconds > 0.05f) {
@@ -244,7 +246,7 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
                 break;
 
             case BossAttackSlot.AirSpell:
-                _remoteActionLockUntil = Time.time + Min(0.60f, ownerRemainingSeconds);
+                _remoteActionLockUntil = Time.time + Max(0f, Min(0.60f, ownerRemainingSeconds) - age);
                 PlayAnim("Balloon", "Spike Attack", "Cast", "Roar", "Idle");
                 PlayFlameSfx();
                 if (ownerRemainingSeconds > 0.10f) {
@@ -253,8 +255,8 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
                 break;
 
             case BossAttackSlot.Backstep:
-                _remoteActionLockUntil = Time.time + Min(0.24f, ownerRemainingSeconds);
-                _remoteTeleportInvulnUntil = Time.unscaledTime + TeleportInvulnSeconds;
+                _remoteActionLockUntil = Time.time + Max(0f, Min(0.24f, ownerRemainingSeconds) - age);
+                _remoteTeleportInvulnUntil = Time.unscaledTime + Max(0f, TeleportInvulnSeconds - age);
                 PlayAnim("Tele Out", "Tele In", "Evade", "Bow", "Idle");
                 GrimmTeleportPlumeFx.Spawn(_host.position, _refBody);
                 GrimmTeleportPlumeFx.Spawn(pos, _refBody);
@@ -332,7 +334,7 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
                             Vector2 apex = _host.position;
                             PlayFlameSfx();
                             SpawnUppercutOrbs(apex, followOrigin: null, delay: 0f, harmLocalHero: false);
-                            _onLocalApexOrbs?.Invoke(apex);
+                            _onLocalApexOrbs?.Invoke(apex, _activeActionId);
                         }
                     } else {
                         // Let gravity naturally bring vy from positive down to <= 0 for true apex emission.
@@ -344,7 +346,7 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
                             Vector2 apex = _host.position;
                             PlayFlameSfx();
                             SpawnUppercutOrbs(apex, followOrigin: null, delay: 0f, harmLocalHero: false);
-                            _onLocalApexOrbs?.Invoke(apex);
+                            _onLocalApexOrbs?.Invoke(apex, _activeActionId);
                         }
                     }
                 } else if (_activeAction == BossAttackSlot.AirAttack) {
@@ -617,6 +619,7 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
         private float _facing;
         private float _startAt;
         private int _index;
+        private BrawlBossCommon.ProjectileMotion _motion;
         private bool _harmLocalHero;
         private bool _hitOnce;
         private Action<Vector2> _onHitHero;
@@ -624,7 +627,9 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
 
         internal static void ClearAll() {
             for (int i = Active.Count - 1; i >= 0; i--) {
-                if (Active[i]) UnityEngine.Object.Destroy(Active[i].gameObject);
+                if (!Active[i]) continue;
+                Active[i].enabled = false;
+                UnityEngine.Object.Destroy(Active[i].gameObject);
             }
             Active.Clear();
         }
@@ -640,37 +645,38 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
             proj._startAt = Time.time + Max(0f, delay);
             proj._index = index;
             proj._harmLocalHero = harmLocalHero;
+            if (harmLocalHero) proj._motion.Sample();
             proj._onHitHero = onHitHero;
             if (refBody) proj._flare = new SoulFlare(go, refBody);
         }
 
         private void Update() {
             float now = Time.time;
-            if (now < _startAt) return;
+            if (now < _startAt) {
+                if (_harmLocalHero) _motion.Sample();
+                return;
+            }
             float age = now - _startAt;
-            if (age >= Lifetime) {
+            float dt = Min(Time.deltaTime, age);
+            float limit = dt > 0f ? Clamp01(1f - (age - Lifetime) / dt) : 1f;
+            Vector2 from = transform.position;
+            Vector2 to = new Vector2(_origin.x + _facing * Speed * age,
+                _origin.y + Sin(age * 9.5f + _index * 1.4f) * 0.42f);
+            Vector2 step = to - from;
+            var hit = Physics2D.Raycast(from, step.normalized, step.magnitude + 0.45f, BrawlBossCommon.TerrainMask);
+            if (hit.collider && step.sqrMagnitude > 0f)
+                limit = Min(limit, Clamp01((hit.distance - 0.45f) / step.magnitude));
+            if (_harmLocalHero && !_hitOnce && _motion.Crosses(from, to, limit, 1.05f, _startAt) &&
+                !HeroController.SilentInstance.cState.shadowDashing) {
+                _hitOnce = true;
+                _onHitHero?.Invoke(Vector2.Lerp(from, to, limit));
+            }
+            if (_hitOnce || hit.collider || age >= Lifetime) {
                 Destroy(gameObject);
                 return;
             }
-            float x = _origin.x + _facing * Speed * age;
-            float y = _origin.y + Sin(age * 9.5f + _index * 1.4f) * 0.42f;
-            var hit = Physics2D.Raycast(transform.position, _facing >= 0f ? Vector2.right : Vector2.left,
-                Speed * Time.deltaTime + 0.45f, BrawlBossCommon.TerrainMask);
-            if (hit.collider) {
-                Destroy(gameObject);
-                return;
-            }
-            transform.position = new Vector3(x, y, 0f);
+            transform.position = to;
             _flare?.DrawGrimmFirebat(Vector3.zero, _facing, now);
-
-            if (_harmLocalHero && !_hitOnce) {
-                var hero = HeroController.SilentInstance;
-                if (hero && !hero.cState.shadowDashing && Vector2.Distance(hero.transform.position, transform.position) <= 1.05f) {
-                    _hitOnce = true;
-                    _onHitHero?.Invoke(transform.position);
-                    Destroy(gameObject);
-                }
-            }
         }
 
         private void OnDestroy() {
@@ -686,8 +692,10 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
 
         private Transform _followOrigin;
         private Vector2 _vel;
+        private Vector2 _origin;
         private float _startAt;
         private bool _launched;
+        private BrawlBossCommon.ProjectileMotion _motion;
         private bool _harmLocalHero;
         private bool _hitOnce;
         private Action<Vector2> _onHitHero;
@@ -695,7 +703,9 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
 
         internal static void ClearAll() {
             for (int i = Active.Count - 1; i >= 0; i--) {
-                if (Active[i]) UnityEngine.Object.Destroy(Active[i].gameObject);
+                if (!Active[i]) continue;
+                Active[i].enabled = false;
+                UnityEngine.Object.Destroy(Active[i].gameObject);
             }
             Active.Clear();
         }
@@ -710,44 +720,47 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
             orb._vel = vel;
             orb._startAt = Time.time + Max(0f, delay);
             orb._harmLocalHero = harmLocalHero;
+            if (harmLocalHero) orb._motion.Sample();
             orb._onHitHero = onHitHero;
             if (refBody) orb._flare = new SoulFlare(go, refBody);
         }
 
         private void Update() {
             float now = Time.time;
-            if (now < _startAt) return;
+            if (now < _startAt) {
+                if (_harmLocalHero) _motion.Sample();
+                return;
+            }
             if (!_launched) {
                 _launched = true;
-                if (_followOrigin) {
-                    transform.position = new Vector3(_followOrigin.position.x, _followOrigin.position.y, 0f);
+                if (_followOrigin) transform.position = new Vector3(_followOrigin.position.x, _followOrigin.position.y, 0f);
+                _origin = transform.position;
+            }
+            float age = now - _startAt;
+            float dt = Min(Time.deltaTime, age);
+            float limit = dt > 0f ? Clamp01(1f - (age - Lifetime) / dt) : 1f;
+            Vector2 from = transform.position;
+            Vector2 to = _origin + new Vector2(_vel.x * age, TrialProjectileSweep.BallisticHeight(_vel.y, Gravity, age));
+            Vector2 step = to - from;
+            bool blocked = false;
+            if (step.sqrMagnitude > 0.0001f) {
+                var hit = Physics2D.Raycast(from, step.normalized, step.magnitude + 0.35f, BrawlBossCommon.TerrainMask);
+                if (hit.collider) {
+                    blocked = true;
+                    limit = Min(limit, Clamp01((hit.distance - 0.35f) / step.magnitude));
                 }
             }
-            if (now - _startAt >= Lifetime) {
+            if (_harmLocalHero && !_hitOnce && _motion.Crosses(from, to, limit, 0.95f, _startAt) &&
+                !HeroController.SilentInstance.cState.shadowDashing) {
+                _hitOnce = true;
+                _onHitHero?.Invoke(Vector2.Lerp(from, to, limit));
+            }
+            if (_hitOnce || blocked || age >= Lifetime) {
                 Destroy(gameObject);
                 return;
             }
-            float dt = Time.deltaTime;
-            _vel.y -= Gravity * dt;
-            Vector2 step = _vel * dt;
-            if (step.sqrMagnitude > 0.0001f) {
-                var hit = Physics2D.Raycast(transform.position, step.normalized, step.magnitude + 0.35f, BrawlBossCommon.TerrainMask);
-                if (hit.collider) {
-                    Destroy(gameObject);
-                    return;
-                }
-            }
-            transform.position += new Vector3(step.x, step.y, 0f);
+            transform.position = to;
             _flare?.DrawGrimmFlameOrb(Vector3.zero, now);
-
-            if (_harmLocalHero && !_hitOnce) {
-                var hero = HeroController.SilentInstance;
-                if (hero && !hero.cState.shadowDashing && Vector2.Distance(hero.transform.position, transform.position) <= 0.95f) {
-                    _hitOnce = true;
-                    _onHitHero?.Invoke(transform.position);
-                    Destroy(gameObject);
-                }
-            }
         }
 
         private void OnDestroy() {
@@ -763,6 +776,7 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
 
         private float _startAt;
         private bool _eruptSoundPlayed;
+        private TrialStrikeSweep _sweep;
         private bool _harmLocalHero;
         private bool _hitOnce;
         private Action<Vector2> _onHitHero;
@@ -770,7 +784,9 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
 
         internal static void ClearAll() {
             for (int i = Active.Count - 1; i >= 0; i--) {
-                if (Active[i]) UnityEngine.Object.Destroy(Active[i].gameObject);
+                if (!Active[i]) continue;
+                Active[i].enabled = false;
+                UnityEngine.Object.Destroy(Active[i].gameObject);
             }
             Active.Clear();
         }
@@ -785,10 +801,12 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
             pillar._harmLocalHero = harmLocalHero;
             pillar._onHitHero = onHitHero;
             if (refBody) pillar._flare = new SoulFlare(go, refBody);
+            pillar.SampleHit();
         }
 
         private void Update() {
             float now = Time.time;
+            SampleHit();
             if (now < _startAt) return;
             float elapsed = now - _startAt;
             if (elapsed < TelegraphSeconds) {
@@ -806,12 +824,15 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
                 BrawlBossCommon.ShakeCamera("SmallShake");
             }
             _flare?.DrawFlamePillar(Vector3.zero, now, erupting: true, eruptAge / EruptSeconds);
+        }
 
-            if (_harmLocalHero && !_hitOnce && eruptAge <= EruptSeconds * 0.85f) {
+        private void SampleHit() {
+            if (_harmLocalHero && !_hitOnce) {
                 var hero = HeroController.SilentInstance;
                 if (hero) {
                     Vector2 d = (Vector2)hero.transform.position - (Vector2)transform.position;
-                    if (Abs(d.x) <= 0.85f && d.y >= -0.3f && d.y <= 9.4f) {
+                    float start = _startAt + TelegraphSeconds;
+                    if (_sweep.Step(Time.time, d.x, d.y - 4.55f, start, start + EruptSeconds * 0.85f, 0.85f, 4.85f)) {
                         _hitOnce = true;
                         _onHitHero?.Invoke(transform.position);
                     }
@@ -832,7 +853,9 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
 
         internal static void ClearAll() {
             for (int i = Active.Count - 1; i >= 0; i--) {
-                if (Active[i]) UnityEngine.Object.Destroy(Active[i].gameObject);
+                if (!Active[i]) continue;
+                Active[i].enabled = false;
+                UnityEngine.Object.Destroy(Active[i].gameObject);
             }
             Active.Clear();
         }

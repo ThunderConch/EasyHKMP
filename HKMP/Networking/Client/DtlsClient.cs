@@ -186,6 +186,7 @@ internal class DtlsClient {
     /// Continuously tries to receive data from the DTLS transport until cancellation is requested.
     /// </summary>
     /// <param name="cancellationToken">The cancellation token to cancel the loop.</param>
+    /// <param name="transport">The transport owned by this receive loop.</param>
     private void DtlsReceiveLoop(ClientDatagramTransport transport, CancellationToken cancellationToken) {
         // The transport closes when the server closes the connection, after which receiving returns immediately
         while (!cancellationToken.IsCancellationRequested && DtlsTransport != null && !transport.IsClosed) {

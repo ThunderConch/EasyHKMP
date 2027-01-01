@@ -13,17 +13,20 @@ namespace EasyHKMP.HybridCoop.BossInstance
         private float _remainingSeconds;
         private float _timeoutSeconds;
         private float _shownAt;
+        private Core.CoopInput.SummonAcceptGate _acceptGate;
         private Action _onAccept;
         private Action _onDecline;
 
         internal bool IsVisible => _visible;
 
+        /// <summary>Displays an incoming invitation and invokes the decline callback when its unscaled countdown expires.</summary>
         public void ShowRequest(string bossSceneName, float timeoutSeconds, Action onAccept, Action onDecline)
         {
             _bossSceneName = RegionName(bossSceneName);
             _remainingSeconds = timeoutSeconds;
             _timeoutSeconds = Mathf.Max(1f, timeoutSeconds);
             _shownAt = Time.unscaledTime;
+            _acceptGate = default;
             _onAccept = onAccept;
             _onDecline = onDecline;
             _visible = true;
@@ -54,6 +57,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
             };
         }
 
+        /// <summary>Dismisses the invitation and releases both callbacks without sending a response.</summary>
         public void Hide()
         {
             _visible = false;
@@ -77,7 +81,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
             KeyCode acceptKey = cfg != null ? cfg.AcceptKey : KeyCode.Y;
             KeyCode declineKey = cfg != null ? cfg.DeclineKey : KeyCode.N;
 
-            if (Core.CoopInput.AcceptPressed(acceptKey))
+            if (_acceptGate.TryAccept(acceptKey))
             {
                 Core.CoopInput.ConsumeAccept();
                 _visible = false;
@@ -105,7 +109,8 @@ namespace EasyHKMP.HybridCoop.BossInstance
             Hkmp.Ui.CoopHud.DelayedWhisper(
                 Hkmp.Ui.CoopText.Pick($"[{acc} / ↑+Map] Join boss  ·  [{dec} / ↓+Map] Decline",
                     $"[{acc} / ↑+지도] 보스 합류  ·  [{dec} / ↓+지도] 거절"),
-                elapsed, 3.5f);
+                elapsed, Core.CoopInput.SummonAcceptGate.HintDelay);
+            if (Event.current.type == EventType.Repaint) _acceptGate.OnHintPainted(elapsed);
         }
     }
 }

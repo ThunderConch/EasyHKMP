@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TrialRoot Condition="'$(TrialRoot)' == ''">../..</TrialRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(TrialRoot)/HybridCoop/TrialOfRivals/TrialLoadoutSnapshot.cs" />
+    <Compile Include="$(TrialRoot)/HybridCoop/TrialOfRivals/TrialEntry.cs" />
+  </ItemGroup>
+</Project>

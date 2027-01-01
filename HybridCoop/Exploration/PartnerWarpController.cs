@@ -1,3 +1,4 @@
+using UnityCompat = Hkmp.Util.UnityCompat;
 using CoopText = Hkmp.Ui.CoopText;
 using System;
 using System.IO;
@@ -10,11 +11,26 @@ using UnitySceneManager = UnityEngine.SceneManagement.SceneManager;
 
 namespace EasyHKMP.HybridCoop.Exploration
 {
+    /// <summary>Wire tags for the two bench checks, partner tracking and Shade recovery.</summary>
     public enum WarpPacketType : byte
     {
-        SafetyQuery, SafetyResponse, ConfirmQuery, ConfirmResponse, PartnerPosition, PartnerShade, PartnerShadeCleared
+        /// <summary>Asks whether the destination player is still seated before channeling starts.</summary>
+        SafetyQuery,
+        /// <summary>Returns the initial bench check for the matching warp request.</summary>
+        SafetyResponse,
+        /// <summary>Rechecks the same bench session after channeling completes.</summary>
+        ConfirmQuery,
+        /// <summary>Reports whether the destination is still valid for the final warp.</summary>
+        ConfirmResponse,
+        /// <summary>Publishes the hero position, ground state and current bench session.</summary>
+        PartnerPosition,
+        /// <summary>Publishes the current Shade location or indicates that no Shade remains.</summary>
+        PartnerShade,
+        /// <summary>Notifies the owner that their partner defeated the proxy Shade.</summary>
+        PartnerShadeCleared
     }
 
+    /// <summary>Coordinates bench warps, partner position reports and remote Shade recovery.</summary>
     public class PartnerWarpController : MonoBehaviour
     {
         private const float ChannelDuration = 1.2f;
@@ -47,10 +63,11 @@ namespace EasyHKMP.HybridCoop.Exploration
         private ProxyShade _proxyShade;
         private string _pendingShadeClear;
         private uint _pendingShadeClearId;
-        private int _pendingShadeProfileId;
+        private readonly ShadeProfile _publishedProfile = new();
 
         internal bool IsChanneling => _phase is WarpPhase.AwaitingStart or WarpPhase.Channeling or WarpPhase.AwaitingConfirm;
 
+        /// <summary>Binds the warp channel, hero interruption hooks and scene entry handling to this session.</summary>
         public void Initialize(IHybridTransport transport, HybridPacketRouter router, HostConfigSettings config)
         {
             _transport = transport;
@@ -109,15 +126,11 @@ namespace EasyHKMP.HybridCoop.Exploration
                 var game = GameManager.UnsafeInstance;
                 if (game && !game.IsInSceneTransition && game.gameState == GameState.PLAYING && HeroController.SilentInstance)
                 {
-                    int curSlot = game.profileID;
                     string pending = _pendingShadeClear;
                     uint pendingId = _pendingShadeClearId;
-                    int expectedSlot = _pendingShadeProfileId;
                     _pendingShadeClear = null;
                     _pendingShadeClearId = 0;
-                    _pendingShadeProfileId = 0;
-                    // S1: Only apply pending shade recovery if still connected and on the same save slot.
-                    if (_transport.IsConnected && (expectedSlot <= 0 || curSlot == expectedSlot))
+                    if (_transport.IsConnected)
                         RecoverLocalShade(pending, pendingId);
                 }
             }
@@ -141,7 +154,7 @@ namespace EasyHKMP.HybridCoop.Exploration
             {
                 if (_proxyShade)
                 {
-                    Destroy(_proxyShade.gameObject);
+                    _proxyShade.Retire();
                     _proxyShade = null;
                 }
                 return;
@@ -149,7 +162,7 @@ namespace EasyHKMP.HybridCoop.Exploration
 
             if (_proxyShade && (_proxyShade.ShadeScene != currentScene || _proxyShade.ShadeId != map.PartnerShadeId))
             {
-                Destroy(_proxyShade.gameObject);
+                _proxyShade.Retire();
                 _proxyShade = null;
             }
 
@@ -161,8 +174,12 @@ namespace EasyHKMP.HybridCoop.Exploration
 
         private void OnPartnerShadeDefeated(string scene, uint shadeId)
         {
+            // A replacement can already be on the map before this frame's proxy sync.
+            var map = HybridCoopManager.Instance?.MapPins;
+            if (map == null || !ReviveEncounterRules.MatchesProxy(scene, shadeId,
+                map.PartnerShadeScene, map.PartnerShadeId)) return;
             _proxyShade = null;
-            HybridCoopManager.Instance?.MapPins?.ClearPartnerShade();
+            map.ClearPartnerShade();
             if (_transport.IsConnected && !string.IsNullOrEmpty(scene))
             {
                 Send(WarpPacketType.PartnerShadeCleared, writer =>
@@ -175,7 +192,10 @@ namespace EasyHKMP.HybridCoop.Exploration
 
         private void RecoverLocalShade(string clearedScene, uint clearedShadeId)
         {
-            if (string.IsNullOrEmpty(clearedScene)) return;
+            // Validate the last published episode BEFORE writing the deferred slot.
+            // A delayed clear must never evict a newer one during a scene transition.
+            if (!ReviveEncounterRules.MatchesProxy(clearedScene, clearedShadeId,
+                _shadeTracker.ActiveScene, _shadeTracker.CurrentShadeId)) return;
             var game = GameManager.UnsafeInstance;
             var data = PlayerData.instance;
             var hero = HeroController.SilentInstance;
@@ -183,10 +203,10 @@ namespace EasyHKMP.HybridCoop.Exploration
             {
                 _pendingShadeClear = clearedScene;
                 _pendingShadeClearId = clearedShadeId;
-                _pendingShadeProfileId = game ? game.profileID : 0;
                 return;
             }
-            if (data == null || string.IsNullOrEmpty(data.shadeScene) || data.shadeScene == "None" ||
+            if (!_publishedProfile.Matches(game.profileID, data) ||
+                string.IsNullOrEmpty(data.shadeScene) || data.shadeScene == "None" ||
                 data.shadeScene != clearedScene)
                 return;
             _shadeTracker.Observe(data.shadeScene, data.shadePositionX, data.shadePositionY);
@@ -385,7 +405,7 @@ namespace EasyHKMP.HybridCoop.Exploration
                 _bench = null;
                 if (Time.unscaledTime < _nextSearch) return;
                 _nextSearch = Time.unscaledTime + 0.25f;
-                foreach (var candidate in FindObjectsOfType<PlayMakerFSM>())
+                foreach (var candidate in UnityCompat.FindAll<PlayMakerFSM>())
                     if (Matches(candidate)) { _bench = candidate; break; }
             }
             if (!_bench || _bench.ActiveStateName is "Get Off" or "Get Up" or "Get Right" or "Get Left" or "Regain Control")
@@ -457,6 +477,14 @@ namespace EasyHKMP.HybridCoop.Exploration
             var data = PlayerData.instance;
             if (data == null)
                 return;
+            if (!_publishedProfile.Matches(game.profileID, data))
+            {
+                _publishedProfile.Bind(game.profileID, data);
+                _shadeTracker.Clear();
+                _lastShadeScene = null;
+                _pendingShadeClear = null;
+                _pendingShadeClearId = 0;
+            }
             string shadeScene = string.IsNullOrEmpty(data.shadeScene) || data.shadeScene == "None" ? "" : data.shadeScene;
             var shade = shadeScene.Length > 0 ? new Vector2(data.shadePositionX, data.shadePositionY) : Vector2.zero;
             uint shadeId = _shadeTracker.Observe(shadeScene, shade.x, shade.y);
@@ -720,12 +748,12 @@ namespace EasyHKMP.HybridCoop.Exploration
                 Cancel(null);
             if (_proxyShade)
             {
-                Destroy(_proxyShade.gameObject);
+                _proxyShade.Retire();
                 _proxyShade = null;
             }
             _pendingShadeClear = null;
             _pendingShadeClearId = 0;
-            _pendingShadeProfileId = 0;
+            _publishedProfile.Bind(0, null);
             _shadeTracker.Clear();
             _remoteKey = null;
             _lastShadeScene = null;

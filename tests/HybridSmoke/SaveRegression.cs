@@ -26,10 +26,10 @@ internal static class SaveRegression {
                 if (ok) throw new InvalidOperationException("Locked metadata cannot be saved.");
                 failures++;
             }
-            string Read() => File.ReadAllText(path);
+            string Read() => CoopSlotMetadataStore.ReadOptionalText(path);
+            check(CoopSlotMetadataStore.ReadOptionalText(path + ".absent") == null,
+                "N17: an absent metadata file is different from a locked file");
             using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None)) {
-                check(!CoopSlotMetadataStore.TryReadText(path, out string lockedText, attempts: 2, waitMs: 1) && lockedText == null,
-                    "P2-8: TryReadText reports a locked co-op file as unreadable rather than missing");
                 check(!CoopSlotMetadataStore.TryCaptureForSave(Read, Complete, _ => errors++, out string rejected)
                         && rejected == null && failures == 1 && errors == 1,
                     "N17: exclusive read lock blocks native save and signals failure exactly once");
@@ -37,10 +37,6 @@ internal static class SaveRegression {
                         && failures == 1 && errors == 2,
                     "N17: locked bench-only snapshot fails without throwing or overwriting metadata");
             }
-            check(CoopSlotMetadataStore.TryReadText(path, out string readable, attempts: 2, waitMs: 1) && readable == original,
-                "P2-8: TryReadText succeeds once the transient lock clears");
-            check(CoopSlotMetadataStore.TryReadText(path + ".absent", out string missing, attempts: 2, waitMs: 1) && missing == null,
-                "P2-8: TryReadText returns (true, null) when a slot genuinely has no co-op metadata yet");
             check(CoopSlotMetadataStore.TryCaptureForSave(Read, Complete, _ => errors++, out string snapshot)
                     && snapshot == original && failures == 1 && errors == 2,
                 "N17: unlocked retry hands the original data and callback to the native save");
@@ -51,6 +47,105 @@ internal static class SaveRegression {
             foreach (var file in folder.GetFiles()) file.Delete();
             folder.Delete();
         }
+
+        var operation = new CoopSlotOperation();
+        object player = new object();
+        bool started = operation.TryBegin(out var first);
+        check(started && !operation.TryBegin(out _) && operation.Busy,
+            "N23: overlapping native save or clear cannot enter the active slot");
+        check(operation.Finish(first) && operation.TryBegin(out var next) && !operation.Finish(first) &&
+              operation.Busy && operation.Finish(next) && !operation.Busy,
+            "N23: a duplicate callback cannot release the next operation");
+        check(CoopSlotOperation.CanCommit(1, 1, 17, 17, player, player) &&
+              !CoopSlotOperation.CanCommit(1, 1, 17, 17, player, new object()) &&
+              !CoopSlotOperation.CanCommit(1, 2, 17, 17, player, player) &&
+              !CoopSlotOperation.CanCommit(1, 1, 17, 18, player, player),
+            "N23: stale callback cannot publish into another slot, profile instance or epoch");
+
+        static bool Rejected(Action action) {
+            try { action(); return false; }
+            catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) {
+                return true;
+            }
+        }
+        static void Validate(int slot, params string[] players) =>
+            CoopSaveJournal.CheckProfile(1, slot, players, p => p);
+        Validate(1, "local", "partner");
+        check(Rejected(() => Validate(0)) && Rejected(() => Validate(2, "local")) &&
+              Rejected(() => Validate(1, "local", null)) && Rejected(() => Validate(1, "local", "local")),
+            "N24: a missing or foreign slot, null player and duplicate owner cannot be applied");
+
+        var fixture = Directory.CreateTempSubdirectory("EasyHKMP-journal-");
+        try {
+            string json = Path.Combine(fixture.FullName, "hybrid_coop_slot1.json");
+            string datPath = Path.Combine(fixture.FullName, "user1.dat");
+            string pending = json + ".pending";
+            const string old = "prior JSON", draft = "save started", final = "save with late bench";
+            File.WriteAllText(json, old);
+            File.WriteAllText(datPath, "DAT 1");
+            void Recover() => CoopSaveJournal.Recover(json, datPath, text => {
+                if (text != final) throw new InvalidDataException("Unexpected payload.");
+            });
+            using (File.Open(json, FileMode.Open, FileAccess.Read, FileShare.Read)) {
+                check(Rejected(() => CoopSaveJournal.Begin(json, datPath, draft)) && !File.Exists(pending),
+                    "N25: a shared read lock blocks the DAT save before staging");
+            }
+            var tx = CoopSaveJournal.Begin(json, datPath, draft);
+            check(Rejected(() => CoopSaveJournal.Begin(json, datPath, "another draft")) &&
+                  File.ReadAllText(json) == old, "N25: an existing journal is never overwritten by another save");
+            tx.Cancel(false);
+            check(!File.Exists(pending) && File.ReadAllText(json) == old,
+                "N25: native save failure does not commit any captured progress");
+
+            tx = CoopSaveJournal.Begin(json, datPath, draft);
+            File.WriteAllText(datPath, "DAT 2");
+            using (File.Open(json, FileMode.Open, FileAccess.Read, FileShare.None)) {
+                check(Rejected(() => tx.Commit(final)) && File.Exists(pending),
+                    "N25: a post-DAT metadata lock leaves the confirmed snapshot recoverable");
+            }
+            string record = File.ReadAllText(pending);
+            File.WriteAllText(pending, record + "x");
+            check(Rejected(Recover) && File.ReadAllText(json) == old,
+                "N25: a damaged journal cannot overwrite a prior profile");
+            File.WriteAllText(pending, record);
+            File.WriteAllText(datPath, "DAT 3");
+            check(Rejected(Recover) && File.ReadAllText(json) == old && File.ReadAllText(pending) == record,
+                "N25: recovery cannot attach to a different DAT generation");
+            File.WriteAllText(datPath, "DAT 2");
+            File.WriteAllText(json, "external edit");
+            check(Rejected(Recover) && File.ReadAllText(json) == "external edit" && File.Exists(pending),
+                "N25: external metadata changes preserve both versions");
+            File.WriteAllText(json, old);
+            check(Rejected(() => CoopSaveJournal.Recover(json, datPath, _ => throw new InvalidDataException())) &&
+                  File.ReadAllText(json) == old && File.Exists(pending),
+                "N25: recovery validates the snapshot before replacing the old JSON");
+            Recover();
+            check(!File.Exists(pending) && File.ReadAllText(json) == final,
+                "N25: unlocked retry replays the exact confirmed generation including late benches");
+            File.WriteAllText(pending, record);
+            Recover();
+            check(!File.Exists(pending) && File.ReadAllText(json) == final,
+                "N25: replay after the final rename is idempotent");
+
+            tx = CoopSaveJournal.Begin(json, datPath, draft);
+            File.WriteAllText(datPath, "DAT 4");
+            check(Rejected(Recover) && File.Exists(pending) && File.ReadAllText(json) == final,
+                "N25: a write interrupted before the success callback is never guessed to be complete");
+            tx.Cancel(true);
+            check(!File.Exists(pending) && fixture.GetFiles("*.stale.*").Length == 1 &&
+                  File.ReadAllText(json) == final, "N25: stale callbacks preserve drafts outside the active path");
+            File.Delete(json);
+            File.Delete(datPath);
+            tx = CoopSaveJournal.Begin(json, datPath, draft);
+            File.WriteAllText(datPath, "DAT 5");
+            tx.Commit(final);
+            check(!File.Exists(pending) && File.ReadAllText(json) == final,
+                "N25: first save publishes both the new DAT and co-op metadata");
+        } finally {
+            foreach (var file in fixture.GetFiles()) file.Delete();
+            fixture.Delete();
+        }
+
 
         var shared = new Dictionary<string, int> { ["fireballLevel"] = 1, ["quakeLevel"] = 2 };
         CoopProgressPolicy.MergeDedicatedSpells(shared, key => key == "quakeLevel" ? 1 : 2);
@@ -70,6 +165,34 @@ internal static class SaveRegression {
                     && history.Contains(entry.Key),
                 "N19: retain shared history without a local regrant for " + entry.Key);
         }
+        var recovered = new HashSet<string>();
+        var dat = new HashSet<string> {
+            "hasDash", "hasDoubleJump", "gotCharm_2", "gaveSlykey", "gaveFragileHeart", "gotCharm_40",
+            "gotQueenFragment", "gotKingFragment", "gotCharm_36", "equippedCharm_2", "simpleKeys", "geo"
+        };
+        var known = dat.Concat(new[] { "hasSlykey", "gotCharm_23", "hasWalljump" });
+        CoopProgressPolicy.MergeDedicatedAcquisitions(recovered, shared, known, given, dat.Contains, 4, true, 3);
+        check(recovered.SetEquals(new[] { "hasDash", "hasDoubleJump", "gotCharm_2", "hasSlykey",
+              "gotCharm_23", "gotQueenFragment", "gotKingFragment" }) && shared["royalCharmState"] == 4,
+            "N20: a newer DAT recovers permanent abilities, donated items and fragments only");
+        CoopProgressPolicy.MergeDedicatedAcquisitions(recovered, shared, known, given, dat.Contains, 0, true, 5);
+        check(recovered.Contains("gotCharm_40") && shared["royalCharmState"] == 4,
+            "N20: preserve Carefree Melody after banishment and never downgrade Void Heart");
+
+        var book = new ShopReservationBook();
+        const string item = "slyNotch1";
+        check(book.TryReserve(item, 0, 1, 0f, out _) && book.TryReserve(item, 0, 1, 1f, out _),
+            "N21: player zero may repeat the same reservation");
+        check(!book.TryReserve(item, 1, 1, 7.99f, out var early) && early.Request == 0 &&
+              !book.TryReserve(item, 1, 1, 8.1f, out var query) && query.Owner == 0 && query.Request == 1,
+            "N21: expired guest confirmation triggers a query, never a second charge");
+        check(!book.Release(item, 1, 1) && !book.Release(item, 0, 2) && book.Release(item, 0, 1) &&
+              !book.Release(item, 0, 1), "N21: late decision resolves only the original reservation once");
+        check(book.TryReserve(item, 1, 2, 9f, out _) && !book.Release(item, 0, 1),
+            "N21: prior cancellation cannot release a retry");
+        book.Clear();
+        check(book.TryReserve(item, 0, 3, 10f, out _), "N21: disconnect releases pending reservations");
+
         var partner = new HashSet<string>();
         check(history.All(key => CoopProgressPolicy.RecordAcquisition(partner, key, given, _ => false))
                 && partner.SetEquals(history), "N19: a partner who did not give items away still receives all four");

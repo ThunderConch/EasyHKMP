@@ -1,4 +1,3 @@
-using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -10,9 +9,15 @@ namespace EasyHKMP.HybridCoop.TrialOfRivals;
 // the player's real save state on exit—restoring health/soul AFTER CharmUpdate() because
 // CharmUpdate() internally invokes MaxHealth().
 internal sealed class TrialLoadoutSnapshot {
-    private static int _reconcileGen;
+    private PlayerData _blueTarget;
+    private int _blueSlot;
+    private int _blueHealth;
+    private float _blueAt;
     private bool _captured;
+    private bool _restoring;
+    private float _retryAfter;
     private int _capturedProfileId;
+    private PlayerData _capturedData;
     private int _maxHealth;
     private int _maxHealthBase;
     private int _health;
@@ -39,21 +44,20 @@ internal sealed class TrialLoadoutSnapshot {
     private bool _hasNailArt, _hasCyclone, _hasDashSlash, _hasUpwardSlash;
     private bool _hasDreamNail, _overcharmed;
     private readonly bool[] _gotCharms = new bool[41];
+    private readonly bool[] _equippedFlags = new bool[41];
     private List<int> _equippedCharms;
 
     internal bool IsActive => _captured;
+    internal bool SaveLocked => _captured || _blueTarget != null;
     internal bool NeedsDeferredRestore { get; private set; }
 
     internal void ApplyStandardizedLoadout() {
         var data = PlayerData.instance;
         var hero = HeroController.SilentInstance;
-        if (data == null || !hero || _captured) return;
-
-        _captured = true;
-        _reconcileGen++;
-        _capturedProfileId = GameManager.UnsafeInstance ? GameManager.UnsafeInstance.profileID : 0;
-        NeedsDeferredRestore = false;
-        Core.HybridCoopManager.Instance?.SaveManager?.BumpTrialSaveEpoch();
+        var gm = GameManager.UnsafeInstance;
+        if (data == null || !hero || !gm || gm.profileID <= 0 || SaveLocked)
+            throw new System.InvalidOperationException("Trial requires a loaded profile and an idle snapshot.");
+        int slot = gm.profileID;
         _maxHealth = data.maxHealth;
         _maxHealthBase = data.maxHealthBase;
         _health = data.health;
@@ -94,9 +98,16 @@ internal sealed class TrialLoadoutSnapshot {
 
         for (int i = 1; i <= 40; i++) {
             _gotCharms[i] = data.GetBoolInternal($"gotCharm_{i}");
+            _equippedFlags[i] = data.GetBoolInternal($"equippedCharm_{i}");
         }
         _equippedCharms = data.equippedCharms != null ? new List<int>(data.equippedCharms) : new List<int>();
 
+        // Until the last read succeeds, no valid rollback image exists.
+        Core.HybridCoopManager.Instance?.SaveManager?.BumpTrialSaveEpoch();
+        _capturedData = data;
+        _capturedProfileId = slot;
+        _captured = true;
+        NeedsDeferredRestore = false;
         try {
             // Apply standardized Trial of Rivals loadout without triggering ModHooks.SetPlayerBoolHook.
             data.maxHealthBase = 9;
@@ -153,8 +164,8 @@ internal sealed class TrialLoadoutSnapshot {
             EventRegister.SendEvent("UPDATE BLUE HEALTH");
             PlayMakerFSM.BroadcastEvent("UPDATE NAIL DAMAGE");
         } catch (System.Exception ex) {
-            Modding.Logger.LogError($"[TrialOfRivals] Failed applying standardized loadout; rolling back: {ex}");
             Restore();
+            Modding.Logger.LogError($"[TrialOfRivals] Failed applying standardized loadout; rolled back or queued retry: {ex}");
             throw;
         }
     }
@@ -170,21 +181,44 @@ internal sealed class TrialLoadoutSnapshot {
         }
     }
 
+    private void ForgetCapture() {
+        _captured = false;
+        _retryAfter = 0f;
+        NeedsDeferredRestore = false;
+        _capturedProfileId = 0;
+        _capturedData = null;
+    }
+
+    // The game may reuse the same PlayerData object when loading a different save.
+    internal void OnProfileLoaded(int _) {
+        _blueTarget = null;
+        ForgetCapture();
+    }
+
     internal void Restore() {
-        if (!_captured) return;
+        if (!_captured || _restoring || Time.unscaledTime < _retryAfter) return;
+        _restoring = true;
+        NeedsDeferredRestore = true;
+        try {
+            RestoreCaptured();
+        } catch (System.Exception ex) {
+            // Retain the save lock and retry even if the failure was in a setter,
+            // not the usual transient loss of PlayerData during a scene change.
+            _retryAfter = Time.unscaledTime + 0.5f;
+            Modding.Logger.LogWarn($"[TrialOfRivals] Loadout restore deferred: {ex.Message}");
+        } finally {
+            _restoring = false;
+        }
+    }
+
+    private void RestoreCaptured() {
         var data = PlayerData.instance;
         var hero = HeroController.SilentInstance;
-        if (data == null) {
-            // Keep _captured = true and schedule deferred retry until PlayerData is available again.
-            NeedsDeferredRestore = true;
-            return;
-        }
-        // Verify we are restoring onto the exact same save slot that was captured; never overwrite a different slot.
         int currentProfile = GameManager.UnsafeInstance ? GameManager.UnsafeInstance.profileID : 0;
-        if (_capturedProfileId > 0 && currentProfile > 0 && currentProfile != _capturedProfileId) {
-            _captured = false;
-            NeedsDeferredRestore = false;
-            _capturedProfileId = 0;
+        var target = TrialProfileIdentity.Check(_capturedData, _capturedProfileId, data, currentProfile);
+        if (target == TrialRestoreTarget.Wait) return;
+        if (target == TrialRestoreTarget.Replaced) {
+            ForgetCapture();
             return;
         }
 
@@ -199,7 +233,7 @@ internal sealed class TrialLoadoutSnapshot {
         data.royalCharmState = _royalCharmState;
         data.charmCost_36 = _charmCost36;
         data.grimmChildLevel = _grimmChildLevel;
-        data.maxMP = _maxMp > 0 ? _maxMp : 99;
+        data.maxMP = _maxMp;
         data.MPReserveMax = _mpReserveMax;
         data.fireballLevel = _fireballLevel;
         data.quakeLevel = _quakeLevel;
@@ -225,21 +259,17 @@ internal sealed class TrialLoadoutSnapshot {
 
         for (int i = 1; i <= 40; i++) {
             data.SetBoolInternal($"gotCharm_{i}", _gotCharms[i]);
-            data.SetBoolInternal($"equippedCharm_{i}", false);
+            data.SetBoolInternal($"equippedCharm_{i}", _equippedFlags[i]);
         }
-        data.equippedCharms?.Clear();
-        if (_equippedCharms != null) {
-            foreach (int id in _equippedCharms) {
-                data.equippedCharms?.Add(id);
-                data.SetBoolInternal($"equippedCharm_{id}", true);
-            }
-        }
+        data.equippedCharms ??= new List<int>();
+        data.equippedCharms.Clear();
+        data.equippedCharms.AddRange(_equippedCharms);
         data.CalculateNotchesUsed();
         data.charmSlotsFilled = _charmSlotsFilled;
 
         int targetHp = Mathf.Clamp(_health, 1, Mathf.Max(1, _maxHealth));
         int targetBlue = Mathf.Max(0, _healthBlue);
-        int targetMp = Mathf.Clamp(_mpCharge, 0, 99);
+        int targetMp = Mathf.Clamp(_mpCharge, 0, Mathf.Max(0, _maxMp));
         int targetRes = Mathf.Clamp(_mpReserve, 0, Mathf.Max(0, _mpReserveMax));
 
         data.health = targetHp;
@@ -247,25 +277,40 @@ internal sealed class TrialLoadoutSnapshot {
         data.MPCharge = targetMp;
         data.MPReserve = targetRes;
 
-        // Core PlayerData restoration is now guaranteed complete -> safe to release save lock.
-        int restoredProfileId = _capturedProfileId;
-        _captured = false;
-        NeedsDeferredRestore = false;
-        _capturedProfileId = 0;
-
-        if (hero) {
-            // CharmUpdate() calls MaxHealth() internally, so sync exact health/blue/soul HUD AFTER it.
-            hero.CharmUpdate();
-            RefreshMaskSlots();
-            PlayMakerFSM.BroadcastEvent("CHARM EQUIP CHECK");
-            PlayMakerFSM.BroadcastEvent("UPDATE NAIL DAMAGE");
-            SyncHudVitals(hero, data, targetHp, targetBlue, targetMp, targetRes, restoredProfileId);
+        // CharmUpdate and HUD events can mutate the same fields as a real heal.
+        // Keep saving blocked while they run, including during nested callbacks.
+        bool pendingBlue = false;
+        try {
+            if (hero) {
+                hero.CharmUpdate();
+                RefreshMaskSlots();
+                PlayMakerFSM.BroadcastEvent("CHARM EQUIP CHECK");
+                PlayMakerFSM.BroadcastEvent("UPDATE NAIL DAMAGE");
+                pendingBlue = SyncHudVitals(hero, data, targetHp, targetBlue, targetMp, targetRes);
+            }
+        } catch (System.Exception ex) {
+            Modding.Logger.LogWarn($"[TrialOfRivals] HUD refresh failed after core restore: {ex.Message}");
+        } finally {
+            if (_captured && ReferenceEquals(_capturedData, data)) {
+                data.health = targetHp;
+                if (pendingBlue) {
+                    _blueTarget = data;
+                    _blueSlot = _capturedProfileId;
+                    _blueHealth = targetBlue;
+                    _blueAt = Time.unscaledTime + 0.15f;
+                } else {
+                    data.healthBlue = targetBlue;
+                }
+                data.MPCharge = targetMp;
+                data.MPReserve = targetRes;
+                ForgetCapture();
+            }
         }
     }
 
-    internal static void SyncHudVitals(HeroController hero, PlayerData data, int targetHp, int targetBlue, int targetMp, int targetRes, int expectedProfileId = 0) {
-        if (!hero || data == null) return;
-        int gen = ++_reconcileGen;
+    private static bool SyncHudVitals(HeroController hero, PlayerData data, int targetHp, int targetBlue, int targetMp, int targetRes) {
+        if (!hero || data == null) return false;
+        bool pendingBlue = false;
 
         if (data.equippedCharm_27) {
             // Joni's Blessing: PlayerData.UpdateBlueHealth() (just run by CharmUpdate()) left data.healthBlue
@@ -280,10 +325,7 @@ internal sealed class TrialLoadoutSnapshot {
             }
             data.health = targetHp;
             EventRegister.SendEvent("UPDATE BLUE HEALTH");
-            if (Hkmp.Util.MonoBehaviourUtil.Instance) {
-                Hkmp.Util.MonoBehaviourUtil.Instance.StartCoroutine(
-                    ReconcileJoniBlueHealthRoutine(gen, expectedProfileId, data, targetBlue));
-            }
+            pendingBlue = true;
         } else {
             // Non-Joni: TakeHealth consumes blue masks first; clear them so TakeHealth(1) trims exact white masks,
             // then rebuild exact saved Lifeblood masks via UPDATE BLUE HEALTH.
@@ -305,43 +347,43 @@ internal sealed class TrialLoadoutSnapshot {
         } catch {
             // Optional HUD FSM refresh.
         }
+        return pendingBlue;
     }
 
-    private static IEnumerator ReconcileJoniBlueHealthRoutine(int gen, int expectedProfileId, PlayerData expectedData, int targetBlue) {
-        // Wait 0.15s for PlayMaker's UPDATE BLUE HEALTH to settle (before ReturnToOriginRoutine's 0.25s EntryDelay).
-        yield return new WaitForSecondsRealtime(0.15f);
-
-        // If a scene transition is already underway, wait briefly until the destination scene settles.
-        float waited = 0f;
-        bool settled = false;
-        while (waited < 10f) {
-            if (gen != _reconcileGen) yield break;
-            var gm = GameManager.UnsafeInstance;
-            if (gm && gm.gameState == GlobalEnums.GameState.MAIN_MENU) yield break;
-            var h = HeroController.SilentInstance;
-            if (gm && h && !gm.IsInSceneTransition && !h.cState.transitioning &&
-                gm.gameState == GlobalEnums.GameState.PLAYING) {
-                settled = true;
-                break;
-            }
-            waited += Time.unscaledDeltaTime;
-            yield return null;
-        }
-        if (!settled || gen != _reconcileGen) yield break;
-
+    // Keep saves and re-entry gated across PlayMaker's deferred Joni refresh.
+    // A scene-loading timeout can restore data without touching an unstable HUD.
+    internal void ReconcileBlue(float now, bool shuttingDown = false) {
+        if (_blueTarget == null || (!shuttingDown && now < _blueAt)) return;
+        var gm = GameManager.UnsafeInstance;
         var data = PlayerData.instance;
         var hero = HeroController.SilentInstance;
-        if (data == null || !ReferenceEquals(data, expectedData) || !hero || !data.equippedCharm_27) yield break;
-        if (Core.HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive == true) yield break;
-        int currentProfile = GameManager.UnsafeInstance ? GameManager.UnsafeInstance.profileID : 0;
-        if (expectedProfileId > 0 && currentProfile > 0 && currentProfile != expectedProfileId) yield break;
-
-        int diff = targetBlue - Mathf.Max(0, data.healthBlue);
-        if (diff < 0) {
-            for (int i = 0; i < -diff; i++) hero.TakeHealth(1);
-            try { Modding.ReflectionHelper.SetField(hero, "joniBeam", false); } catch { }
-        } else if (diff > 0) {
-            for (int i = 0; i < diff; i++) EventRegister.SendEvent("ADD BLUE HEALTH");
+        var target = TrialProfileIdentity.Check(_blueTarget, _blueSlot, data, gm ? gm.profileID : 0);
+        if (target == TrialRestoreTarget.Replaced || (gm && gm.gameState == GlobalEnums.GameState.MAIN_MENU)) {
+            _blueTarget = null;
+            return;
+        }
+        if (target == TrialRestoreTarget.Wait) return;
+        bool settled = !shuttingDown && hero && !gm.IsInSceneTransition && !hero.cState.transitioning &&
+            gm.gameState == GlobalEnums.GameState.PLAYING;
+        if (!settled && !shuttingDown && now < _blueAt + 10f) return;
+        if (!data.equippedCharm_27) {
+            _blueTarget = null;
+            return;
+        }
+        try {
+            if (!settled) return;
+            int diff = _blueHealth - Mathf.Max(0, data.healthBlue);
+            if (diff < 0) {
+                for (int i = 0; i < -diff; i++) hero.TakeHealth(1);
+                try { Modding.ReflectionHelper.SetField(hero, "joniBeam", false); } catch { }
+            } else if (diff > 0) {
+                for (int i = 0; i < diff; i++) EventRegister.SendEvent("ADD BLUE HEALTH");
+            }
+        } catch (System.Exception ex) {
+            Modding.Logger.LogWarn($"[TrialOfRivals] Blue mask HUD refresh failed: {ex.Message}");
+        } finally {
+            if (ReferenceEquals(data, _blueTarget)) data.healthBlue = _blueHealth;
+            _blueTarget = null;
         }
     }
 }

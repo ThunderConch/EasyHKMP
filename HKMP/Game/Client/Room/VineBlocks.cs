@@ -1,4 +1,5 @@
 // Part of Easy HKMP (2026-12), licensed under LGPL-2.1 like HKMP. See FORK_CHANGES.md.
+using UnityCompat = Hkmp.Util.UnityCompat;
 using System.Collections.Generic;
 using System.Linq;
 using Modding;
@@ -92,7 +93,7 @@ internal class VineBlocks {
             return;
         }
 
-        _blocks ??= Object.FindObjectsOfType<VinePlatform>(true).Select(platform => new Block {
+        _blocks ??= UnityCompat.FindAll<VinePlatform>(true).Select(platform => new Block {
             Platform = platform,
             Body = platform.GetComponent<Rigidbody2D>(),
             Colliders = platform.GetComponentsInChildren<Collider2D>(true)
@@ -116,7 +117,7 @@ internal class VineBlocks {
     }
 
     private static void Update(Block block, HeroController hero, Collider2D heroCollider) {
-        var isFalling = block.Body && !block.Body.isKinematic;
+        var isFalling = block.Body && !UnityCompat.IsKinematic(block.Body);
         if (!isFalling && !ReflectionHelper.GetField<VinePlatform, bool>(block.Platform, "activated")) {
             return;
         }
@@ -149,7 +150,7 @@ internal class VineBlocks {
             var body = hero.GetComponent<Rigidbody2D>();
             var position = body.position + place - (Vector2) heroCollider.bounds.center;
             hero.transform.position = new Vector3(position.x, position.y, hero.transform.position.z);
-            body.velocity = Vector2.zero;
+            UnityCompat.SetVelocity(body, Vector2.zero);
             Physics2D.SyncTransforms();
             isInside = false;
         }

@@ -24,6 +24,8 @@ internal static class EntryRegression {
                 });
                 g.Tick(1f); // Host can send Start before its own Ready.
                 h.TryStartGame();
+                hostEntry.Arrive(2f);
+                guestEntry.Arrive(2f);
                 check(!h.IsOpen && !g.IsOpen && h.PartnerWantsTrial == guestTrial &&
                     g.PartnerWantsTrial == hostTrial && hostEntry.ShouldOffer(2f) == hostTrial &&
                     guestEntry.ShouldOffer(2f) == (guestTrial && !hostTrial),
@@ -41,6 +43,7 @@ internal static class EntryRegression {
 
         var entry = new TrialEntry();
         entry.BeginLobbyLaunch(false, true, 0f);
+        entry.Arrive(0f);
         check(entry.ExpireLaunch(15f) && !entry.Pending(15f) && !entry.ExpireLaunch(16f),
             "TE-12: even if no offer arrives, pending launch expires exactly once");
         entry.Open(7, true, true, 1f);
@@ -68,5 +71,82 @@ internal static class EntryRegression {
         entry.Open(20, false, false, 11f);
         check(!entry.TakeOutgoing(20, 26f) && !entry.Pending(26f),
             "TE-02: an outgoing offer expires at the exact deadline, even before the next Update");
+
+        CheckLoading(check);
+    }
+
+    // R6-01: The lobby starts both games before their saves load. A new profile also plays the opening first.
+    private static void CheckLoading(Action<bool, string> check) {
+        foreach (float load in new[] { 4f, 40f, 180f }) {
+            foreach (bool hostFirst in new[] { true, false }) {
+                var host = new TrialEntry();
+                var guest = new TrialEntry();
+                host.BeginLobbyLaunch(true, true, 0f);
+                guest.BeginLobbyLaunch(false, true, 0f);
+                float hostAt = hostFirst ? 3f : load, guestAt = hostFirst ? load : load - 2f;
+                if (!hostFirst) guest.Arrive(guestAt);
+                check(!host.ExpireLaunch(hostAt) && !guest.ExpireLaunch(hostAt),
+                    $"R6-01: loading does not use up the entry time (load={load}, host first={hostFirst})");
+                host.Arrive(hostAt);
+                bool offered = host.ShouldOffer(hostAt);
+                host.Open(21, false, true, hostAt);
+                guest.Open(21, true, true, hostAt + 0.1f);
+                check(offered && !guest.ExpireLaunch(guestAt) && guest.Pending(Math.Max(hostAt, guestAt)),
+                    $"R6-01: the offer waits for a player who is still loading (load={load}, host first={hostFirst})");
+                float now = Math.Max(hostAt, guestAt) + 0.2f;
+                guest.Arrive(now);
+                check(guest.ShouldAutoAccept(now) && guest.BeginAcceptance(now) &&
+                      guest.EnteringFromLobby(now + 0.05f) && !guest.OwesDecline &&
+                      host.TakeOutgoing(21, now + 0.1f) && guest.TakeConfirmation(21, now + 0.2f) &&
+                      !guest.EnteringFromLobby(now + 0.2f),
+                    $"R6-01/TE-16: both lobby choices still complete two-phase entry on arrival (load={load}, host first={hostFirst})");
+            }
+        }
+
+        var waiting = new TrialEntry();
+        waiting.BeginLobbyLaunch(false, true, 0f);
+        waiting.Arrive(20f);
+        waiting.Arrive(30f);
+        check(waiting.WaitingForHost && waiting.EnteringFromLobby(34.9f) && waiting.ExpireLaunch(35f) &&
+              !waiting.WaitingForHost && !waiting.Pending(35f),
+            "R6-01: the entry time starts once on arrival and is never extended");
+        check(waiting.EnteringFromLobby(89f),
+            "R6-01: the King's Pass shell stays away until the late host has asked");
+        waiting.Open(22, true, true, 90f);
+        waiting.Arrive(90f);
+        check(waiting.EnteringFromLobby(104.9f) && !waiting.EnteringFromLobby(105f),
+            "R6-01: the King's Pass shell can appear once that invite has ended");
+        check(!waiting.ShouldAutoAccept(91f) && waiting.Pending(104.9f) && !waiting.Pending(105f) &&
+              waiting.OwesDecline,
+            "R6-01: a host who loads much longer needs a fresh yes, and an unanswered offer is declined");
+
+        waiting.Clear();
+        waiting.BeginLobbyLaunch(false, true, 200f);
+        waiting.Arrive(200f);
+        waiting.ExpireLaunch(215f);
+        bool held = waiting.EnteringFromLobby(216f);
+        waiting.Clear();
+        check(held && !waiting.EnteringFromLobby(216f), "R6-01: a partner who leaves no longer holds back the shell");
+
+        var absent = new TrialEntry();
+        absent.BeginLobbyLaunch(true, true, 0f);
+        check(absent.ShouldOffer(299f) && !absent.ShouldOffer(300f) && absent.ExpireLaunch(300f) &&
+              !absent.EnteringFromLobby(300f),
+            "R6-01: a game that never finishes loading still gives up");
+        absent.Open(23, false, true, 10f);
+        check(absent.EnteringFromLobby(309f) && !absent.Pending(310f) && !absent.OwesDecline,
+            "R6-01: an unanswered lobby offer ends even if no decline arrives");
+
+        var manual = new TrialEntry();
+        manual.Open(24, true, false, 0f);
+        manual.Arrive(5f);
+        check(manual.Pending(14.9f) && !manual.Pending(15f) && !manual.OwesDecline && !manual.EnteringFromLobby(1f),
+            "R6-01: an invite from the signpost keeps its own 15 seconds");
+
+        check(manual.AnswersInvite(fromLobby: false, 1f) && !manual.AnswersInvite(fromLobby: true, 1f) &&
+              !manual.AnswersInvite(fromLobby: false, 15f),
+            "R6-02: striking the signpost answers a live invite instead of doing nothing");
+        manual.Open(25, false, false, 20f);
+        check(!manual.AnswersInvite(fromLobby: false, 21f), "R6-02: a player cannot answer their own invite");
     }
 }

@@ -205,6 +205,21 @@ dotnet build HKMPServer/HKMPServer.csproj -c Release -p:References=/path/to/Mana
 
 Make sure to build `HKMP/HKMP.csproj` first (passing `-p:References=/path/to/Managed` to both commands). `HKMPServer.csproj` references `HKMP.dll` and `Newtonsoft.Json.dll` as output-directory dependencies (they are NOT embedded into a single-file `HKMPServer.exe`), so deploy the entire `HKMPServer/bin/Release/net472/` folder together.
 
+### Building the first installer package
+
+Run this from the repository root with the .NET 9 SDK and Python 3.9 or newer.
+Replace the quoted path with the complete Hollow Knight 1.5.12620 Managed directory
+containing Modding API v78. An empty checkout does not require a prior client build.
+
+```bash
+python3 installer/package.py "/path/to/Managed"
+```
+
+The packager writes `installer/EasyHKMP.zip` for local verification.
+For an integrated release, use the original name `EasyHKMP.zip`.
+The separate Shade build has a different protocol and uses `EasyHKMP-shade.zip`
+when published. Do not relabel an integrated package as a Shade release.
+
 ### Optional release check in GitHub Actions
 
 Push and pull request checks run on GitHub-hosted Linux runners with mock game files.
