@@ -13,7 +13,7 @@ grep -q 'bash install-linux.sh' "$REPO/installer/install-linux.sh" || { echo "FA
 grep -q 'bash install-mac.sh' "$REPO/installer/install-mac.sh" || { echo "FAIL I-06: install-mac.sh missing ZIP retry command"; exit 1; }
 echo "PASS: I-06 non-TTY retry hints cover both single-file and extracted ZIP"
 
-ROOT=$(mktemp -d)
+ROOT=$(mktemp -d) || exit 1
 cleanup() { rm -rf "$ROOT"; }
 trap cleanup EXIT
 
@@ -155,6 +155,27 @@ run_unix_suite() { # MODE(linux|mac)
     local home_dir="$ROOT/home-$mode"
     mkdir -p "$home_dir"
 
+    # Make terminal availability and Steam discovery deterministic in the fixture only.
+    local guidance="$patched_dir/guidance.sh" single_path=EasyHKMP-Installer.sh
+    [ "$mode" != mac ] || single_path=EasyHKMP-Installer.command
+    sed -e 's@< /dev/tty@< "$HOME/missing-tty"@g' -e '/^main "\$@"/d' "$work_script" > "$guidance"
+    cat >> "$guidance" <<'SH'
+find_manifests() { :; }
+game_folder() { printf '%s' "$1"; }
+action=uninstall
+choose_game first second
+main "$@"
+SH
+    HOME="$home_dir" DISPLAY='' WAYLAND_DISPLAY='' bash "$guidance" --uninstall > "$ROOT/out.log" 2>&1
+    [ "$?" = 1 ] || { echo "FAIL [$mode] I-22 expected discovery to fail"; exit 1; }
+    local retry
+    for retry in "$single_path" "install-$mode.sh"; do
+        grep -Fq "bash $retry --uninstall second" "$ROOT/out.log" &&
+        grep -Fq "bash $retry --uninstall \"/path/to/Hollow Knight\"" "$ROOT/out.log" ||
+            { echo "FAIL [$mode] I-22 retry lost --uninstall"; cat "$ROOT/out.log"; exit 1; }
+    done
+    echo "PASS [$mode]: I-22 both retry paths preserve --uninstall"
+
     # CASE 1: Normal install (with checksums.tsv) + I-12 third-party .vanilla.bak + normal uninstall
     local g1 m1 van_main van_sib tp_sha rc
     g1=$(mk_game normal); m1="$g1/$managed_rel"
@@ -166,6 +187,41 @@ run_unix_suite() { # MODE(linux|mac)
     rc=$?
     [ "$rc" = 0 ] || { echo "FAIL [$mode] normal install rc=$rc"; cat "$ROOT/out.log"; exit 1; }
     [ "$(sha256sum < "$m1/Assembly-CSharp.dll.vanilla.bak" | cut -d ' ' -f 1)" = "$tp_sha" ] || { echo "FAIL [$mode] I-12 third-party bak overwritten!"; exit 1; }
+    # Fail just the existing manifest snapshot on an update, before rollback can be armed.
+    local mf1="$m1/EasyHKMP-install-manifest.tsv" bin="$ROOT/snapshot-fail-$mode" installed_sha
+    installed_sha=$(sha256sum < "$m1/Assembly-CSharp.dll" | cut -d ' ' -f 1)
+    cp "$mf1" "$ROOT/installed-$mode.tsv" || exit 1
+    mkdir -p "$bin"
+    cat > "$bin/cp" <<'SH'
+#!/usr/bin/env bash
+case ${!#} in */manifest.orig) exit 1 ;; esac
+exec "$REAL_CP" "$@"
+SH
+    chmod +x "$bin/cp"
+    REAL_CP=$(type -P cp) HOME="$home_dir" PATH="$bin:$PATH" bash "$work_script" --install "$g1" > "$ROOT/out.log" 2>&1
+    rc=$?
+    [ "$rc" = 1 ] && grep -q 'Could not snapshot existing EasyHKMP install manifest' "$ROOT/out.log" &&
+        cmp -s "$mf1" "$ROOT/installed-$mode.tsv" &&
+        [ "$(sha256sum < "$m1/Assembly-CSharp.dll" | cut -d ' ' -f 1)" = "$installed_sha" ] ||
+        { echo "FAIL [$mode] I-01 initial snapshot failure lost the original"; cat "$ROOT/out.log"; exit 1; }
+    echo "PASS [$mode]: I-01 failed initial snapshot keeps original manifest and DLL"
+
+    # Repair cannot replace the original hash or backup, even on a later rollback.
+    local sib1="$m1/Mono.Cecil.dll" bak1="$m1/EasyHKMP-backups/Mono.Cecil.dll.vanilla.bak"
+    : > "$sib1"
+    mkdir "$mf1.easyhkmp-new" || exit 1
+    HOME="$home_dir" bash "$work_script" --install "$g1" > "$ROOT/out.log" 2>&1
+    rc=$?
+    rmdir "$mf1.easyhkmp-new" || exit 1
+    [ "$rc" = 1 ] && [ -f "$sib1" ] && [ ! -s "$sib1" ] &&
+        cmp -s "$mf1" "$ROOT/installed-$mode.tsv" &&
+        [ "$(sha256sum < "$bak1" | cut -d ' ' -f 1)" = "$van_sib" ] ||
+        { echo "FAIL [$mode] I-13 failed repair damaged restore point"; cat "$ROOT/out.log"; exit 1; }
+    HOME="$home_dir" bash "$work_script" --install "$g1" > "$ROOT/out.log" 2>&1 &&
+        cmp -s "$sib1" "$API_STAGE/Mono.Cecil.dll" &&
+        [ "$(sha256sum < "$bak1" | cut -d ' ' -f 1)" = "$van_sib" ] ||
+        { echo "FAIL [$mode] I-13 repair failed or damaged restore point"; cat "$ROOT/out.log"; exit 1; }
+    echo "PASS [$mode]: I-13 failed and successful repairs keep the original sibling backup"
     HOME="$home_dir" bash "$work_script" --uninstall "$g1" > "$ROOT/out.log" 2>&1
     rc=$?
     [ "$rc" = 0 ] || { echo "FAIL [$mode] normal uninstall rc=$rc"; cat "$ROOT/out.log"; exit 1; }
@@ -203,6 +259,16 @@ run_unix_suite() { # MODE(linux|mac)
     rc=$?
     [ "$rc" != 0 ] || { echo "FAIL [$mode] I-16 trunc-64 returned rc=0!"; exit 1; }
     [ "$(sha256sum < "$m3/Assembly-CSharp.dll" | cut -d ' ' -f 1)" = "$van3" ] || { echo "FAIL [$mode] I-16 trunc-64 modified game DLL!"; exit 1; }
+    # An interrupted ZIP extraction can leave a valid-looking PE header without checksums.tsv.
+    cp "$patched_dir/files/HKMP-1.5.12620/HKMP.dll" "$trunc_dir/files/HKMP-1.5.12620/"
+    head -c 4096 "$patched_dir/files/HKMP-1.5.12620/BouncyCastle.Cryptography.dll" > "$trunc_dir/files/HKMP-1.5.12620/BouncyCastle.Cryptography.dll"
+    HOME="$home_dir" bash "$trunc_dir/install.sh" --install "$g3" > "$ROOT/out.log" 2>&1
+    [ "$?" = 1 ] && grep -Fq 'Missing files/checksums.tsv' "$ROOT/out.log" &&
+        [ ! -e "$m3/EasyHKMP-install-manifest.tsv" ] && [ ! -e "$m3/Mods/HKMP" ] &&
+        [ "$(sha256sum < "$m3/Assembly-CSharp.dll" | cut -d ' ' -f 1)" = "$van3" ] ||
+        { echo "FAIL [$mode] I-16 missing checksums.tsv"; cat "$ROOT/out.log"; exit 1; }
+    cp "$patched_dir/files/HKMP-1.5.12620/BouncyCastle.Cryptography.dll" "$trunc_dir/files/HKMP-1.5.12620/"
+    echo "PASS [$mode]: I-16 missing checksums.tsv rejected before installation"
     # Now valid CLR DLL but tampered vs checksums.tsv
     make_valid_clr_dll "$trunc_dir/files/HKMP-1.5.12620/HKMP.dll" "TAMPERED-CLR-DLL"
     cp "$patched_dir/files/checksums.tsv" "$trunc_dir/files/checksums.tsv"
@@ -217,6 +283,7 @@ run_unix_suite() { # MODE(linux|mac)
     g4=$(mk_game truncsib); m4="$g4/$managed_rel"
     van4_sib=$(sha256sum < "$m4/Mono.Cecil.dll" | cut -d ' ' -f 1)
     HOME="$home_dir" bash "$work_script" --install "$g4" > "$ROOT/out.log" 2>&1 || { echo "FAIL [$mode] case4 install"; exit 1; }
+    printf 'custom-settings' > "$m4/Mods/HKMP/whitelist.json"
     : > "$m4/Mono.Cecil.dll"
     HOME="$home_dir" bash "$work_script" --uninstall "$g4" > "$ROOT/out.log" 2>&1
     rc=$?
@@ -225,6 +292,22 @@ run_unix_suite() { # MODE(linux|mac)
     [ "$(sha256sum < "$m4/EasyHKMP-backups/Mono.Cecil.dll.vanilla.bak" | cut -d ' ' -f 1)" = "$van4_sib" ] || { echo "FAIL [$mode] I-13 backup corrupted!"; exit 1; }
     [ -f "$m4/EasyHKMP-install-manifest.tsv" ] || { echo "FAIL [$mode] I-13 manifest deleted!"; exit 1; }
     echo "PASS [$mode]: I-13 truncated-sibling (0-byte) preserves backup + manifest and exits 2"
+
+    # After the user moves the broken sibling aside, retry must finish without deleting settings.
+    mv "$m4/Mono.Cecil.dll" "$ROOT/broken-$mode.dll" || exit 1
+    local attempt
+    for attempt in 1 2; do
+        HOME="$home_dir" bash "$work_script" --uninstall "$g4" > "$ROOT/out.log" 2>&1 &&
+            [ "$(sha256sum < "$m4/Mono.Cecil.dll" | cut -d ' ' -f 1)" = "$van4_sib" ] &&
+            [ "$(cat "$m4/Mods/HKMP/whitelist.json")" = custom-settings ] &&
+            [ ! -e "$m4/EasyHKMP-install-manifest.tsv" ] ||
+            { echo "FAIL [$mode] I-21 settings-only retry $attempt"; cat "$ROOT/out.log"; exit 1; }
+    done
+    printf 'unowned' > "$m4/Mods/HKMP/Foreign.dll"
+    HOME="$home_dir" bash "$work_script" --uninstall "$g4" > "$ROOT/out.log" 2>&1
+    [ "$?" = 2 ] && [ "$(cat "$m4/Mods/HKMP/Foreign.dll")" = unowned ] ||
+        { echo "FAIL [$mode] I-21 untracked mod must remain with partial status"; exit 1; }
+    echo "PASS [$mode]: I-21 retry finishes with user settings intact; untracked DLL stays partial"
 
     # CASE 5: I-17 adopt-old (1.5.78.11833 .vanilla.bak on 1.5.12620 game) MUST NOT be adopted or restored!
     local g5 m5 old78_sha
@@ -271,6 +354,11 @@ run_unix_suite() { # MODE(linux|mac)
     [ "$(sha256sum < "$m7/Assembly-CSharp.dll" | cut -d ' ' -f 1)" = "$van7" ] || { echo "FAIL [$mode] I-17 adopt-legacy vanilla not restored!"; exit 1; }
     echo "PASS [$mode]: I-17 adopt-legacy same-version restores vanilla cleanly (rc=0)"
 }
+
+if [ -n "${EASYHKMP_TEST_PACKAGE:-}" ]; then
+    source "$SCRIPT_DIR/test_packaged_installer.sh"
+    exit $?
+fi
 
 run_unix_suite linux
 run_unix_suite mac
