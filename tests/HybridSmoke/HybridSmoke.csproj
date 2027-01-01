@@ -18,4 +18,9 @@
   <ItemGroup>
     <Compile Include="../../HybridCoop/TrialOfRivals/TrialEntry.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../../HybridCoop/Revive/RevivePackets.cs" />
+    <Compile Include="../../HybridCoop/Core/CoopSaveJournal.cs" />
+    <Compile Include="../../HybridCoop/TrialOfRivals/TrialEnvelope.cs" />
+  </ItemGroup>
 </Project>

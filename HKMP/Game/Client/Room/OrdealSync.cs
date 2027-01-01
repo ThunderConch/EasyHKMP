@@ -1,4 +1,5 @@
 // Part of Easy HKMP (2026-12), licensed under LGPL-2.1 like HKMP. See FORK_CHANGES.md.
+using UnityCompat = Hkmp.Util.UnityCompat;
 using System;
 using System.Linq;
 using Hkmp.Game.Client.Entity;
@@ -147,7 +148,7 @@ internal class OrdealSync {
             return _counter.ActiveStateName == "Idle";
         }
 
-        _counter = Object.FindObjectsOfType<PlayMakerFSM>()
+        _counter = UnityCompat.FindAll<PlayMakerFSM>()
             .FirstOrDefault(fsm => fsm.FsmName == CounterName && fsm.gameObject.scene.name == Scene);
         _kills = _counter ? _counter.gameObject.LocateMyFSM("Control")?.FsmVariables.FindFsmInt("Kills") : null;
 

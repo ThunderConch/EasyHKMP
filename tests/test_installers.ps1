@@ -282,7 +282,7 @@ try {
     if ((Get-Sha (Join-Path $c7.Managed 'Assembly-CSharp.dll.vanilla.bak')) -ne $old78Sha) { throw "FAIL I-17 adopt-old: legacy .vanilla.bak modified!" }
     Write-Host "PASS: Windows I-17 adopt-old refuses adopting 1.5.78 .vanilla.bak onto 1.5.12620 (rc=2)"
 
-    # CASE 8: I-17 / P2-3 adopt-legacy (same version 1.5.12620 .vanilla.bak). hybrid16/17 left every API file
+    # CASE 8: I-17 / I-26 adopt-legacy (same version 1.5.12620 .vanilla.bak). hybrid16/17 left every API file
     # but backed up only Assembly-CSharp.dll, so uninstall restores that one, reports leftovers (rc=2), and finishes (rc=0) after Steam repair.
     $c8 = New-GameCopy 'adoptlegacy'
     $c8Loc = Join-Path $c8.Managed 'TeamCherry.Localization.dll'
@@ -303,7 +303,7 @@ try {
     [IO.File]::WriteAllText((Join-Path $c8.Managed 'Mods\HKMP\whitelist.json'), '{}')
     $r3 = Run-Inst $c8 -Uninstall
     if ($r3.Code -ne 0) { throw "CASE8 post-Steam-repair uninstall expected rc=0, got $($r3.Code): $($r3.Out)" }
-    Write-Host "PASS: Windows I-17/P2-3 adopt-legacy restores main DLL, reports leftovers (rc=2), clean after Steam repair (rc=0)"
+    Write-Host "PASS: Windows I-17/I-26 adopt-legacy restores main DLL, reports leftovers (rc=2), clean after Steam repair (rc=0)"
 
     # CASE 9: I-18 REPAIR — deleting Mono.Cecil.dll after install and re-running -Install repairs it!
     $c9 = New-GameCopy 'repair'
@@ -382,6 +382,132 @@ try {
         throw "FAIL I-18: untracked core dependency was not repaired."
     }
     Write-Host "PASS: Windows I-18 repair verifies untracked core DLLs alongside tracked API rows"
+
+    # A stale extraction must not take ownership of any user files, even on reinstall.
+    $c13 = New-GameCopy 'stray-payload'
+    $dir13 = Join-Path $c13.Managed 'Mods\HKMP'
+    $wl13 = Join-Path $dir13 'whitelist.json'
+    $mf13 = Join-Path $c13.Managed 'EasyHKMP-install-manifest.tsv'
+    $stale13 = Join-Path $modDir 'whitelist.json'
+    New-Item -ItemType Directory -Path $dir13 -Force | Out-Null
+    [IO.File]::WriteAllText($wl13, 'original')
+    [IO.File]::WriteAllText($stale13, 'stale')
+    $r = Run-Inst $c13
+    Remove-Item -LiteralPath $stale13
+    if ($r.Code -ne 0 -or [IO.File]::ReadAllText($wl13) -ne 'original' -or
+        [IO.File]::ReadAllText($mf13).Contains('whitelist.json')) { throw 'I-23 stray config was claimed' }
+    [IO.File]::AppendAllText($mf13, "MOD_FILE`tMods/HKMP/whitelist.json`t-`t$(Get-Sha $wl13)`t-`n")
+    $r = Run-Inst $c13 -Uninstall
+    if ($r.Code -ne 0 -or [IO.File]::ReadAllText($wl13) -ne 'original') { throw 'I-23 old ownership row deleted user data' }
+    Write-Host 'PASS: Windows I-23 stale payload and legacy ownership cannot claim settings'
+
+    $c14 = New-GameCopy 'external-main'
+    $main14 = Join-Path $c14.Managed 'Assembly-CSharp.dll'
+    $conflict14 = Join-Path $c14.Managed 'EasyHKMP-backups\Assembly-CSharp.dll.conflict'
+    $van14 = Get-Sha $main14
+    if ((Run-Inst $c14).Code -ne 0) { throw 'I-24 initial install failed' }
+    [IO.File]::AppendAllText($main14, 'external-main')
+    $ext14 = Get-Sha $main14
+    $dep14 = Join-Path $c14.Managed 'Mods\HKMP\BouncyCastle.Cryptography.dll'
+    $saved14 = Join-Path $c14.Managed 'EasyHKMP-backups\mod-BouncyCastle.Cryptography.dll.conflict'
+    [IO.File]::AppendAllText($dep14, 'external-dependency')
+    $sha14 = Get-Sha $dep14
+    $stale14 = @(
+        (Join-Path $c14.Managed 'EasyHKMP-install-manifest.tsv.tmp'),
+        "$main14.restore.tmp",
+        (Join-Path $c14.Managed 'Mono.Cecil.dll.restore.tmp'),
+        (Join-Path $c14.Lumafly 'InstalledMods.json.new')
+    )
+    foreach ($file14 in $stale14) { [IO.File]::WriteAllText($file14, 'interrupted') }
+    $r = Run-Inst $c14
+    if ($r.Code -ne 0 -or (Get-Sha $conflict14) -ne $ext14 -or (Get-Sha $main14) -ne $apiGameSha) {
+        throw 'I-24 external main not saved during repair'
+    }
+    if ((Get-Sha $dep14) -ne (Get-Sha (Join-Path $modDir 'BouncyCastle.Cryptography.dll')) -or
+        (Get-Sha $saved14) -ne $sha14) { throw 'I-29 independent mod dependency lost during reinstall' }
+    $stage14 = Join-Path $c14.Managed 'Mods\HKMP\.easyhkmp-upd-legacy'
+    New-Item -Path $stage14 -ItemType Directory | Out-Null
+    [IO.File]::WriteAllText((Join-Path $stage14 'HKMP.dll.old'), 'only surviving version')
+    [IO.File]::WriteAllText((Join-Path $c14.Managed 'Mods\HKMP\EasyHKMP-updater-temp.txt'), '.easyhkmp-upd-legacy')
+    $r = Run-Inst $c14 -Uninstall
+    if ((Get-Sha $saved14) -ne $sha14 -or
+        [IO.File]::ReadAllText((Join-Path $stage14 'HKMP.dll.old')) -ne 'only surviving version') {
+        throw 'I-29/I-31 uninstaller deleted user recovery data'
+    }
+    Write-Host 'PASS: Windows I-29/I-31 retains a changed dependency and legacy updater stage'
+    foreach ($file14 in $stale14) {
+        if ([IO.File]::ReadAllText($file14) -ne 'interrupted') { throw "I-33 lost unrelated file $file14" }
+    }
+    Write-Host 'PASS: Windows I-33 preserves pending manifest, restore and Lumafly files'
+    if ($r.Code -ne 0 -or (Get-Sha $conflict14) -ne $ext14 -or (Get-Sha $main14) -ne $van14) {
+        throw 'I-24 lost original or conflict after uninstall'
+    }
+    Write-Host 'PASS: Windows I-24 retains both vanilla and externally modified main DLLs'
+
+    $c15 = New-GameCopy 'foreign-first'
+    if ((Run-Inst $c15).Code -ne 0) { throw 'I-25 initial install failed' }
+    $foreign15 = Join-Path $c15.Managed 'Mods\HKMP\Foreign.dll'
+    [IO.File]::WriteAllText($foreign15, 'foreign')
+    foreach ($attempt in 1..2) {
+        $r = Run-Inst $c15 -Uninstall
+        if ($r.Code -ne 2 -or [IO.File]::ReadAllText($foreign15) -ne 'foreign') {
+            throw "I-25 attempt $attempt must be partial"
+        }
+    }
+    Write-Host 'PASS: Windows I-25 unowned DLL remains partial from first uninstall'
+
+    # Fail just the registration ownership write, after the mod is already installed.
+    $c16 = New-GameCopy 'luma-final-write'
+    $list16 = Join-Path $c16.Lumafly 'InstalledMods.json'
+    $before16 = Get-Sha $list16
+    $blocked16 = Join-Path $work 'blocked-luma.ps1'
+    $hook16 = 'function Write-InstallManifest([string] $Managed, [hashtable] $Rows) {'
+    $fault16 = 'if ($Rows.ContainsKey("LUMAFLY|InstalledMods.json")) { throw "blocked registration manifest" }'
+    [IO.File]::WriteAllText($blocked16, $raw.Replace($hook16, "$hook16`n    $fault16"), (New-Object Text.UTF8Encoding $false))
+    $r = Run-Inst $c16 -ScriptPath $blocked16
+    if ($r.Code -ne 1 -or (Get-Sha $list16) -ne $before16 -or
+        -not (Test-Path (Join-Path $c16.Managed 'Mods\HKMP\HKMP.dll'))) { throw 'I-27 lost original Lumafly registration' }
+    if ((Run-Inst $c16).Code -ne 0 -or (Run-Inst $c16 -Uninstall).Code -ne 0) { throw 'I-27 retry failed' }
+    $after16 = Get-Content $list16 -Raw | ConvertFrom-Json
+    if ($null -ne $after16.NotInModlinksMods.HKMP -or $null -ne $after16.Mods.HKMP) { throw 'I-27 stale registration after retry' }
+    Write-Host 'PASS: Windows I-27 failed registration record keeps original Lumafly list and allows retry'
+
+    $c17 = New-GameCopy 'truncated-untracked'
+    $sib17 = Join-Path $c17.Managed 'Mono.Cecil.dll'
+    Copy-Item -LiteralPath (Join-Path $apiStage 'Mono.Cecil.dll') -Destination $sib17 -Force
+    $api17 = Get-Sha $sib17
+    if ((Run-Inst $c17).Code -ne 0) { throw 'I-28 initial install failed' }
+    [IO.File]::WriteAllBytes($sib17, [byte[]]([IO.File]::ReadAllBytes($sib17)[0..4095]))
+    $broken17 = Get-Sha $sib17
+    $r = Run-Inst $c17
+    if ($r.Code -ne 0 -or (Get-Sha $sib17) -ne $api17) { throw 'I-28 truncated untracked dependency survived' }
+    $r = Run-Inst $c17 -Uninstall
+    $conflict17 = Join-Path $c17.Managed 'EasyHKMP-backups\Mono.Cecil.dll.conflict'
+    if ($r.Code -ne 0 -or (Get-Sha $sib17) -ne $api17 -or (Get-Sha $conflict17) -ne $broken17) {
+        throw 'I-28 uninstall restored the broken dependency or lost the damaged copy'
+    }
+    Write-Host 'PASS: Windows I-28 repair rejects header-only untracked API dependencies'
+
+    # CASE 18: an interrupted manifest commit and a second failure during rollback.
+    $c18 = New-GameCopy 'blocked-rollback'
+    $main18 = Join-Path $c18.Managed 'Assembly-CSharp.dll'
+    $van18 = Get-Sha $main18
+    $script18 = Join-Path $work 'blocked-rollback.ps1'
+    $fault18 = $raw.Replace('Write-InstallManifest $managed $pendingRows', 'throw "I-30 manifest commit blocked"')
+    $fault18 = $fault18.Replace('Copy-Item -LiteralPath $entry.Snap -Destination $entry.Dest',
+        'if ($entry.Dest -eq $gameDll) { throw "I-30 restore blocked" }; Copy-Item -LiteralPath $entry.Snap -Destination $entry.Dest')
+    $fault18 = $fault18.Replace('Join-Path ([IO.Path]::GetTempPath()) (''EasyHKMP-tx-'' + [guid]::NewGuid())',
+        'Join-Path $BackupRoot "rollback-fixture"')
+    [IO.File]::WriteAllText($script18, $fault18, (New-Object Text.UTF8Encoding $false))
+    $r = Run-Inst $c18 -ScriptPath $script18
+    $permanent18 = Join-Path $c18.Managed 'EasyHKMP-backups\Assembly-CSharp.dll.vanilla.bak'
+    $copies18 = @(Get-ChildItem -LiteralPath (Join-Path $c18.Backups 'rollback-fixture\files') -File |
+        Where-Object { (Get-Sha $_.FullName) -eq $van18 })
+    if ($r.Code -ne 1 -or (Get-Sha $main18) -ne $apiGameSha -or (Get-Sha $permanent18) -ne $van18 -or
+        $copies18.Count -ne 1 -or $r.Out -notmatch 'Rollback incomplete') {
+        throw 'I-30 failed rollback lost a recovery source or returned success'
+    }
+    Write-Host 'PASS: Windows I-30 failed rollback preserves the original backup and matching snapshot'
 
     Write-Host "`nALL WINDOWS INSTALLER TORTURE TESTS PASSED!" -ForegroundColor Green
 } finally {

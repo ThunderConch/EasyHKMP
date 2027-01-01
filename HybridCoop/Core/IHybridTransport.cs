@@ -8,16 +8,25 @@ namespace EasyHKMP.HybridCoop.Core
     /// </summary>
     public interface IHybridTransport
     {
+        /// <summary>Whether the co-op session is available for packet delivery.</summary>
         bool IsConnected { get; }
+        /// <summary>Whether this peer hosts the current session.</summary>
         bool IsHost { get; }
+        /// <summary>Session identifier of this player. Zero can be a valid identifier.</summary>
         ushort LocalPlayerId { get; }
+        /// <summary>Session identifier of the partner. Check connection state separately.</summary>
         ushort PartnerPlayerId { get; }
+        /// <summary>Local Steam identity used to distinguish profiles across sessions.</summary>
         string LocalSteamId { get; }
 
+        /// <summary>Queues a packet type and its payload for reliable delivery.</summary>
         void SendReliable(byte packetTypeId, byte[] payload);
+        /// <summary>Queues a packet type and payload for best-effort delivery.</summary>
         void SendUnreliable(byte packetTypeId, byte[] payload);
 
+        /// <summary>Delivers the raw packet type, sending player ID and payload in that order.</summary>
         event Action<byte, ushort, byte[]> OnPacketReceived;
+        /// <summary>Reports the session ID of the departing partner.</summary>
         event Action<ushort> OnPartnerDisconnected;
     }
 }

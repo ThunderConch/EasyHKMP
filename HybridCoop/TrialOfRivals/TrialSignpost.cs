@@ -1,3 +1,4 @@
+using UnityCompat = Hkmp.Util.UnityCompat;
 using System;
 using System.Collections;
 using EasyHKMP.HybridCoop.Core;
@@ -125,7 +126,7 @@ internal sealed class TrialSignpost : MonoBehaviour {
 
     private static Vector3 FindSignpostAnchor() {
         var hero = HeroController.SilentInstance;
-        var all = FindObjectsOfType<GameObject>();
+        var all = UnityCompat.FindAll<GameObject>();
         float rightmostBoardX = float.NegativeInfinity;
         float boardY = hero ? hero.transform.position.y - 0.8f : 6.4f;
 

@@ -1,4 +1,5 @@
 // Part of Easy HKMP (2026-12), licensed under LGPL-2.1 like HKMP. See FORK_CHANGES.md.
+using UnityCompat = Hkmp.Util.UnityCompat;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -459,7 +460,12 @@ internal class SkinPicker {
     /// </summary>
     /// <returns>The text for the player, or null if it can open.</returns>
     private static string GetLastingProblem() {
-        if (EasyHKMP.HybridCoop.Core.HybridCoopManager.Instance?.TrialOfRivals?.IsPrepPhase == true) {
+        // Pause-menu and deferred auto-open requests must obey the mirror's lock too.
+        var trial = EasyHKMP.HybridCoop.Core.HybridCoopManager.Instance?.TrialOfRivals;
+        if (trial?.TrialSkinPickerLocked == true) {
+            return CoopText.Pick("Wait for the next prep room to change skins.", "다음 준비실에서 스킨을 변경할 수 있습니다.");
+        }
+        if (trial?.IsPrepPhase == true) {
             return null;
         }
 
@@ -472,7 +478,7 @@ internal class SkinPicker {
         }
 
         var position = HeroController.instance.transform.position;
-        var isEnemyNear = Object.FindObjectsOfType<HealthManager>().Any(enemy => {
+        var isEnemyNear = UnityCompat.FindAll<HealthManager>().Any(enemy => {
             var distance = enemy.transform.position - position;
             return enemy.hp > 0 && !enemy.isDead &&
                    Mathf.Abs(distance.x) < EnemyDistance.x && Mathf.Abs(distance.y) < EnemyDistance.y;

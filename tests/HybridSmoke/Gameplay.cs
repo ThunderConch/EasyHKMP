@@ -366,6 +366,22 @@ class Gameplay {
             check(h.ui.accept != null, $"M2-13: reverse first offer arrives (simultaneous cancel={cancelToo})");
         }
 
+        foreach (bool hostCancels in new[] { true, false }) {
+            // The first offers of both players cross on the wire; the late cancel of one must not touch the other.
+            var (h, g) = Pair();
+            var (early, late) = hostCancels ? (h, g) : (g, h);
+            early.net.other = new EasyHKMP.HybridCoop.EasyHKMPTransportAdapter(!hostCancels);
+            late.net.other = new EasyHKMP.HybridCoop.EasyHKMPTransportAdapter(hostCancels);
+            early.Tick(KeyCode.B);
+            late.Tick(KeyCode.B);
+            early.net.other = late.net;
+            late.net.other = early.net;
+            early.Tick(KeyCode.N);
+            late.Tick();
+            check(!early.boss.HasPendingSummon && late.boss.HasPendingSummon,
+                $"R6-06: a late cancel leaves the partner's own first offer alone (host cancels={hostCancels})");
+        }
+
         var (host, guest) = Pair();
         CoopInput.ExclusivePromptActiveProvider = () => HybridCoopManager.Instance == guest.coop;
         try {

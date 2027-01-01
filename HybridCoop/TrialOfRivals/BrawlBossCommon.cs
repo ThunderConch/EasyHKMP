@@ -206,6 +206,32 @@ internal static class BrawlBossCommon {
 #endif
     }
 
+    // Keep one previous hero sample per projectile. Delayed shots sample during
+    // their telegraph too, so the first active frame never sweeps the entire delay.
+    internal struct ProjectileMotion {
+        private Vector2? _hero;
+        private float _time;
+
+        internal void Sample() {
+            var hero = HeroController.SilentInstance;
+            _hero = hero ? (Vector2)hero.transform.position : (Vector2?)null;
+            _time = Time.time;
+        }
+
+        internal bool Crosses(Vector2 from, Vector2 to, float limit, float radius, float activeAt, bool wave = false) {
+            Vector2? previous = _hero;
+            float previousTime = _time;
+            Sample();
+            if (!_hero.HasValue) return false;
+            float fraction = TrialProjectileSweep.StartFraction(previousTime, _time, activeAt);
+            Vector2 start = Vector2.Lerp(previous ?? _hero.Value, _hero.Value, fraction) - from;
+            Vector2 end = _hero.Value - to;
+            return wave
+                ? TrialProjectileSweep.Wave(start.x, start.y, end.x, end.y, limit)
+                : TrialProjectileSweep.Circle(start.x, start.y, end.x, end.y, radius, limit);
+        }
+    }
+
     internal sealed class SharedBossHurtboxResponder : MonoBehaviour, IHitResponder {
         private const float NailHitCooldown = 0.20f;
         private const float SpellTickCooldown = 0.04f;
@@ -241,6 +267,7 @@ internal static class BrawlBossCommon {
         private Vector2 _size;
         private float _activeAt;
         private float _endAt;
+        private TrialStrikeSweep _sweep;
         private bool _hitOnce;
         private BossAttackSlot _slot;
         private uint _actionId;
@@ -248,7 +275,9 @@ internal static class BrawlBossCommon {
 
         internal static void ClearAll() {
             for (int i = Active.Count - 1; i >= 0; i--) {
-                if (Active[i]) UnityEngine.Object.Destroy(Active[i].gameObject);
+                if (!Active[i]) continue;
+                Active[i].enabled = false;
+                UnityEngine.Object.Destroy(Active[i].gameObject);
             }
             Active.Clear();
         }
@@ -281,22 +310,23 @@ internal static class BrawlBossCommon {
             zone._slot = slot;
             zone._actionId = actionId;
             zone._onHitHero = onHitHero;
+            zone.SampleHit();
         }
 
         private void Update() {
-            if (Time.time >= _endAt) {
-                Destroy(gameObject);
-                return;
-            }
             if (_followTarget) {
                 transform.position = _followTarget.position + new Vector3(_localOffset.x, _localOffset.y, 0f);
             }
-            if (_hitOnce || Time.time < _activeAt) return;
+            SampleHit();
+            if (Time.time >= _endAt) Destroy(gameObject);
+        }
 
+        private void SampleHit() {
+            if (_hitOnce) return;
             var hero = HeroController.SilentInstance;
             if (!hero) return;
             Vector2 delta = (Vector2)hero.transform.position - (Vector2)transform.position;
-            if (Abs(delta.x) <= _size.x * 0.5f && Abs(delta.y) <= _size.y * 0.5f) {
+            if (_sweep.Step(Time.time, delta.x, delta.y, _activeAt, _endAt, _size.x * 0.5f, _size.y * 0.5f)) {
                 _hitOnce = true;
                 _onHitHero?.Invoke(transform.position);
             }

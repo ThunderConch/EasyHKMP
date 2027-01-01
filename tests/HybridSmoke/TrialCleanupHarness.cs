@@ -146,6 +146,17 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
             IsMatchActive = true,
             IsPrepPhase = true,
             _activeSessionId = 42u,
+            _pendingPartnerArrivedSession = 42u,
+            _groggyBonusAwarded = true,
+            _isRematchPrep = true,
+            _restoringFromBoss = true,
+            _localInRoarAnim = true,
+            _groggyUntil = 1f,
+            _wasLocalGroggy = true,
+            _remoteGroggyUntil = 2f,
+            _roarLockUntil = 1.2f,
+            _roundStartBlueMasks = 6,
+            _remoteBossLocallyPausedGen = 7u,
             _deferredNextPrepConfigSync = new byte[] { 19, 3 },
             _arenaGeometryLatched = true,
             _partnerArrivedInArena = true,
@@ -182,6 +193,16 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         mgr._readySequence.Receive(1, 1, 1, 1, 1, true);
         mgr.CleanupMatchState();
 
+        check(!mgr._skinPickerClosed && !mgr._arenaGeometryLatched && !mgr._partnerArrivedInArena &&
+              !mgr._inCountdown && !mgr._isRematchPrep && mgr._pendingPartnerArrivedSession == 0,
+            "M6: interrupted UI cleanup still clears arrival, countdown, and rematch state");
+        check(!mgr._refillingStock && !mgr._restoringFromBoss && !mgr._finishingMatch &&
+              !mgr._awaitingHostMatchEnd && !mgr._localInRoarAnim && mgr._roundStartBlueMasks == 0,
+            "M6: no queued stock, roar, or outcome crosses a session");
+        check(!mgr._groggyBonusAwarded && !mgr._wasLocalGroggy && mgr._groggyUntil == 0 &&
+              mgr._remoteGroggyUntil == 0 && mgr._roarLockUntil == 0 && mgr._transformGen == 0 &&
+              mgr._brokenTransformGen == 0 && mgr._remoteBossLocallyPausedGen == 0,
+            "M6: stun, bonus hit and transform counters reset on exit");
         check(Time.timeScale == 1f, "M6 production CleanupMatchState restores Time.timeScale to 1f even after UI exception");
         check(mgr._gravityRestored && mgr._forcedAnimReleased && !mgr._uiSuppressed,
             "M6 production CleanupMatchState restores gravity, animation, and Trial UI suppression");

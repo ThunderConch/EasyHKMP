@@ -81,7 +81,7 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
         Action<int, Vector2> onRemoteAttackHitLocal,
         Func<bool> isRoarLocked = null,
         Action<BossAttackSlot, uint, bool, Vector2, float> onLocalActionEnd = null,
-        Action<Vector2> onLocalApexOrbs = null,
+        Action<Vector2, uint> onLocalApexOrbs = null,
         Action<Vector2, float, uint> onLocalLandImpact = null) {
         End(false);
         if (!host) return;
@@ -146,7 +146,7 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
         _backstepCd = Max(0f, _backstepCd - dt);
 
         if (_isLocal) {
-            TickLocalControl(dt, roarLocked);
+            TickLocalControl(dt, roarLocked || (_isRoarLocked?.Invoke() ?? false));
         } else {
             // B08: Only track host scale facing when not locked in a remote attack animation.
             if (Time.time >= _remoteActionLockUntil) {
@@ -185,10 +185,10 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
         }
     }
 
-    public void OnRemoteApexOrbs(Vector2 apexPos) { }
+    public void OnRemoteApexOrbs(Vector2 apexPos, uint actionId) { }
     public void OnRemoteLandImpact(Vector2 landPos, float facing, uint actionId) { }
 
-    public void PlayRemoteAction(BossAttackSlot slot, Vector2 pos, float facing, uint actionId, float ownerRemainingSeconds = 15f) {
+    public void PlayRemoteAction(BossAttackSlot slot, Vector2 pos, float facing, uint actionId, float ownerRemainingSeconds = 15f, float age = 0f) {
         if (!IsActive || !_host || !_remoteActionOrder.TryStart(actionId)) return;
         _facing = facing >= 0f ? 1f : -1f;
         _remoteLockActionId = actionId;
@@ -196,49 +196,52 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
 
         switch (slot) {
             case BossAttackSlot.GroundAttack:
-                _remoteActionLockUntil = Time.time + Min(0.38f, ownerRemainingSeconds);
+                _remoteActionLockUntil = Time.time + Max(0f, Min(0.38f, ownerRemainingSeconds) - age);
                 PlayAnim("G Dash", "G Dash Antic", "Dash", "Idle");
                 NativeFx.PlaySfx(NativeFx.TryGetDashClip(), 0.65f, 1.18f);
                 // B09: Never spawn strike hitbox if owner's remaining boss time cannot clear the windup.
-                if (ownerRemainingSeconds > 0.14f) {
+                var lunge = new TrialStrikeTiming(ownerRemainingSeconds, age, 0.14f, 0.36f);
+                if (lunge.CanStart) {
                     SpawnRemoteStrikeZone(_host, new Vector2(_facing * 0.75f, 0.1f), new Vector2(2.6f, 1.5f),
-                        Min(0.36f, ownerRemainingSeconds), 0.14f, 1, false, BossAttackSlot.GroundAttack, actionId);
+                        lunge.Duration, lunge.Windup, 1, false, BossAttackSlot.GroundAttack, actionId);
                 }
                 break;
 
             case BossAttackSlot.AirAttack:
-                _remoteActionLockUntil = Time.time + Min(0.42f, ownerRemainingSeconds);
+                _remoteActionLockUntil = Time.time + Max(0f, Min(0.42f, ownerRemainingSeconds) - age);
                 PlayAnim("A Dash", "A Dash Antic", "Dash", "Idle");
                 NativeFx.PlaySfx(NativeFx.TryGetDashClip(), 0.65f, 1.28f);
-                if (ownerRemainingSeconds > 0.12f) {
+                var dive = new TrialStrikeTiming(ownerRemainingSeconds, age, 0.12f, 0.40f);
+                if (dive.CanStart) {
                     SpawnRemoteStrikeZone(_host, new Vector2(_facing * 0.6f, -0.45f), new Vector2(2.4f, 2.2f),
-                        Min(0.40f, ownerRemainingSeconds), 0.12f, 1, false, BossAttackSlot.AirAttack, actionId);
+                        dive.Duration, dive.Windup, 1, false, BossAttackSlot.AirAttack, actionId);
                 }
                 break;
 
             case BossAttackSlot.GroundSpell:
-                _remoteActionLockUntil = Time.time + Min(0.32f, ownerRemainingSeconds);
+                _remoteActionLockUntil = Time.time + Max(0f, Min(0.32f, ownerRemainingSeconds) - age);
                 PlayAnim("Throw", "Throw Antic", "Attack", "Idle");
                 NativeFx.PlaySfx(NativeFx.TryGetShadowDashClip(), 0.58f, 1.32f);
-                if (ownerRemainingSeconds > 0.05f) {
+                if (ownerRemainingSeconds > 0.05f && age < TrialNeedlePath.Lifetime) {
                     HornetNeedleProjectile.Spawn(pos + new Vector2(_facing * 0.8f, 0.1f), _facing, _refBody,
-                        harmLocalHero: true, onHitHero: p => _onRemoteAttackHitLocal?.Invoke(1, p));
+                        harmLocalHero: true, onHitHero: p => _onRemoteAttackHitLocal?.Invoke(1, p), age: age);
                 }
                 break;
 
             case BossAttackSlot.AirSpell:
-                _remoteActionLockUntil = Time.time + Min(0.70f, ownerRemainingSeconds);
+                _remoteActionLockUntil = Time.time + Max(0f, Min(0.70f, ownerRemainingSeconds) - age);
                 PlayAnim("Sphere Antic A", "Sphere Attack", "Sphere", "Idle");
                 NativeFx.PlayChargeCue(NativeFx.TryGetFocusChargeClip(), 0.45f, 1.18f);
                 // B09: 0.18s visual telegraph before Gossamer Storm activates; skip hitbox if owner expires first!
-                if (ownerRemainingSeconds > 0.18f) {
+                var storm = new TrialStrikeTiming(ownerRemainingSeconds, age, 0.18f, 0.70f);
+                if (storm.CanStart) {
                     SpawnRemoteStrikeZone(_host, Vector2.zero, new Vector2(5.7f, 5.7f),
-                        Min(0.70f, ownerRemainingSeconds), 0.18f, 2, true, BossAttackSlot.AirSpell, actionId);
+                        storm.Duration, storm.Windup, 2, true, BossAttackSlot.AirSpell, actionId);
                 }
                 break;
 
             case BossAttackSlot.Backstep:
-                _remoteActionLockUntil = Time.time + Min(0.24f, ownerRemainingSeconds);
+                _remoteActionLockUntil = Time.time + Max(0f, Min(0.24f, ownerRemainingSeconds) - age);
                 PlayAnim("Evade", "Jump", "Idle");
                 NativeFx.PlaySfx(NativeFx.TryGetWallJumpClip(), 0.45f, 1.15f);
                 break;
@@ -650,6 +653,7 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
         private float _endAt;
         private bool _hitOnce;
         private bool _silkSphere;
+        private TrialStrikeSweep _sweep;
         private bool _stormBurstFired;
         private BossAttackSlot _slot;
         private uint _actionId;
@@ -658,7 +662,9 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
 
         internal static void ClearAll() {
             for (int i = Active.Count - 1; i >= 0; i--) {
-                if (Active[i]) UnityEngine.Object.Destroy(Active[i].gameObject);
+                if (!Active[i]) continue;
+                Active[i].enabled = false;
+                UnityEngine.Object.Destroy(Active[i].gameObject);
             }
             Active.Clear();
         }
@@ -668,7 +674,10 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
                 var z = Active[i];
                 if (!z) continue;
                 bool match = actionId != 0 ? z._actionId == actionId : z._slot == slot;
-                if (match) UnityEngine.Object.Destroy(z.gameObject);
+                if (match) {
+                    z.enabled = false;
+                    UnityEngine.Object.Destroy(z.gameObject);
+                }
             }
         }
 
@@ -685,15 +694,17 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
             _actionId = actionId;
             _onHitHero = onHitHero;
             if (silkSphere && refBody) _flare = new SoulFlare(gameObject, refBody);
+            SampleHit();
         }
 
         private void Update() {
+            if (_followTarget) {
+                transform.position = _followTarget.position + new Vector3(_localOffset.x, _localOffset.y, 0f);
+            }
+            SampleHit();
             if (Time.time >= _endAt) {
                 Destroy(gameObject);
                 return;
-            }
-            if (_followTarget) {
-                transform.position = _followTarget.position + new Vector3(_localOffset.x, _localOffset.y, 0f);
             }
             if (Time.time < _activeAt) return;
             if (_silkSphere) {
@@ -704,15 +715,17 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
                 }
                 _flare?.DrawGossamerStorm(Vector3.zero, Time.time);
             }
+        }
+
+        private void SampleHit() {
             if (_hitOnce) return;
 
             var hero = HeroController.SilentInstance;
             if (!hero) return;
             Vector2 delta = (Vector2)hero.transform.position - (Vector2)transform.position;
             // B03: Circular Gossamer Storm hitbox matches SoulFlare visual radius (2.85u) instead of inflated corners.
-            bool inside = _silkSphere
-                ? delta.sqrMagnitude <= 2.85f * 2.85f
-                : (Abs(delta.x) <= _size.x * 0.5f && Abs(delta.y) <= _size.y * 0.5f);
+            bool inside = _sweep.Step(Time.time, delta.x, delta.y, _activeAt, _endAt,
+                _size.x * 0.5f, _size.y * 0.5f, _silkSphere);
             if (inside) {
                 _hitOnce = true;
                 _onHitHero?.Invoke(transform.position);
@@ -739,20 +752,23 @@ internal sealed class HornetBrawlBoss : IBrawlBoss {
 
         internal static void ClearAll() {
             for (int i = Active.Count - 1; i >= 0; i--) {
-                if (Active[i]) UnityEngine.Object.Destroy(Active[i].gameObject);
+                if (!Active[i]) continue;
+                Active[i].enabled = false;
+                UnityEngine.Object.Destroy(Active[i].gameObject);
             }
             Active.Clear();
         }
 
         internal static void Spawn(Vector2 origin, float facing, Renderer refBody,
-            bool harmLocalHero, Action<Vector2> onHitHero) {
+            bool harmLocalHero, Action<Vector2> onHitHero, float age = 0f) {
             var go = new GameObject("TrialOfRivals HornetNeedle");
             go.transform.position = new Vector3(origin.x, origin.y, 0f);
             var proj = go.AddComponent<HornetNeedleProjectile>();
             Active.Add(proj);
             proj._origin = go.transform.position;
             proj._facing = facing >= 0f ? 1f : -1f;
-            proj._spawnTime = Time.time;
+            proj._spawnTime = Time.time - age;
+            proj._lastAge = age;
             proj._harmLocalHero = harmLocalHero;
             if (harmLocalHero) proj._lastHeroOffset = proj.HeroOffset();
             proj._onHitHero = onHitHero;

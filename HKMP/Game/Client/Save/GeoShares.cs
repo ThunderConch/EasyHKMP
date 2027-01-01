@@ -1,4 +1,5 @@
 // Part of Easy HKMP (2026-12), licensed under LGPL-2.1 like HKMP. See FORK_CHANGES.md.
+using UnityCompat = Hkmp.Util.UnityCompat;
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -215,7 +216,7 @@ internal class GeoShares {
 
             var body = piece.GetComponent<Rigidbody2D>();
             if (body) {
-                body.velocity = new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * speed;
+                UnityCompat.SetVelocity(body, new Vector2(Mathf.Cos(angle), Mathf.Sin(angle)) * speed);
             }
         }
     }

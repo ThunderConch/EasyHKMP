@@ -70,17 +70,30 @@ internal static class SaveBackup {
     /// <param name="slot">The number of the slot.</param>
     /// <param name="content">The save file if the game read it for us, or null to copy it from the folder.</param>
     private static void Copy(string saves, int slot, byte[] content) {
+        lock (CopyLock) CopyLocked(saves, slot, content);
+    }
+
+    private static readonly object CopyLock = new();
+    // Keep older second-resolution folders in the same retention policy.
+    private static readonly string[] BackupFormats = { NameFormat, NameFormat + ".fffffff" };
+
+    private static void CopyLocked(string saves, int slot, byte[] content) {
         var main = new FileInfo(Path.Combine(saves, $"user{slot}.dat"));
         if (content == null && !main.Exists) {
             return;
         }
 
+        if ((content == null ? main.Length : content.Length) == 0)
+            throw new InvalidDataException("Refusing to rotate backups for an empty DAT.");
+        string pending = Path.Combine(saves, $"hybrid_coop_slot{slot}.json.pending");
+        if (File.Exists(pending))
+            throw new IOException("Co-op profile is being saved or requires recovery.");
         var root = Directory.CreateDirectory(Path.Combine(saves, FolderName, $"Slot {slot}"));
 
         // The names start with the date, so they are in order
         var copies = root.GetDirectories()
             .Where(copy => DateTime.TryParseExact(
-                copy.Name, NameFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out _
+                copy.Name, BackupFormats, CultureInfo.InvariantCulture, DateTimeStyles.None, out _
             ))
             .OrderBy(copy => copy.Name, StringComparer.Ordinal)
             .ToList();
@@ -90,21 +103,51 @@ internal static class SaveBackup {
             return;
         }
 
-        var folder = root.CreateSubdirectory(DateTime.Now.ToString(NameFormat, CultureInfo.InvariantCulture));
-        if (content != null) {
-            File.WriteAllBytes(Path.Combine(folder.FullName, main.Name), content);
-        }
+        // Incomplete copies are never visible to retention or restore as dated backups.
+        var staging = root.CreateSubdirectory(".pending-" + Guid.NewGuid().ToString("N"));
+        try {
+            foreach (var name in trackedNames) {
+                var dest = Path.Combine(staging.FullName, name);
+                if (name == main.Name && content != null) {
+                    File.WriteAllBytes(dest, content);
+                    continue;
+                }
 
-        foreach (var name in trackedNames) {
-            var file = Path.Combine(saves, name);
-            if (File.Exists(file) && (content == null || name != main.Name)) {
-                File.Copy(file, Path.Combine(folder.FullName, name), true);
+                try {
+                    File.Copy(Path.Combine(saves, name), dest);
+                } catch (FileNotFoundException) when (name != main.Name) {
+                    // Auxiliary metadata is optional. A locked file must abort the set.
+                }
             }
+
+            if (!AllSlotFilesMatch(saves, staging.FullName, main.Name, content, trackedNames) || File.Exists(pending))
+                throw new IOException("Save changed during backup. No generation was published.");
+
+            DateTime stamp = DateTime.Now;
+            // Preserve the first generation even when the system clock rolls back.
+            if (newestDir != null && DateTime.TryParseExact(newestDir.Name, BackupFormats,
+                CultureInfo.InvariantCulture, DateTimeStyles.None, out var last) && stamp <= last)
+                stamp = last.AddTicks(1);
+            string destination;
+            do {
+                destination = Path.Combine(root.FullName, stamp.ToString(BackupFormats[1], CultureInfo.InvariantCulture));
+                stamp = stamp.AddTicks(1);
+            } while (Directory.Exists(destination));
+            Directory.Move(staging.FullName, destination);
+        } catch {
+            if (Directory.Exists(staging.FullName)) Directory.Delete(staging.FullName, true);
+            throw;
         }
 
         // The very first copy always stays
         foreach (var old in copies.Skip(1).Take(copies.Count + 1 - MaxCopies)) {
-            old.Delete(true);
+            if ((old.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+            var entries = old.GetFileSystemInfos();
+            if (!entries.Any(entry => entry.Name == main.Name) ||
+                entries.Any(entry => (entry.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0 ||
+                    !trackedNames.Contains(entry.Name))) continue;
+            foreach (var entry in entries) entry.Delete();
+            old.Delete(false);
         }
 
         Logger.Info($"Made a copy of save slot {slot}");

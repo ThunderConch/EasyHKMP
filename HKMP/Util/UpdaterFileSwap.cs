@@ -17,29 +17,29 @@ internal static class UpdaterFileSwap {
     internal const string TempManifestName = "EasyHKMP-updater-temp.txt";
     internal const string StageDirPrefix = ".easyhkmp-upd-";
 
+    private const string ReceiptName = "committed.tsv";
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(false);
 
+    internal static bool IsPayload(string name) => name is "HKMP.dll" or "BouncyCastle.Cryptography.dll"
+        or "LICENSE.txt" or "FORK_CHANGES.md" or "BouncyCastle-LICENSE.md";
+
+    private static string Hash(string path) {
+        using var sha = SHA256.Create();
+        using var input = File.OpenRead(path);
+        return BitConverter.ToString(sha.ComputeHash(input)).Replace("-", "").ToLowerInvariant();
+    }
+
     /// <summary>
-    /// Atomically replaces mod files in <paramref name="directory"/> using a fresh per-update staging folder
-    /// and updates Managed/EasyHKMP-install-manifest.tsv (if present) using strict LF line endings.
-    /// If either file replacement or manifest refresh fails, all replaced mod files and the manifest are rolled back
-    /// before rethrowing.
+    /// Swaps the payload before committing the install manifest. Returns a recovery directory
+    /// when a previous file could not be attributed to the installer.
     /// </summary>
-    public static void ReplaceFiles(Dictionary<string, byte[]> files, string directory) {
+    public static string ReplaceFiles(Dictionary<string, byte[]> files, string directory) {
+        foreach (var file in files) {
+            if (!IsPayload(file.Key)) throw new InvalidDataException($"Unknown mod file: {file.Key}");
+        }
         var stageName = StageDirPrefix + Guid.NewGuid().ToString("N");
         var stageDir = Path.Combine(directory, stageName);
         Directory.CreateDirectory(stageDir);
-
-        var tempEntries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var manifestPath = Path.Combine(directory, TempManifestName);
-        if (File.Exists(manifestPath)) {
-            foreach (var line in File.ReadAllLines(manifestPath)) {
-                var trimmed = line?.Trim();
-                if (!string.IsNullOrEmpty(trimmed)) tempEntries.Add(trimmed);
-            }
-        }
-        tempEntries.Add(stageName);
-        File.WriteAllText(manifestPath, string.Join("\n", tempEntries) + "\n", Utf8NoBom);
 
         var newHashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         using (var sha = SHA256.Create()) {
@@ -50,9 +50,7 @@ internal static class UpdaterFileSwap {
         }
 
         var replaced = new List<(string Name, string TargetPath, string OldPath)>();
-        string manifestBackupPath = null;
-        string installManifestPath = null;
-        var manifestReplaced = false;
+        var previousHashes = new Dictionary<string, string>(StringComparer.Ordinal);
 
         try {
             foreach (var file in files) {
@@ -67,42 +65,102 @@ internal static class UpdaterFileSwap {
                 File.Move(newPath, targetPath);
             }
 
-            UpdateInstallManifest(directory, newHashes, stageDir, out installManifestPath, out manifestBackupPath, out manifestReplaced);
-        } catch {
-            if (manifestReplaced && installManifestPath != null && manifestBackupPath != null) {
-                try {
-                    if (File.Exists(installManifestPath)) File.Delete(installManifestPath);
-                    if (File.Exists(manifestBackupPath)) File.Move(manifestBackupPath, installManifestPath);
-                } catch {
-                    // Best-effort restore of manifest
-                }
+            foreach (var item in replaced) {
+                if (Hash(item.TargetPath) != newHashes[item.Name])
+                    throw new IOException($"File changed during update: {item.Name}");
             }
-
+            UpdateInstallManifest(directory, newHashes, previousHashes);
+        } catch (Exception error) {
+            bool incomplete = false;
             for (var i = replaced.Count - 1; i >= 0; i--) {
                 var item = replaced[i];
-                try {
-                    if (File.Exists(item.TargetPath)) File.Delete(item.TargetPath);
-                    if (File.Exists(item.OldPath)) File.Move(item.OldPath, item.TargetPath);
-                } catch {
-                    // Best-effort rollback of prior files before rethrowing
+                if (!TryRestore(item.TargetPath, item.OldPath, newHashes[item.Name])) incomplete = true;
+            }
+            if (incomplete)
+                throw new IOException($"Rollback incomplete. Keep the original files in {stageDir}", error);
+            try {
+                foreach (var file in newHashes) {
+                    var staged = Path.Combine(stageDir, file.Key + NewExtension);
+                    if (File.Exists(staged) && Hash(staged) == file.Value) File.Delete(staged);
+                }
+                if (Directory.GetFileSystemEntries(stageDir).Length == 0) Directory.Delete(stageDir);
+            } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+                // Preserve the original update error if cleanup itself is obstructed.
+            }
+            throw;
+        }
+
+        // Only a successful commit may authorize deferred cleanup of loaded DLLs.
+        // An interrupted update or failed rollback never acquires a receipt.
+        var receipt = new List<string>();
+        bool retained = false;
+        try {
+            foreach (var item in replaced) {
+                if (!File.Exists(item.OldPath)) continue;
+                var oldHash = Hash(item.OldPath);
+                if (previousHashes.TryGetValue(item.Name, out var installed) &&
+                    string.Equals(installed, oldHash, StringComparison.OrdinalIgnoreCase)) {
+                    receipt.Add($"{item.Name}\t{oldHash}\t{newHashes[item.Name]}");
+                } else {
+                    retained = true;
                 }
             }
+            if (receipt.Count > 0) {
+                File.WriteAllLines(Path.Combine(stageDir, ReceiptName), receipt, Utf8NoBom);
+            } else if (!retained) {
+                Directory.Delete(stageDir);
+            }
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+            // The payload and install manifest have committed. Keep the backup on any doubt.
+            retained = true;
+        }
+        return retained ? stageDir : null;
+    }
 
-            throw;
+    // Move only the payload we just installed out of the way. A concurrent writer
+    // or a sharing violation must leave the previous file available for recovery.
+    internal static bool TryRestore(string target, string old, string replacementHash) {
+        try {
+            var staged = Path.ChangeExtension(old, NewExtension);
+            if (File.Exists(target)) {
+                if (File.Exists(staged) || Hash(target) != replacementHash) return false;
+                File.Move(target, staged);
+            }
+            if (File.Exists(old)) File.Move(old, target);
+            return true;
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+            return false;
+        }
+    }
+
+    // Legacy indexes were written before the first move. They may refer to a failed
+    // rollback, so never infer ownership or permission to delete from those lists.
+    internal static void RemoveOldFiles(string directory) {
+        foreach (var stage in Directory.GetDirectories(directory, StageDirPrefix + "*")) {
+            if (!Guid.TryParseExact(Path.GetFileName(stage).Substring(StageDirPrefix.Length), "N", out _) ||
+                (File.GetAttributes(stage) & FileAttributes.ReparsePoint) != 0) continue;
+            var receipt = Path.Combine(stage, ReceiptName);
+            if (!File.Exists(receipt)) continue;
+            foreach (var line in File.ReadAllLines(receipt)) {
+                var parts = line.Split('\t');
+                if (parts.Length != 3 || !IsPayload(parts[0])) continue;
+                var old = Path.Combine(stage, parts[0] + OldExtension);
+                var current = Path.Combine(directory, parts[0]);
+                if (File.Exists(old) && File.Exists(current) &&
+                    Hash(old) == parts[1] && Hash(current) == parts[2]) File.Delete(old);
+            }
+            File.Delete(receipt);
+            if (Directory.GetFileSystemEntries(stage).Length == 0) Directory.Delete(stage);
         }
     }
 
     private static void UpdateInstallManifest(
         string modDir,
         Dictionary<string, string> updatedHashes,
-        string stageDir,
-        out string manifestFile,
-        out string manifestBackup,
-        out bool manifestReplaced
+        Dictionary<string, string> previousHashes
     ) {
-        manifestFile = Path.GetFullPath(Path.Combine(modDir, "..", "..", "EasyHKMP-install-manifest.tsv"));
-        manifestBackup = Path.Combine(stageDir, "EasyHKMP-install-manifest.tsv.old");
-        manifestReplaced = false;
+        var manifestFile = Path.GetFullPath(Path.Combine(modDir, "..", "..", "EasyHKMP-install-manifest.tsv"));
+        if (Directory.Exists(manifestFile)) throw new IOException("Install manifest is a directory.");
         if (!File.Exists(manifestFile)) return;
 
         var rawLines = File.ReadAllLines(manifestFile);
@@ -121,7 +179,8 @@ internal static class UpdaterFileSwap {
                 parts[1].StartsWith("Mods/HKMP/", StringComparison.OrdinalIgnoreCase)) {
                 var fileName = parts[1].Substring("Mods/HKMP/".Length);
                 if (updatedHashes.TryGetValue(fileName, out var newSha)) {
-                    seen.Add(fileName);
+                    if (!seen.Add(fileName)) throw new InvalidDataException("Duplicate mod file in install manifest.");
+                    previousHashes.Add(fileName, parts[3]);
                     parts[3] = newSha;
                     outLines.Add(string.Join("\t", parts));
                     continue;
@@ -137,20 +196,22 @@ internal static class UpdaterFileSwap {
         }
 
         var tmp = manifestFile + ".upd.tmp";
-        if (Directory.Exists(tmp)) {
-            throw new IOException($"Manifest temporary path '{tmp}' is obstructed by a directory.");
+        if (Directory.Exists(tmp) || File.Exists(tmp)) {
+            throw new IOException($"Manifest temporary path '{tmp}' is occupied.");
         }
 
+        bool created = false;
         try {
             // Strict LF line endings so Unix uninstallers (including Proton) never encounter trailing CR.
-            File.WriteAllText(tmp, string.Join("\n", outLines) + "\n", Utf8NoBom);
-            File.Copy(manifestFile, manifestBackup, true);
-            File.Delete(manifestFile);
-            manifestReplaced = true;
-            File.Move(tmp, manifestFile);
+            using (var stream = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None)) {
+                created = true;
+                using var writer = new StreamWriter(stream, Utf8NoBom);
+                writer.Write(string.Join("\n", outLines) + "\n");
+            }
+            File.Replace(tmp, manifestFile, null);
         } catch {
             try {
-                if (File.Exists(tmp)) File.Delete(tmp);
+                if (created && File.Exists(tmp)) File.Delete(tmp);
             } catch {
                 // Best-effort cleanup of temp file
             }
