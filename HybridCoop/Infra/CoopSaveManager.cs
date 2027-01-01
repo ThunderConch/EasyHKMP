@@ -558,14 +558,13 @@ namespace EasyHKMP.HybridCoop.Infra
 
         private static HybridCoopSaveFile ReadSnapshot(string path)
         {
+            if (!CoopSlotMetadataStore.TryReadText(path, out string text))
+                throw new IOException($"{Path.GetFileName(path)} exists but cannot be read right now.");
+            if (text == null) return null;
             try
             {
-                return JsonConvert.DeserializeObject<HybridCoopSaveFile>(File.ReadAllText(path))
+                return JsonConvert.DeserializeObject<HybridCoopSaveFile>(text)
                     ?? throw new InvalidDataException("Empty co-op metadata.");
-            }
-            catch (FileNotFoundException)
-            {
-                return null;
             }
             catch (Exception ex) when (ex is JsonException or FormatException or InvalidDataException)
             {

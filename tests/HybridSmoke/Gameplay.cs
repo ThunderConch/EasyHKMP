@@ -535,5 +535,58 @@ class Gameplay {
             "5-11: receiving an NPC proposal cancels any pending Carry offer so prompts never overlap");
         guestVote.CancelPendingVote("cleanup");
         hostVote.CancelPendingVote("cleanup");
+
+        // R5-05 (N1/S5): a dropped connection forgets old vote numbers and permits, because a restarted partner counts from 1 again.
+        SelectHost(); hostVote.RestoreDecisions(Array.Empty<string>());
+        SelectGuest(); guestVote.RestoreDecisions(Array.Empty<string>());
+        guestVote.CancelPendingVote("disconnect");
+        SelectHost();
+        hostCoop.Router.SendReliable(HybridPacketId.NpcVote, sentPayloads[1]);
+        SelectGuest();
+        guestNet.Read();
+        check(guestVote.HasActiveVote, "R5-05: vote numbers closed in the old session do not block the same number after a reconnect");
+        guestVote.CancelPendingVote("cleanup");
+        SelectHost(); hostNet.Read(); hostVote.CancelPendingVote("cleanup");
+
+        bool agreed = false;
+        hostVote.RequestBranchAgreement(nameof(PlayerData.nailsmithKilled), "Kill", () => agreed = true, null);
+        SelectGuest(); guestNet.Read(); guestVoteUi.accept();
+        SelectHost(); hostNet.Read();
+        check(agreed, "R5-05: partner approval grants the local permit");
+        hostVote.CancelPendingVote("disconnect");
+        hostVote.RequestBranchAgreement(nameof(PlayerData.nailsmithSpared), "Spare", null, null);
+        check(hostVote.HasActiveVote, "R5-05: a permit from the old session does not block the opposite choice after a reconnect");
+        hostVote.CancelPendingVote("cleanup");
+        SelectGuest(); guestVote.CancelPendingVote("cleanup");
+
+        // R5-02 (P3-2): when one player already defeated the boss, both peers display a clear status whisper explaining why the summon ended.
+        TransitionPoint.TransitionPoints.Clear();
+        TransitionPoint.TransitionPoints.Add(new TransitionPoint { targetScene = "Crossroads_10", entryPoint = "left1" });
+        var whisperField = typeof(BossSummonManager).GetField("_statusWhisper", BindingFlags.NonPublic | BindingFlags.Instance);
+        foreach (bool hostAlreadyWon in new[] { true, false }) {
+            Gameplay sh = new(true), sg = new(false);
+            sh.net.other = sg.net; sg.net.other = sh.net;
+            sh.scene = sg.scene = "Crossroads_04";
+            sh.Tick(KeyCode.B); sg.Tick();
+            sg.Select(); sg.ui.accept(); sh.Tick(); sg.Tick();
+            Time.realtimeSinceStartup += 1.1f; sh.Tick();
+            sh.scene = "Crossroads_10";
+            BossArenaDetector.BossDefeatedHere = hostAlreadyWon;
+            sh.Tick();
+            BossArenaDetector.BossDefeatedHere = false;
+            sg.Tick();
+            if (!hostAlreadyWon) {
+                Time.realtimeSinceStartup += 1.1f; sg.Tick();
+                sg.scene = "Crossroads_10";
+                BossArenaDetector.BossDefeatedHere = true;
+                sg.Tick();
+                BossArenaDetector.BossDefeatedHere = false;
+                sh.Tick();
+            }
+            string hostText = (string)whisperField.GetValue(sh.boss), guestText = (string)whisperField.GetValue(sg.boss);
+            check(!string.IsNullOrEmpty(hostText) && !string.IsNullOrEmpty(guestText) && hostText != guestText && sh.scale == 1 && sg.scale == 1,
+                $"R5-02: both peers display why summon ended when {(hostAlreadyWon ? "host" : "guest")} already beat the boss");
+        }
+        TransitionPoint.TransitionPoints.Clear();
     }
 }

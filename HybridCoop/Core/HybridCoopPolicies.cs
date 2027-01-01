@@ -63,6 +63,24 @@ public static class CoopBenchMergePolicy {
 }
 
 public static class CoopSlotMetadataStore {
+    // P2-8: Brief retry on transient AV/backup read locks before treating metadata as unreadable.
+    // Returns (true, null) ONLY when the file genuinely does not exist; returns (false, null) when locked.
+    public static bool TryReadText(string metaPath, out string text, int attempts = 5, int waitMs = 60) {
+        text = null;
+        if (string.IsNullOrEmpty(metaPath)) return false;
+        for (int attempt = 1; ; attempt++) {
+            try {
+                text = File.ReadAllText(metaPath);
+                return true;
+            } catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) {
+                return true;
+            } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+                if (attempt >= attempts) return false;
+                System.Threading.Thread.Sleep(waitMs);
+            }
+        }
+    }
+
     // An orphan left by an older build is not proof that the player meant to delete it.
     // Keep the displaced file available for recovery, outside the active slot name.
     public static bool TryPrepareFreshProfile(string metaPath) =>

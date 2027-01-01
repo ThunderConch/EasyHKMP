@@ -208,6 +208,16 @@ function Get-NormalPath([string] $Path) { [IO.Path]::GetFullPath(($Path -replace
 
 function Get-AssemblyName([string] $Path) { try { [Reflection.AssemblyName]::GetAssemblyName($Path).Name } catch { } }
 
+# P2-3: hybrid16/17 replaced TeamCherry.Localization.dll without recording it, so only its contents tell that it is the API's copy.
+function Test-IsApiLocalizationDll([string] $Path) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    try {
+        return [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($Path)).IndexOf('MonoMod', [StringComparison]::Ordinal) -ge 0
+    } catch {
+        return $false
+    }
+}
+
 function Test-IsModdedGameDll([string] $GameDll) {
     if (-not (Test-Path -LiteralPath $GameDll)) { return $false }
     try {
@@ -1223,6 +1233,14 @@ function Uninstall-Everything {
                 $remainingRows.Remove($addKey)
             }
         }
+    }
+
+    if ($restoredVanilla -and (Test-IsApiLocalizationDll (Join-Path $managed 'TeamCherry.Localization.dll'))) {
+        $partial = $true
+        Write-Host 'TeamCherry.Localization.dll과 일부 API 파일은 아직 Modding API 버전입니다(이전 버전 설치기가 순정 백업을 만들지 않음).' -ForegroundColor Yellow
+        Write-Host 'TeamCherry.Localization.dll and some API files are still the Modding API version (an older installer kept no vanilla backup).' -ForegroundColor Yellow
+        Write-Host 'Steam > 할로우 나이트 속성 > 설치된 파일 > "게임 파일 무결성 검사"를 실행하면 순정 파일로 돌아옵니다.' -ForegroundColor Yellow
+        Write-Host 'Run Steam > Hollow Knight > Properties > Installed Files > "Verify integrity of game files" to get the vanilla file back.' -ForegroundColor Yellow
     }
 
     $modsRoot = Join-Path $managed 'Mods'
