@@ -140,6 +140,40 @@ internal static class CoopInput {
         return actions != null && actions.up.IsPressed && actions.quickMap.IsPressed;
     }
 
+    // A frame during chat, pause or another modal prompt says nothing about button release.
+    internal struct VoteAcceptHold {
+        internal const float RequiredSeconds = 0.60f;
+        private bool _waitForRelease;
+        private float? _startedAt;
+        internal float Seconds { get; private set; }
+
+        internal void Open() {
+            this = default;
+            _waitForRelease = IsTextInputActive || Actions == null || IsVoteAcceptGamepadHeld();
+        }
+
+        internal void Block() {
+            this = default;
+            _waitForRelease = true;
+        }
+
+        internal bool Sample() {
+            if (IsTextInputActive || Actions == null || _consumedAcceptFrame == Time.frameCount) {
+                Block();
+                return false;
+            }
+            if (!IsVoteAcceptGamepadHeld()) {
+                this = default;
+                return false;
+            }
+            if (_waitForRelease) return false;
+            // The first held sample starts at zero, even if the previous frame stalled.
+            _startedAt ??= Time.unscaledTime;
+            Seconds = Time.unscaledTime - _startedAt.Value;
+            return Seconds >= RequiredSeconds;
+        }
+    }
+
     internal static bool DeclinePressed(KeyCode declineKey) {
         if (IsTextInputActive || _consumedDeclineFrame == Time.frameCount) return false;
         var actions = Actions;

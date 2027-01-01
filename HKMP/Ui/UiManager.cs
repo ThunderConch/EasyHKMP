@@ -668,7 +668,12 @@ internal class UiManager : IUiManager {
     /// the save menu.
     /// </summary>
     private void OnStartNewGame(On.GameManager.orig_StartNewGame orig, GameManager self, bool permaDeathMode, bool bossRushMode) {
-        _dedicatedProfileSelection?.PrepareNewProfile(self.profileID);
+        if (_dedicatedProfileSelection != null && !_dedicatedProfileSelection.TryPrepareNewProfile(self.profileID)) {
+            ReturnToMultiplayerMenuFromSaveSelection(CoopText.Pick(
+                "Could not reset this co-op profile. Check save folder access and choose the profile again.",
+                "코옵 프로필을 초기화할 수 없습니다. 저장 폴더의 접근 권한을 확인하고 다시 선택하세요."));
+            return;
+        }
         if (DeferHybridLobbyGame(() => self.StartNewGame(permaDeathMode, bossRushMode))) return;
         orig(self, permaDeathMode, bossRushMode);
         EndSaveSlotSelection(true);
@@ -679,6 +684,12 @@ internal class UiManager : IUiManager {
     /// the save menu.
     /// </summary>
     private void OnContinueGame(On.GameManager.orig_ContinueGame orig, GameManager self) {
+        if (_dedicatedProfileSelection?.MetadataLoadFailed == true) {
+            ReturnToMultiplayerMenuFromSaveSelection(CoopText.Pick(
+                "Could not read this co-op profile. Check save folder access and choose the profile again.",
+                "코옵 프로필을 읽을 수 없습니다. 저장 폴더의 접근 권한을 확인하고 다시 선택하세요."));
+            return;
+        }
         if (DeferHybridLobbyGame(self.ContinueGame)) return;
         orig(self);
         EndSaveSlotSelection(true);

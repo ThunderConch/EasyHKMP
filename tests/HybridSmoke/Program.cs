@@ -379,7 +379,7 @@ Gameplay.Run(Check);
           rescueTracker.ReachesLethal(episode: 1, knownRemainingHits: 15) &&
           !rescueTracker.ReachesLethal(episode: 1, knownRemainingHits: 19),
         "S2: RescueHitTracker detects cumulative unacked lethal (9+9 >= 15) for multi-hit rescue");
-    int remAfterAck1 = rescueTracker.AcknowledgeUpTo(episode: 1, ackedSeq: sSeq1);
+    int remAfterAck1 = rescueTracker.AcknowledgeHit(episode: 1, ackedSeq: sSeq1);
     Check(remAfterAck1 == 9 && rescueTracker.SumUnacked() == 9 &&
           !rescueTracker.ReachesLethal(episode: 1, knownRemainingHits: 15),
         "S2: acknowledging seq 1 subtracts only hit 1 and keeps hit 2 (9 dmg) in flight");
@@ -399,33 +399,26 @@ Gameplay.Run(Check);
         "R8: EasyHKMPTransportDispatch rejects unallocated packet ID 209");
 
     // ---- 68e404e Re-Audit Shared Regression Suite (D20/M15, N14, N15, N16, S2, I-19/I-20) ----
-    // D20 / M15: Real EasyHKMPTransportDispatch.SendOutgoing / RelayPacket / DispatchIncoming enqueue count verification (200..207 on shade-revive)
+    TransportHarness.Verify(Check);
     foreach (HybridPacketId pid in Enum.GetValues(typeof(HybridPacketId))) {
         byte raw = (byte)pid;
-        int relSent = 0, unrelSent = 0, relayed = 0, incoming = 0;
-        bool okRel = EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.SendOutgoing(
-            true, raw, new byte[] { 1, 2 }, 2048, true, (_, _) => relSent++, (_, _) => unrelSent++);
-        bool okUnrel = EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.SendOutgoing(
-            true, raw, new byte[] { 3 }, 2048, false, (_, _) => relSent++, (_, _) => unrelSent++);
+        int relayed = 0, incoming = 0;
         bool okRelay = EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.RelayPacket(raw, true, () => relayed++);
         bool okIn = EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.DispatchIncoming(
             true, 7, 7, raw, new byte[] { 4 }, (_, _, _) => incoming++);
-        Check(okRel && okUnrel && okRelay && okIn && relSent == 1 && unrelSent == 1 && relayed == 1 && incoming == 1,
-            $"D20/M15: EasyHKMPTransportDispatch enqueues exactly once for {pid} ({raw}) across reliable/unreliable/relay/incoming");
+        Check(okRelay && okIn && relayed == 1 && incoming == 1,
+            $"R8: EasyHKMPTransportDispatch enqueues exactly once for {pid} ({raw}) across relay/incoming");
     }
     int rejectedEnqueues = 0;
     foreach (byte badId in new byte[] { 199, 208, 209 }) {
-        bool s1 = EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.SendOutgoing(
-            true, badId, new byte[] { 1 }, 2048, true, (_, _) => rejectedEnqueues++, (_, _) => rejectedEnqueues++);
         bool r1 = EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.RelayPacket(badId, true, () => rejectedEnqueues++);
         bool i1 = EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.DispatchIncoming(
             true, 7, 7, badId, new byte[] { 1 }, (_, _, _) => rejectedEnqueues++);
-        Check(!s1 && !r1 && !i1, $"D20/M15: EasyHKMPTransportDispatch drops unallocated ID {badId}");
+        Check(!r1 && !i1, $"R8: EasyHKMPTransportDispatch drops unallocated ID {badId}");
     }
-    EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.SendOutgoing(false, 200, new byte[] { 1 }, 2048, true, (_, _) => rejectedEnqueues++, (_, _) => rejectedEnqueues++);
     EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.RelayPacket(200, false, () => rejectedEnqueues++);
     EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.DispatchIncoming(true, 7, 8, 200, new byte[] { 1 }, (_, _, _) => rejectedEnqueues++);
-    Check(rejectedEnqueues == 0, "D20/M15: EasyHKMPTransportDispatch enqueues 0 times on disconnected, invalid pair, wrong sender, or bad ID");
+    Check(rejectedEnqueues == 0, "R8: EasyHKMPTransportDispatch rejects invalid pairs, wrong senders and bad IDs");
 
     // N15: BossSettings server-side monotonic seq extraction (seq 12 accepted, stale seq 11 rejected, [0xFF, 0xFE] room notice ignored)
     byte[] MakeBossSettings(bool share, uint seq) {
@@ -535,6 +528,8 @@ Gameplay.Run(Check);
     }
 }
 
+SaveRegression.Run(Check);
+ShadeRegression.Run(Check);
 static void Check(bool condition, string name) {
     if (!condition) throw new Exception(name);
     Console.WriteLine("PASS: " + name);

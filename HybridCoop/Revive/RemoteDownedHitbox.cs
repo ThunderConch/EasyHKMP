@@ -38,15 +38,17 @@ namespace EasyHKMP.HybridCoop.Revive
             _nextHitTime = 0f;
         }
 
-        public void Hit(HitInstance hit)
+        public void Hit(HitInstance hit) => TryHit(hit);
+
+        private bool TryHit(HitInstance hit)
         {
             var coop = HybridCoopManager.Instance;
-            // When the partner's escaped ReviveShade is active, the rescuer strikes the Shade rather than the empty shell.
-            if (coop?.ReviveUI?.HasPartnerShade == true) return;
-            int damage = GetReviveHitDamage(hit, coop?.Downed?.IsPartnerAwakening == true);
-            if (!IsActiveDownedTarget || _router == null || coop == null || coop.Downed.IsDowned ||
-                !coop.Downed.IsPartnerDowned || !coop.Transport.IsConnected ||
-                coop.Transport.PartnerPlayerId != RemotePlayerId || damage <= 0) return;
+            if (_router == null || coop?.Downed == null || !coop.Transport.IsConnected ||
+                coop.Transport.PartnerPlayerId != RemotePlayerId ||
+                !ReviveEncounterRules.CanHitShell(IsActiveDownedTarget, coop.ReviveUI?.HasPartnerShade == true,
+                    coop.Downed.IsPartnerDowned, coop.Downed.IsDowned)) return false;
+            int damage = GetReviveHitDamage(hit, coop.Downed.IsPartnerAwakening);
+            if (damage <= 0) return false;
 
             uint episode = coop.Downed.PartnerDownEpisode;
             if (_episode != episode)
@@ -56,7 +58,7 @@ namespace EasyHKMP.HybridCoop.Revive
             }
 
             float now = Time.unscaledTime;
-            if (now < _nextHitTime) return;
+            if (now < _nextHitTime) return false;
             _nextHitTime = now + HitCooldown;
 
             uint hitSeq = coop.Downed.RecordLocalRescueHit(episode, damage);
@@ -73,6 +75,7 @@ namespace EasyHKMP.HybridCoop.Revive
                 HitSeq = hitSeq
             };
             _router.SendReliable(HybridPacketId.ReviveState, packet.Serialize());
+            return true;
         }
 
         private void OnTriggerEnter2D(Collider2D other)
@@ -81,14 +84,13 @@ namespace EasyHKMP.HybridCoop.Revive
             var fluke = other.GetComponent<SpellFluke>();
             if (!fluke || other.GetComponentInParent<Hkmp.Animation.RemoteNail>() != null) return;
             int flukeDmg = PlayerData.instance?.equippedCharm_19 == true ? 5 : 4;
-            Hit(new HitInstance
+            if (TryHit(new HitInstance
             {
                 Source = other.gameObject,
                 AttackType = AttackTypes.Spell,
                 DamageDealt = flukeDmg,
                 Multiplier = 1f
-            });
-            other.gameObject.Recycle();
+            })) other.gameObject.Recycle();
         }
 
         // Uses real Hollow Knight attack damage (nail upgrades, Strength, Nail Arts, Elegy Beam, Spells, Flukenest).

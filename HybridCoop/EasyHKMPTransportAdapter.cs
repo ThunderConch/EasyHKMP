@@ -1,13 +1,11 @@
 using System;
 using System.Globalization;
-using System.IO;
 using System.Linq;
 using EasyHKMP.HybridCoop.Core;
 using Hkmp.Api.Client;
 using Hkmp.Api.Client.Networking;
 using Hkmp.Api.Server;
 using Hkmp.Api.Server.Networking;
-using Hkmp.Game.Client;
 using Hkmp.Game.Server;
 using Hkmp.Networking.Packet;
 using Hkmp.Networking.Packet.Data;
@@ -17,15 +15,12 @@ using HkmpGameManager = Hkmp.Game.GameManager;
 
 namespace EasyHKMP.HybridCoop;
 
-internal sealed class EasyHKMPTransportAdapter : IHybridTransport {
+internal sealed class EasyHKMPTransportAdapter : HybridTransportSender, IHybridTransport {
     private const string AddonName = "HybridCoop";
-    private const string ProtocolVersion = "shade-10";
-    private const int MaxPayloadLength = 2048;
+    private const string ProtocolVersion = "shade-11";
 
     private readonly HybridClientAddon _addon;
     private readonly ServerManager _localServer;
-    private ushort? _partnerId;
-    internal ClientManager ClientManager { get; }
     internal bool SharesHkmpEnemies { get; private set; }
     internal event Action<ushort> OnPartnerConnected;
 
@@ -35,9 +30,8 @@ internal sealed class EasyHKMPTransportAdapter : IHybridTransport {
 
     internal static bool IsHybridAddon(string name, string version) => name == AddonName && version == ProtocolVersion;
 
-    public bool IsConnected => ClientManager.IsHybridRoom && _addon.IsConnected && _partnerId.HasValue &&
-        ClientManager.Players.Count == 1 && ClientManager.GetPlayer(_partnerId.Value) != null;
-    internal bool IsServerConnected => _addon.IsConnected;
+    internal override bool IsServerConnected => _addon.IsConnected;
+    internal override IClientAddonNetworkSender<AddonPacketId> PacketSender => _addon.Sender;
     public bool IsHost { get; private set; }
     public ushort LocalPlayerId { get; private set; }
     public ushort PartnerPlayerId => _partnerId.GetValueOrDefault();
@@ -48,8 +42,7 @@ internal sealed class EasyHKMPTransportAdapter : IHybridTransport {
     public event Action<byte, ushort, byte[]> OnPacketReceived;
     public event Action<ushort> OnPartnerDisconnected;
 
-    private EasyHKMPTransportAdapter(HkmpGameManager gameManager) {
-        ClientManager = gameManager.ClientManager;
+    private EasyHKMPTransportAdapter(HkmpGameManager gameManager) : base(gameManager.ClientManager) {
         _localServer = gameManager.ServerManager;
         _addon = new HybridClientAddon(this);
         gameManager.NetClient.ConnectEvent += info => {
@@ -72,9 +65,6 @@ internal sealed class EasyHKMPTransportAdapter : IHybridTransport {
         ServerAddon.RegisterAddon(new HybridServerAddon(gameManager.ServerManager));
         HybridCoopManager.Bootstrap(adapter);
     }
-
-    public void SendReliable(byte packetTypeId, byte[] payload) => _addon.Send(packetTypeId, payload, true);
-    public void SendUnreliable(byte packetTypeId, byte[] payload) => _addon.Send(packetTypeId, payload, false);
 
     private void RefreshSession() {
         if (!IsConnected) ClearSession();
@@ -106,8 +96,6 @@ internal sealed class EasyHKMPTransportAdapter : IHybridTransport {
         EasyHKMPTransportDispatch.DispatchIncoming(IsConnected, _partnerId, data.SenderId, data.Type, data.Payload, OnPacketReceived);
     }
 
-    private enum AddonPacketId : byte { RequestSession, Session, Reliable, Unreliable }
-
     private static IPacketData CreatePacket(AddonPacketId id) => id switch {
         AddonPacketId.RequestSession => new ReliableEmptyData(),
         AddonPacketId.Session => new SessionData(),
@@ -133,45 +121,16 @@ internal sealed class EasyHKMPTransportAdapter : IHybridTransport {
         }
     }
 
-    private class MessageData : IPacketData {
-        public ushort SenderId { get; set; }
-        public byte Type { get; set; }
-        public byte[] Payload { get; set; }
-        public virtual bool IsReliable => false;
-        public bool DropReliableDataIfNewerExists => false;
-
-        public void WriteData(IPacket packet) {
-            packet.Write(SenderId);
-            packet.Write(Type);
-            packet.Write((ushort)Payload.Length);
-            foreach (byte value in Payload) packet.Write(value);
-        }
-
-        public void ReadData(IPacket packet) {
-            SenderId = packet.ReadUShort();
-            Type = packet.ReadByte();
-            ushort length = packet.ReadUShort();
-            if (length > MaxPayloadLength) throw new InvalidDataException("HybridCoop packet payload is too large.");
-
-            Payload = new byte[length];
-            for (var i = 0; i < length; i++) Payload[i] = packet.ReadByte();
-        }
-    }
-
-    private sealed class ReliableMessageData : MessageData {
-        public override bool IsReliable => true;
-    }
-
     private sealed class HybridClientAddon(EasyHKMPTransportAdapter adapter) : ClientAddon {
-        private IClientAddonNetworkSender<AddonPacketId> _sender;
+        internal IClientAddonNetworkSender<AddonPacketId> Sender { get; private set; }
 
         protected override string Name => AddonName;
         protected override string Version => ProtocolVersion;
         public override bool NeedsNetwork => true;
-        public bool IsConnected => _sender != null && Id.HasValue && ClientApi.NetClient.IsConnected;
+        public bool IsConnected => Sender != null && Id.HasValue && ClientApi.NetClient.IsConnected;
 
         public override void Initialize(IClientApi api) {
-            _sender = api.NetClient.GetNetworkSender<AddonPacketId>(this);
+            Sender = api.NetClient.GetNetworkSender<AddonPacketId>(this);
             var receiver = api.NetClient.GetNetworkReceiver<AddonPacketId>(this, CreatePacket);
             receiver.RegisterPacketHandler<SessionData>(AddonPacketId.Session, adapter.SetSession);
             // PacketManager unpacks the collection before dispatching individual messages.
@@ -181,20 +140,9 @@ internal sealed class EasyHKMPTransportAdapter : IHybridTransport {
 
         public void RequestSession() {
             if (adapter.ClientManager.IsHybridRoom && IsConnected && adapter.ClientManager.Players.Count == 1) {
-                _sender.SendSingleData(AddonPacketId.RequestSession, new ReliableEmptyData());
+                Sender.SendSingleData(AddonPacketId.RequestSession, new ReliableEmptyData());
             }
         }
-
-        public void Send(byte type, byte[] payload, bool reliable) =>
-            EasyHKMPTransportDispatch.SendOutgoing(
-                adapter.IsConnected,
-                type,
-                payload,
-                MaxPayloadLength,
-                reliable,
-                (t, p) => _sender.SendCollectionData(AddonPacketId.Reliable, new ReliableMessageData { Type = t, Payload = p }),
-                (t, p) => _sender.SendSingleData(AddonPacketId.Unreliable, new MessageData { Type = t, Payload = p })
-            );
     }
 
     private sealed class HybridServerAddon(ServerManager serverManager) : ServerAddon {

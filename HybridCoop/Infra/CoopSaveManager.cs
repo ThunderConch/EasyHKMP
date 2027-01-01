@@ -74,6 +74,7 @@ namespace EasyHKMP.HybridCoop.Infra
         internal readonly Dictionary<string, BenchVisit> Benches = new(StringComparer.Ordinal);
 
         internal bool HasLoadedSlot => _protectedSlot > 0;
+        internal bool MetadataLoadFailed { get; private set; }
         internal bool UsesDedicatedProfiles => _selectingDedicatedProfile || _playingDedicatedProfile;
         internal static string ProfilesDirectory => Path.Combine(Application.persistentDataPath, ProfileFolderName);
 
@@ -120,23 +121,20 @@ namespace EasyHKMP.HybridCoop.Infra
             _selectingDedicatedProfile = false;
         }
 
-        internal void PrepareNewProfile(int slotId)
+        internal bool TryPrepareNewProfile(int slotId)
         {
-            if (!_selectingDedicatedProfile || slotId <= 0) return;
+            if (!_selectingDedicatedProfile || slotId <= 0) return false;
+            if (!CoopSlotMetadataStore.TryPrepareFreshProfile(GetCoopSavePath(slotId, true)))
+            {
+                Logger.LogWarn($"[HybridCoop] Could not quarantine stale slot {slotId} metadata. New game cancelled.");
+                return false;
+            }
+
             _saveEpoch++;
             Benches.Clear();
             _protectedSlot = slotId;
             _freshProfileSlot = slotId;
-            // Quarantine/remove any stray pre-existing metadata for this slot before starting a fresh profile (N14).
-            string path = GetCoopSavePath(slotId, true);
-            if (CoopSlotMetadataStore.TryQuarantineBeforeClear(path, out string quarantined))
-            {
-                CoopSlotMetadataStore.CompleteClear(path, quarantined, true);
-            }
-            else
-            {
-                Logger.LogWarn($"[HybridCoop] Could not remove stale slot {slotId} metadata before new profile; ignoring disk metadata until first confirmed save.");
-            }
+            MetadataLoadFailed = false;
             _snapshot = new HybridCoopSaveFile { SlotId = slotId };
             _resumePosition = null;
             _initialSpawn = null;
@@ -144,6 +142,7 @@ namespace EasyHKMP.HybridCoop.Infra
             _sendProgressWhenReady = true;
             HybridCoopManager.Instance?.Config?.ResetRulesToDefaults();
             HybridCoopManager.Instance?.NpcVote?.RestoreDecisions(null, keepPending: true);
+            return true;
         }
 
         private string GetProfileFileName(int slotId) => UsesDedicatedProfiles
@@ -302,7 +301,8 @@ namespace EasyHKMP.HybridCoop.Infra
             {
                 _protectVanillaSave = true;
                 LoadSnapshot(slotId);
-                if (UsesDedicatedProfiles) Logger.Log($"[HybridCoop] Loaded dedicated co-op slot {slotId}.");
+                if (UsesDedicatedProfiles && !MetadataLoadFailed)
+                    Logger.Log($"[HybridCoop] Loaded dedicated co-op slot {slotId}.");
             }
         }
 
@@ -326,6 +326,7 @@ namespace EasyHKMP.HybridCoop.Infra
         internal void ClearPendingProfile()
         {
             _saveEpoch++;
+            MetadataLoadFailed = false;
             _selectingDedicatedProfile = false;
             _playingDedicatedProfile = false;
             _protectVanillaSave = false;
@@ -351,7 +352,8 @@ namespace EasyHKMP.HybridCoop.Infra
             {
                 uint capturedEpoch = _saveEpoch;
                 // N07: Capture snapshot model BEFORE async native save runs so late callbacks never capture a newer profile/state.
-                var capturedModel = BuildSnapshotModel(slotId, true);
+                if (!CoopSlotMetadataStore.TryCaptureForSave(() => BuildSnapshotModel(slotId, true),
+                    callback, ReportMetadataFailure, out HybridCoopSaveFile capturedModel)) return;
                 var bossSummon = HybridCoopManager.Instance?.BossSummon;
                 void SaveNative() => orig(game, slotId, saved =>
                 {
@@ -418,16 +420,27 @@ namespace EasyHKMP.HybridCoop.Infra
         private static HybridCoopSaveFile CloneSnapshot(HybridCoopSaveFile src) =>
             src == null ? null : JsonConvert.DeserializeObject<HybridCoopSaveFile>(JsonConvert.SerializeObject(src));
 
+        private void ReportMetadataFailure(Exception error)
+        {
+            Logger.LogError($"[HybridCoop] Could not prepare co-op save: {error.Message}");
+            Hkmp.Ui.UiManager.InternalChatBox?.AddMessage(MetadataLoadFailed
+                ? Hkmp.Ui.CoopText.Pick("Co-op profile could not be read. Reopen the profile before saving.",
+                    "코옵 프로필을 읽을 수 없습니다. 프로필을 다시 연 뒤 저장하세요.")
+                : Hkmp.Ui.CoopText.Pick("Co-op save failed. Check access to your save folder and retry.",
+                    "코옵 저장에 실패했습니다. 저장 폴더의 접근 권한을 확인하고 다시 시도하세요."));
+        }
+
         private bool SaveBenchListOnly(int slotId, bool dedicated)
         {
-            if (slotId <= 0) return false;
+            if (slotId <= 0 || MetadataLoadFailed) return false;
             string path = GetCoopSavePath(slotId, dedicated);
             // N13: Only ever base bench persistence on disk JSON (unless fresh profile) or an immutable clone of
             // the previously committed _snapshot (NEVER an uncommitted BuildSnapshotModel draft).
-            var existing = (_freshProfileSlot != slotId ? ReadSnapshot(path) : null)
+            if (!CoopSlotMetadataStore.TryCaptureForSave(() =>
+                (_freshProfileSlot != slotId ? ReadSnapshot(path) : null)
                 ?? (_protectedSlot == slotId && _snapshot != null ? CloneSnapshot(_snapshot) : null)
-                ?? new HybridCoopSaveFile { SlotId = slotId };
-
+                ?? new HybridCoopSaveFile { SlotId = slotId },
+                null, ReportMetadataFailure, out HybridCoopSaveFile existing)) return false;
             string steamId = _transport.LocalSteamId ?? "local";
             existing.Players ??= new List<PlayerIndividualSaveData>();
             var individual = existing.Players.Find(p => p.SteamId == steamId);
@@ -443,8 +456,9 @@ namespace EasyHKMP.HybridCoop.Infra
 
         private bool SaveSnapshot(int slotId, bool dedicated)
         {
-            var model = BuildSnapshotModel(slotId, dedicated);
-            return model != null && PersistSnapshotModel(slotId, dedicated, model);
+            if (!CoopSlotMetadataStore.TryCaptureForSave(() => BuildSnapshotModel(slotId, dedicated),
+                null, ReportMetadataFailure, out HybridCoopSaveFile model)) return false;
+            return PersistSnapshotModel(slotId, dedicated, model);
         }
 
         private static IEnumerator CompleteSave(Action<bool> callback, bool written)
@@ -456,11 +470,15 @@ namespace EasyHKMP.HybridCoop.Infra
         private HybridCoopSaveFile BuildSnapshotModel(int slotId, bool dedicated)
         {
             if (slotId <= 0 || PlayerData.instance == null) return null;
+            if (MetadataLoadFailed)
+                throw new IOException("The profile was not loaded completely. Reload the profile before saving.");
             string path = GetCoopSavePath(slotId, dedicated);
+            // Check disk access even when a cached copy exists. A read lock must block the DAT save too.
+            var committed = ReadSnapshot(path);
             // N13: Always construct a detached clone so uncommitted pickups/flags NEVER mutate _snapshot
             // before native .dat SaveGame completes with saved == true.
             var save = (_protectedSlot == slotId && _snapshot != null ? CloneSnapshot(_snapshot) : null)
-                ?? (_freshProfileSlot != slotId ? ReadSnapshot(path) : null)
+                ?? (_freshProfileSlot != slotId ? committed : null)
                 ?? new HybridCoopSaveFile { SlotId = slotId };
             save.SharedBoolFlags = new List<string>(_itemSync.SharedBoolFlags);
             save.CollectedUniquePickups = new List<string>(_itemSync.CollectedUniquePickups);
@@ -540,20 +558,28 @@ namespace EasyHKMP.HybridCoop.Infra
 
         private static HybridCoopSaveFile ReadSnapshot(string path)
         {
-            if (!File.Exists(path)) return null;
             try
             {
-                return JsonConvert.DeserializeObject<HybridCoopSaveFile>(File.ReadAllText(path));
+                return JsonConvert.DeserializeObject<HybridCoopSaveFile>(File.ReadAllText(path))
+                    ?? throw new InvalidDataException("Empty co-op metadata.");
             }
-            catch (JsonException ex)
+            catch (FileNotFoundException)
             {
-                Logger.LogError($"[HybridCoop] Corrupted co-op metadata '{path}': {ex.Message}. Quarantining and continuing.");
+                return null;
+            }
+            catch (Exception ex) when (ex is JsonException or FormatException or InvalidDataException)
+            {
                 try
                 {
-                    string backup = path + ".corrupt." + DateTime.UtcNow.ToString("yyyyMMddHHmmss") + ".bak";
-                    File.Move(path, backup);
+                    string quarantine = $"{path}.corrupt.{DateTime.UtcNow:yyyyMMddHHmmss}.bak";
+                    File.Move(path, quarantine);
+                    Logger.LogWarn($"[HybridCoop] Quarantined corrupted co-op metadata to {quarantine}: {ex.Message}");
                 }
-                catch { }
+                catch (Exception moveEx)
+                {
+                    Logger.LogWarn($"[HybridCoop] Could not quarantine corrupted co-op metadata {path}: {moveEx.Message}");
+                    throw;
+                }
                 return null;
             }
         }
@@ -566,7 +592,10 @@ namespace EasyHKMP.HybridCoop.Infra
 
             _saveEpoch++;
             Benches.Clear();
-            _protectedSlot = slotId;
+            _protectedSlot = 0;
+            _snapshot = null;
+            _resumePosition = null;
+            _initialSpawn = null;
             // N12: Reset host progression rules to defaults before loading so a prior slot's rules never leak.
             HybridCoopManager.Instance?.Config?.ResetRulesToDefaults();
             try
@@ -574,6 +603,10 @@ namespace EasyHKMP.HybridCoop.Infra
                 _snapshot = _freshProfileSlot == slotId
                     ? new HybridCoopSaveFile { SlotId = slotId }
                     : ReadSnapshot(GetCoopSavePath(slotId, UsesDedicatedProfiles));
+                _protectedSlot = slotId;
+                MetadataLoadFailed = false;
+                if (UsesDedicatedProfiles && _freshProfileSlot != slotId)
+                    CoopProgressPolicy.MergeDedicatedSpells(_itemSync.SharedIntFlags, player.GetIntInternal);
                 if (_snapshot == null || _freshProfileSlot == slotId)
                 {
                     HybridCoopManager.Instance?.NpcVote?.FlushPendingDecisions();
@@ -627,6 +660,10 @@ namespace EasyHKMP.HybridCoop.Infra
             }
             catch (Exception e)
             {
+                MetadataLoadFailed = true;
+                _protectedSlot = 0;
+                _snapshot = null;
+                _resumePosition = null;
                 Logger.LogError($"[HybridCoop] Could not load co-op slot {slotId}: {e.Message}");
             }
         }
