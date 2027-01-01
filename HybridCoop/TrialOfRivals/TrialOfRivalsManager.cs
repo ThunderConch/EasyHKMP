@@ -199,10 +199,10 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
     }
 
     private bool CanStartTransition() {
-        if (_returnCoroutine != null) return false;
+        if (_returnCoroutine != null || !IsSceneSettled()) return false;
         var gm = GameManager.UnsafeInstance;
         var hero = HeroController.SilentInstance;
-        if (!gm || !hero || gm.profileID <= 0 || PlayerData.instance == null || _loadout.SaveLocked ||
+        if (!gm || !hero || gm.profileID <= 0 || PlayerData.instance == null || PlayerData.instance.atBench || _loadout.SaveLocked ||
             gm.IsInSceneTransition || hero.cState.dead || hero.controlReqlinquished) return false;
         if (HybridCoopManager.Instance?.Downed?.IsDowned == true) return false;
         return true;
@@ -1990,7 +1990,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                 uint inviteId = ms.Position + 4 <= ms.Length ? r.ReadUInt32() : 0u;
                 bool fromLobby = ms.Position < ms.Length && r.ReadBoolean();
                 if (inviteId == 0u || _closedSessionIds.Contains(inviteId)) break;
-                if (_entry.AwaitingConfirmation) {
+                if (_entry.AwaitingConfirmation && Time.unscaledTime < _entry.ExpiresAt) {
                     // A retransmit or a crossed offer cannot replace an accepted invitation.
                     if (_entry.InviteId != inviteId)
                         SendPacket(TrialEvent.DeclineEntry, w => w.Write(inviteId));

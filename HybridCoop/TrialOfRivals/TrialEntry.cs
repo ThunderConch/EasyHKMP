@@ -36,6 +36,7 @@ internal sealed class TrialEntry {
         // An early host offer may already be buffered when the reliable Start arrives.
         _waitForHost = !host && partnerWantsTrial;
         _launchUntil = now + LoadTimeout;
+        _hostDueUntil = _waitForHost && InviteId == 0 ? _launchUntil : 0f;
         _launchLoading = true;
     }
 
@@ -55,7 +56,6 @@ internal sealed class TrialEntry {
         if (_launchUntil == 0f || now < _launchUntil) return false;
         _launchUntil = 0f;
         // The host can still be in the opening. Their offer then needs a fresh yes.
-        if (_waitForHost && InviteId == 0) _hostDueUntil = now + LoadTimeout;
         _waitForHost = _launchLoading = false;
         return InviteId == 0; // A visible invite can still be accepted manually until its own deadline.
     }

@@ -137,6 +137,26 @@ try {
     }
 
     # CASE 1: Normal install (with checksums.tsv) + LF manifest + I-12 third-party .vanilla.bak + normal uninstall
+    $custom = New-GameCopy 'custom'
+    $list = Join-Path $custom.Lumafly 'InstalledMods.json'
+    [IO.File]::WriteAllText($list, '{"Mods":{"HKMP":{}},"NotInModlinksMods":{"HKMP":{"custom":"keep"}}}')
+    $prior = Get-Sha $list
+    $r = Run-Inst $custom
+    $lost = (Get-Sha $list) -ne $prior
+    $typed = New-GameCopy 'typed'
+    $r = Run-Inst $typed
+    if ($r.Code -ne 0) { throw 'Typed entry fixture installation failed' }
+    $list = Join-Path $typed.Lumafly 'InstalledMods.json'
+    $mods = Get-Content $list -Raw | ConvertFrom-Json
+    $mods.NotInModlinksMods.HKMP.Enabled = 'false'
+    [IO.File]::WriteAllText($list, ($mods | ConvertTo-Json -Depth 10))
+    $prior = Get-Sha $list
+    $r = Run-Inst $typed -Uninstall
+    if ($lost -or $r.Code -ne 2 -or (Get-Sha $list) -ne $prior) {
+        throw "Lumafly conflict overwritten=$lost changed registration retained=$((Get-Sha $list) -eq $prior) rc=$($r.Code)"
+    }
+    Write-Host 'PASS: Windows preserves conflicting and type-changed Lumafly entries'
+
     $c1 = New-GameCopy 'normal'
     $vanMainSha = Get-Sha (Join-Path $c1.Managed 'Assembly-CSharp.dll')
     $vanSibSha = Get-Sha (Join-Path $c1.Managed 'Mono.Cecil.dll')

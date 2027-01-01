@@ -23,4 +23,10 @@
     <Compile Include="../../HybridCoop/Core/CoopSaveJournal.cs" />
     <Compile Include="../../HybridCoop/TrialOfRivals/TrialEnvelope.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="../../HybridCoop/EasyHKMPTransportAdapter.cs" LogicalName="Transport.source" />
+    <EmbeddedResource Include="../../HybridCoop/Core/BossArenaDetector.cs" LogicalName="Arena.source" />
+    <EmbeddedResource Include="../../HybridCoop/TrialOfRivals/TrialOfRivalsManager.cs" LogicalName="Manager.source" />
+    <EmbeddedResource Include="../../HybridCoop/Revive/DownedController.cs" LogicalName="Downed.source" />
+  </ItemGroup>
 </Project>

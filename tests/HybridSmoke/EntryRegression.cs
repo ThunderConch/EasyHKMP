@@ -103,6 +103,16 @@ internal static class EntryRegression {
             }
         }
 
+        var late = new TrialEntry();
+        late.BeginLobbyLaunch(false, true, 10f);
+        late.Arrive(308f);
+        check(late.ExpireLaunch(310f) && !late.EnteringFromLobby(310f),
+            "R7: exhausting the load budget does not start another five minutes of shell suppression");
+        late.BeginLobbyLaunch(false, true, 400f);
+        late.Arrive(401f);
+        check(late.ExpireLaunch(416f) && late.EnteringFromLobby(699f) && !late.EnteringFromLobby(700f),
+            "R7: a late host can still ask, but only inside the original lobby budget");
+
         var waiting = new TrialEntry();
         waiting.BeginLobbyLaunch(false, true, 0f);
         waiting.Arrive(20f);
