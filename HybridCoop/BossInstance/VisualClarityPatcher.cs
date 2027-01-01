@@ -10,6 +10,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
     {
         private const float RemoteEffectAlpha = 0.45f;
 
+        /// <summary>Caps remote sprite and single-color particle opacity at 45% without brightening dimmer effects.</summary>
         public static void ApplyRemoteEffectAlpha(GameObject effectRoot)
         {
             if (effectRoot == null) return;
@@ -48,6 +49,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
                 ApplyRemoteEffectAlpha(effect);
         }
 
+        /// <summary>Applies a neutral tint at 75% opacity for a field ghost and full opacity otherwise.</summary>
         public static void ApplyPartnerGhostStyle(GameObject partnerRoot, bool isFieldGhost)
         {
             if (partnerRoot == null) return;

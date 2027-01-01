@@ -14,4 +14,11 @@
   <ItemGroup>
     <Compile Include="../../HybridCoop/Revive/ReviveEncounterRules.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../../HybridCoop/Revive/RevivePackets.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="../../HKMP/Util/ShadeUpdateChannel.cs" />
+    <Compile Include="../../HybridCoop/Core/CoopSaveJournal.cs" />
+  </ItemGroup>
 </Project>

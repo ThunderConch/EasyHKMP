@@ -1,4 +1,5 @@
 // Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
+using UnityCompat = Hkmp.Util.UnityCompat;
 using System.Collections;
 using System.Collections.Generic;
 using Hkmp.Game.Client.Skin;
@@ -133,10 +134,10 @@ internal abstract class FireballBase : DamageAnimationEffect {
                     ? Random.Range(30, 40)
                     : Random.Range(140, 150);
 
-                dungFlukeRigidBody.velocity = new Vector2(
+                UnityCompat.SetVelocity(dungFlukeRigidBody, new Vector2(
                     randomSpeed * Mathf.Cos(randomAngle * ((float) System.Math.PI / 180f)),
                     randomSpeed * Mathf.Sin(randomAngle * ((float) System.Math.PI / 180f))
-                );
+                ));
 
                 // Set the angular velocity as in the FSM
                 dungFlukeRigidBody.angularVelocity = facingRight ? -100 : 100;
@@ -414,7 +415,7 @@ internal class Fireball : MonoBehaviour {
         // Start playing the animation from the first frame
         _anim.PlayFromFrame(0);
         // Based on which direction the knight is facing, we set the velocity
-        _rb.velocity = Vector2.right * FireballSpeed * xDir;
+        UnityCompat.SetVelocity(_rb, Vector2.right * FireballSpeed * xDir);
 
         // If PvP is enabled, add a DamageHero component to the fireball
         if (shouldDoDamage && damage != 0) {

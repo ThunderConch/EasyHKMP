@@ -18,6 +18,8 @@ internal static class CoopInput {
     // Wired to true while an irreversible NPC branch vote toast is awaiting confirmation so
     // gamepad Up+QuickMap cannot simultaneously trigger Boss Summon / Carry and approve the vote.
     internal static Func<bool> ExclusivePromptActiveProvider;
+    // A summon owns the shared buttons, but must not block the manager's crossed-offer arbitration.
+    internal static Func<bool> SummonPromptActiveProvider;
     internal static bool UseTapReleaseForCarryKey;
 
     private static float _gPressedAt = float.NegativeInfinity;
@@ -30,6 +32,10 @@ internal static class CoopInput {
 
     internal static bool IsTextInputActive => TextInputActiveProvider?.Invoke() == true;
     internal static bool IsExclusivePromptActive => ExclusivePromptActiveProvider?.Invoke() == true;
+    internal static bool IsSummonPromptActive => SummonPromptActiveProvider?.Invoke() == true;
+    internal static bool IsCarryBlocked => IsExclusivePromptActive || IsSummonPromptActive;
+    internal static bool IsVoteInputBlocked => IsSummonPromptActive ||
+        _consumedDeclineFrame == Time.frameCount || _consumedAcceptFrame == Time.frameCount;
 
     internal static void ConsumeAccept() {
         _consumedAcceptFrame = Time.frameCount;
@@ -46,6 +52,7 @@ internal static class CoopInput {
     internal static void ResetForTests() {
         TextInputActiveProvider = null;
         ExclusivePromptActiveProvider = null;
+        SummonPromptActiveProvider = null;
         UseTapReleaseForCarryKey = false;
         _gPressedAt = float.NegativeInfinity;
         _carryTapFrame = -1;
@@ -61,7 +68,7 @@ internal static class CoopInput {
     }
 
     internal static bool CarryPressed() {
-        if (IsTextInputActive || IsExclusivePromptActive) {
+        if (IsTextInputActive || IsCarryBlocked) {
             _gPressedAt = float.NegativeInfinity;
             return false;
         }
@@ -99,14 +106,19 @@ internal static class CoopInput {
         return actions != null && (actions.jump.WasPressed || actions.dash.WasPressed);
     }
 
+    // Down + QuickMap also declines prompts. Guard both Update orders and stop an
+    // existing channel before a prompt can turn the same press into a teleport.
+    private static bool IsWarpBlocked => IsTextInputActive || IsCarryBlocked ||
+        _consumedDeclineFrame == Time.frameCount || _consumedAcceptFrame == Time.frameCount;
+
     internal static bool WarpPressed(KeyCode warpKey) {
-        if (IsTextInputActive) return false;
+        if (IsWarpBlocked) return false;
         var actions = Actions;
         return Input.GetKeyDown(warpKey) || (actions != null && actions.down.IsPressed && actions.quickMap.WasPressed);
     }
 
     internal static bool WarpHeld(KeyCode warpKey, out bool viaGamepad) {
-        if (IsTextInputActive) {
+        if (IsWarpBlocked) {
             viaGamepad = false;
             return false;
         }
@@ -127,6 +139,34 @@ internal static class CoopInput {
         if (IsTextInputActive || _consumedAcceptFrame == Time.frameCount) return false;
         var actions = Actions;
         return Input.GetKeyDown(acceptKey) || (actions != null && actions.up.IsPressed && actions.quickMap.WasPressed);
+    }
+
+    internal struct SummonAcceptGate {
+        internal const float HintDelay = 3.5f;
+        private int _lastHintFrame;
+        private bool _shown;
+        private bool _armed;
+
+        internal void OnHintPainted(float elapsed) {
+            // CoopHud.DelayedWhisper fades in over 0.85 seconds.
+            if (elapsed < HintDelay + 0.425f) return;
+            _lastHintFrame = Time.frameCount;
+            _shown = true;
+        }
+
+        internal bool TryAccept(KeyCode key) {
+            if (!_shown || _lastHintFrame < Time.frameCount - 1 || IsTextInputActive ||
+                _consumedAcceptFrame == Time.frameCount) {
+                _armed = false;
+                return false;
+            }
+
+            bool pressed = AcceptPressed(key);
+            var actions = Actions;
+            if (!pressed && !Input.GetKey(key) && actions != null &&
+                !actions.up.IsPressed && !actions.quickMap.IsPressed) _armed = true;
+            return _armed && pressed;
+        }
     }
 
     // Distinct confirmation for irreversible NPC branch votes (5-11): keyboard AcceptKey (Y, distinct from Carry G)

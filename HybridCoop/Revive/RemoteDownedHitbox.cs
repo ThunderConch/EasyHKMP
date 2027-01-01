@@ -3,13 +3,16 @@ using EasyHKMP.HybridCoop.Core;
 
 namespace EasyHKMP.HybridCoop.Revive
 {
+    /// <summary>Forwards eligible hits on a downed partner's shell while their Shade is absent.</summary>
     [RequireComponent(typeof(BoxCollider2D))]
     public class RemoteDownedHitbox : MonoBehaviour, IHitResponder
     {
         private const float HitCooldown = 0.2f;
         private const int EnemiesLayer = 11;
 
+        /// <summary>Network ID of the partner represented by this shell.</summary>
         public ushort RemotePlayerId { get; private set; }
+        /// <summary>Whether the shell's rescue trigger is enabled.</summary>
         public bool IsActiveDownedTarget { get; private set; }
 
         private HybridPacketRouter _router;
@@ -17,6 +20,7 @@ namespace EasyHKMP.HybridCoop.Revive
         private float _nextHitTime;
         private uint _episode;
 
+        /// <summary>Binds the partner and packet router and prepares an initially disabled trigger.</summary>
         public void Setup(ushort remotePlayerId, HybridPacketRouter router)
         {
             RemotePlayerId = remotePlayerId;
@@ -29,6 +33,7 @@ namespace EasyHKMP.HybridCoop.Revive
             IsActiveDownedTarget = false;
         }
 
+        /// <summary>Toggles the rescue trigger unless the object can damage the hero.</summary>
         public void SetDownedState(bool downed)
         {
             bool enable = downed && _collider && !TryGetComponent<DamageHero>(out _);
@@ -38,6 +43,7 @@ namespace EasyHKMP.HybridCoop.Revive
             _nextHitTime = 0f;
         }
 
+        /// <summary>Forwards rescue damage for a valid strike subject to the episode's hit cooldown.</summary>
         public void Hit(HitInstance hit) => TryHit(hit);
 
         private bool TryHit(HitInstance hit)

@@ -1,4 +1,5 @@
 // Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
+using UnityCompat = Hkmp.Util.UnityCompat;
 using System;
 using GlobalEnums;
 using Hkmp.Api.Client;
@@ -428,8 +429,8 @@ internal class ChatBox : IChatBox {
     /// </summary>
     /// <returns>true if either challenge UI from pantheons or bosses is open; otherwise false.</returns>
     internal static bool IsGodHomeMenuOpen() {
-        var bossChallengeUi = Object.FindObjectsOfType<BossChallengeUI>();
-        var bossDoorChallengeUi = Object.FindObjectsOfType<BossDoorChallengeUI>();
+        var bossChallengeUi = UnityCompat.FindAll<BossChallengeUI>();
+        var bossDoorChallengeUi = UnityCompat.FindAll<BossDoorChallengeUI>();
 
         return bossChallengeUi.Length != 0 || bossDoorChallengeUi.Length != 0;
     }

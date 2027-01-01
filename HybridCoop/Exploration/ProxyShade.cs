@@ -15,6 +15,7 @@ internal sealed class ProxyShade : MonoBehaviour, IHitResponder {
     private const int EnemiesLayer = 11;
     private const int MaxHp = 24;
 
+    private readonly System.Collections.Generic.List<ProxyVoidOrb> _orbs = new();
     private string _scene;
     private uint _shadeId;
     private Renderer _refBody;
@@ -55,10 +56,18 @@ internal sealed class ProxyShade : MonoBehaviour, IHitResponder {
         return shade;
     }
 
+    private bool CanAttack {
+        get {
+            var map = HybridCoopManager.Instance?.MapPins;
+            return map != null && ReviveEncounterRules.CanProxyAttack(isActiveAndEnabled, _hp,
+                _scene, _shadeId, map.PartnerShadeScene, map.PartnerShadeId);
+        }
+    }
+
     private void Update() {
         var hero = HeroController.SilentInstance;
-        if (!hero) {
-            Destroy(gameObject);
+        if (!hero || !CanAttack) {
+            Retire();
             return;
         }
 
@@ -124,10 +133,13 @@ internal sealed class ProxyShade : MonoBehaviour, IHitResponder {
         NativeFx.PlaySfx(NativeFx.TryGetShadowDashClip(), 0.46f, 1.15f);
         var go = new GameObject("HybridCoop Proxy Shade Orb");
         go.transform.position = transform.position;
-        go.AddComponent<ProxyVoidOrb>().Launch(dir * 8.0f, _refBody);
+        var orb = go.AddComponent<ProxyVoidOrb>();
+        _orbs.Add(orb);
+        orb.Launch(this, dir * 8.0f, _refBody);
     }
 
     public void Hit(HitInstance hit) {
+        if (!CanAttack) return;
         int damage = RemoteDownedHitbox.GetReviveHitDamage(hit, awakening: false);
         if (damage <= 0) return;
 
@@ -147,42 +159,52 @@ internal sealed class ProxyShade : MonoBehaviour, IHitResponder {
         }
 
         if (_hp <= 0) {
+            Retire();
             SoulAscend.Launch(transform.position, _refBody);
             _onDefeated?.Invoke(_scene, _shadeId);
-            Destroy(gameObject);
         } else {
             NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.36f, 1.42f);
             NativeFx.PlaySfx(NativeFx.TryGetWallJumpClip(), 0.24f, 1.28f);
         }
     }
 
+    internal void Retire() {
+        // Unity defers Destroy until end of frame. Revoke collision and projectile damage synchronously.
+        enabled = false;
+        if (TryGetComponent<BoxCollider2D>(out var collider)) collider.enabled = false;
+        ClearOrbs();
+        Destroy(gameObject);
+    }
+
+    private void ClearOrbs() {
+        foreach (var orb in _orbs) {
+            if (!orb) continue;
+            orb.enabled = false;
+            Destroy(orb.gameObject);
+        }
+        _orbs.Clear();
+    }
+
     private void OnDestroy() {
-        ProxyVoidOrb.ClearAll();
+        ClearOrbs();
         _flare?.Dispose();
     }
 
     private sealed class ProxyVoidOrb : MonoBehaviour {
-        private static readonly System.Collections.Generic.List<ProxyVoidOrb> Active = new();
+        private ProxyShade _owner;
         private Vector3 _vel;
         private SoulFlare _flare;
         private float _born;
 
-        internal static void ClearAll() {
-            for (int i = Active.Count - 1; i >= 0; i--) {
-                if (Active[i]) Destroy(Active[i].gameObject);
-            }
-            Active.Clear();
-        }
-
-        internal void Launch(Vector3 velocity, Renderer refBody) {
+        internal void Launch(ProxyShade owner, Vector3 velocity, Renderer refBody) {
+            _owner = owner;
             _vel = velocity;
             _born = Time.time;
             _flare = new SoulFlare(gameObject, refBody);
-            Active.Add(this);
         }
 
         private void Update() {
-            if (Time.time - _born > 2.6f) {
+            if (!_owner || !_owner.CanAttack || Time.time - _born > 2.6f) {
                 Destroy(gameObject);
                 return;
             }
@@ -200,7 +222,7 @@ internal sealed class ProxyShade : MonoBehaviour, IHitResponder {
         }
 
         private void OnDestroy() {
-            Active.Remove(this);
+            if (_owner) _owner._orbs.Remove(this);
             _flare?.Dispose();
         }
     }

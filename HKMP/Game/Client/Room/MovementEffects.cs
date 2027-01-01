@@ -1,4 +1,5 @@
 // Part of Easy HKMP (2026-12), licensed under LGPL-2.1 like HKMP. See FORK_CHANGES.md.
+using UnityCompat = Hkmp.Util.UnityCompat;
 using System;
 using Hkmp.Networking.Packet.Data;
 using UnityEngine;
@@ -96,7 +97,7 @@ internal class MovementEffects {
                 position.x,
                 position.y,
                 PlayerData.instance.GetInt(nameof(PlayerData.environmentType)),
-                HeroController.instance.GetComponent<Rigidbody2D>().velocity.x
+                UnityCompat.Velocity(HeroController.instance.GetComponent<Rigidbody2D>()).x
             ]
         });
     }
@@ -135,7 +136,7 @@ internal class MovementEffects {
         _effectPlayer = playerObject;
         _effectBody = new GameObject("HKMP Effect Body").AddComponent<Rigidbody2D>();
         _effectBody.gravityScale = 0f;
-        _effectBody.velocity = new Vector2(values[3], 0f);
+        UnityCompat.SetVelocity(_effectBody, new Vector2(values[3], 0f));
 
         try {
             playerData.SetIntInternal(nameof(PlayerData.environmentType), (int) values[2]);

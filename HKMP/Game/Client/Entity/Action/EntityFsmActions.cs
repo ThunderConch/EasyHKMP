@@ -1,4 +1,5 @@
 // Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
+using UnityCompat = Hkmp.Util.UnityCompat;
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -686,7 +687,7 @@ internal static class EntityFsmActions {
                 return;
             }
 
-            rigidBody.velocity = new Vector2(x, y);
+            UnityCompat.SetVelocity(rigidBody, new Vector2(x, y));
 
             if (!action.FSM.IsNone) {
                 FSMUtility.LocateFSM(go, action.FSM.Value).SendEvent(action.FSMEvent.Value);
@@ -805,7 +806,7 @@ internal static class EntityFsmActions {
                 return;
             }
 
-            rigidBody.velocity = new Vector2(speedX, speedY);
+            UnityCompat.SetVelocity(rigidBody, new Vector2(speedX, speedY));
         }
     }
     
@@ -951,10 +952,10 @@ internal static class EntityFsmActions {
             num += Random.Range(-action.spread.Value, action.spread.Value);
         }
 
-        rigidBody.velocity = new Vector2(
+        UnityCompat.SetVelocity(rigidBody, new Vector2(
             action.speed.Value * Mathf.Cos(num * ((float)System.Math.PI / 180f)),
             action.speed.Value * Mathf.Sin(num * ((float)System.Math.PI / 180f))
-        );
+        ));
     }
 
     #endregion
@@ -1613,7 +1614,7 @@ internal static class EntityFsmActions {
             return false;
         }
 
-        var vector = action.vector.IsNone ? rigidbody.velocity : action.vector.Value;
+        var vector = action.vector.IsNone ? UnityCompat.Velocity(rigidbody) : action.vector.Value;
         if (!action.x.IsNone) {
             vector.x = action.x.Value;
         }
@@ -1644,7 +1645,7 @@ internal static class EntityFsmActions {
             return;
         }
 
-        rigidbody.velocity = vector;
+        UnityCompat.SetVelocity(rigidbody, vector);
     }
     
     #endregion
@@ -2186,7 +2187,7 @@ internal static class EntityFsmActions {
         var x = speed * Mathf.Cos(angle * ((float) System.Math.PI / 180f));
         var y = speed * Mathf.Sin(angle * ((float) System.Math.PI / 180f));
 
-        rigidbody.velocity = new Vector2(x, y);
+        UnityCompat.SetVelocity(rigidbody, new Vector2(x, y));
     }
 
     #endregion
@@ -3189,7 +3190,7 @@ internal static class EntityFsmActions {
             var gameObject = FlungObjects[i];
             var position = gameObject.transform.position;
             var rigidBody = gameObject.GetComponent<Rigidbody2D>();
-            var velocity = rigidBody == null ? Vector2.zero : rigidBody.velocity;
+            var velocity = rigidBody == null ? Vector2.zero : UnityCompat.Velocity(rigidBody);
 
             data.Packet.Write(position.x);
             data.Packet.Write(position.y);
@@ -3216,7 +3217,7 @@ internal static class EntityFsmActions {
 
             var rigidBody = gameObject.GetComponent<Rigidbody2D>();
             if (rigidBody != null) {
-                rigidBody.velocity = velocity;
+                UnityCompat.SetVelocity(rigidBody, velocity);
             }
         }
     }
@@ -3473,7 +3474,7 @@ internal static class EntityFsmActions {
             return;
         }
 
-        rigidbody.isKinematic = action.isKinematic.Value;
+        UnityCompat.SetKinematic(rigidbody, action.isKinematic.Value);
     }
 
     #endregion

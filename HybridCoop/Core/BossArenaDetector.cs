@@ -7,23 +7,29 @@ using UnitySceneManager = UnityEngine.SceneManagement.SceneManager;
 
 namespace EasyHKMP.HybridCoop.Core
 {
+    /// <summary>Classifies scenes for shared encounters and distinguishes potential arenas from active fights.</summary>
     public static class BossArenaDetector
     {
         private static int _cachedSceneHandle;
         private static float _nextScan;
+        private static int _scanFrame = -1;
         private static bool _liveRegularBoss;
 
+        /// <summary>Checks whether the current encounter uses combat revival rules rather than field rules.</summary>
         public static bool IsReviveRuleScene() => DetectCurrentEncounter() != EncounterType.Field;
 
+        /// <summary>Checks whether the named or active room belongs to a Pantheon encounter.</summary>
         public static bool IsPantheonScene(string sceneName = null)
         {
             sceneName ??= UnitySceneManager.GetActiveScene().name;
             return ReviveEncounterRules.GodhomeEncounter(sceneName, BossSequenceController.IsInSequence) == EncounterType.Pantheon;
         }
 
+        /// <summary>Identifies the Godhome spa used as a rest stop.</summary>
         public static bool IsPantheonSpaScene(string sceneName = null) =>
             string.Equals(sceneName ?? UnitySceneManager.GetActiveScene().name, "GG_Spa", StringComparison.OrdinalIgnoreCase);
 
+        /// <summary>Recognizes the Bronze, Silver and Gold arenas, excluding the lobby.</summary>
         public static bool IsColosseumScene(string sceneName = null)
         {
             sceneName ??= UnitySceneManager.GetActiveScene().name;
@@ -34,25 +40,30 @@ namespace EasyHKMP.HybridCoop.Core
             "Dream_01_False_Knight" or "Dream_02_Mage_Lord" or "Dream_03_Infected_Knight" or "Dream_04_White_Defender" or
             "Dream_Mighty_Zote" or "Grimm_Nightmare" or "Dream_Final_Boss";
 
+        /// <summary>Recognizes dream bosses and Godhome combat rooms.</summary>
         public static bool IsDreamEncounter(string sceneName = null)
         {
             sceneName ??= UnitySceneManager.GetActiveScene().name;
             return IsDreamBossScene(sceneName) || ReviveEncounterRules.IsGodhomeBossRoom(sceneName);
         }
 
+        /// <summary>Identifies Radiance fights whose arena rises during combat.</summary>
         public static bool IsAscendingArena(string sceneName = null)
         {
             sceneName ??= UnitySceneManager.GetActiveScene().name;
             return sceneName is "Dream_Final_Boss" or "GG_Radiance";
         }
 
+        /// <summary>Checks a scene name for a known arena or a loaded room with a potential boss.</summary>
         public static bool IsBossCandidateScene(string sceneName) => !string.IsNullOrEmpty(sceneName) &&
             (IsDreamEncounter(sceneName) || IsColosseumScene(sceneName) ||
              IsBossCandidateScene(UnitySceneManager.GetSceneByName(sceneName)));
 
+        /// <summary>Checks a valid scene for a recognized arena or boss, including dormant encounters.</summary>
         public static bool IsBossCandidateScene(Scene scene) => scene.IsValid() &&
             (IsDreamEncounter(scene.name) || IsColosseumScene(scene.name) || HasBossInRoom(scene, false));
 
+        /// <summary>Chooses the active encounter's revival category, falling back to field rules.</summary>
         public static EncounterType DetectCurrentEncounter()
         {
             Scene scene = UnitySceneManager.GetActiveScene();
@@ -67,8 +78,10 @@ namespace EasyHKMP.HybridCoop.Core
         internal static bool HasLiveRegularBoss(Scene scene, bool refresh = false)
         {
             float now = Time.unscaledTime;
-            if (refresh || scene.handle != _cachedSceneHandle || now >= _nextScan)
+            // Several callers ask for a fresh answer in one frame, and each scan walks every object in the room.
+            if ((refresh && Time.frameCount != _scanFrame) || scene.handle != _cachedSceneHandle || now >= _nextScan)
             {
+                _scanFrame = Time.frameCount;
                 _cachedSceneHandle = scene.handle;
                 _nextScan = now + 0.35f;
                 _liveRegularBoss = HasBossInRoom(scene, true);
@@ -126,7 +139,7 @@ namespace EasyHKMP.HybridCoop.Core
             ["Fungus3_archive_02"] = d => !d.defeatedMegaJelly && !d.killedMegaJellyfish,
             ["Ruins1_23"] = d => !d.killedMageKnight,
             ["Ruins1_24"] = d => !d.mageLordDefeated,
-            // P3-3: The game saves this arena under the neighbouring room's name, and only when the player leaves the room.
+            // The battle is persisted under the adjacent room on exit, even if the spell was not collected.
             ["Ruins1_31b"] = d => d.fireballLevel < 2 && !IsSavedAsDone("Battle Scene v2", "Ruins1_31"),
             ["Ruins2_03"] = d => !d.killedBlackKnight,
             ["Ruins2_11"] = d => !d.collectorDefeated,

@@ -1,4 +1,5 @@
 // Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
+using UnityCompat = Hkmp.Util.UnityCompat;
 using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -1022,7 +1023,7 @@ internal class AnimationManager {
         var velY = speed * Mathf.Sin(angle * ((float) System.Math.PI / 180f));
 
         // Set the velocity so it starts moving
-        nailRigidBody.velocity = new Vector2(velX, velY);
+        UnityCompat.SetVelocity(nailRigidBody, new Vector2(velX, velY));
 
         // Wait for the remaining duration of the death animation
         yield return new WaitForSeconds(remainingDuration);
@@ -1054,7 +1055,7 @@ internal class AnimationManager {
         var headAngle = 15f * Mathf.Cos((facingRight ? 100f : 80f) * ((float) System.Math.PI / 180f));
 
         // Now set the velocity as this angle
-        headRigidBody.velocity = new Vector2(headAngle, headAngle);
+        UnityCompat.SetVelocity(headRigidBody, new Vector2(headAngle, headAngle));
 
         // Finally add required torque (according to the FSM)
         headRigidBody.AddTorque(facingRight ? 20f : -20f);

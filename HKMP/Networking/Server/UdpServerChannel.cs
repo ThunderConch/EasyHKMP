@@ -27,6 +27,7 @@ internal class UdpServerChannel : IServerChannel {
     /// Create the channel and bind it to the given port.
     /// </summary>
     /// <param name="port">The port to listen on.</param>
+    /// <param name="localOnly">Bind only to the loopback interface when true.</param>
     public UdpServerChannel(int port, bool localOnly) {
         Name = $"UDP:{port}";
 

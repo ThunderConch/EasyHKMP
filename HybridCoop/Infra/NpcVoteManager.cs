@@ -11,16 +11,24 @@ using UnitySceneManager = UnityEngine.SceneManagement.SceneManager;
 
 namespace EasyHKMP.HybridCoop.Infra
 {
+    /// <summary>Identifies the message exchanged for a shared NPC story choice.</summary>
     public enum NpcVoteEvent : byte
     {
+        /// <summary>Requests the partner's consent to a particular branch.</summary>
         Propose,
+        /// <summary>Grants permission for the proposer to proceed with the requested choice.</summary>
         Accept,
+        /// <summary>Refuses the proposed choice before it takes effect.</summary>
         Decline,
+        /// <summary>Withdraws a pending vote or the permission previously granted for it.</summary>
         Cancel,
+        /// <summary>Reports that the proposer has set the approved story flag.</summary>
         Commit,
+        /// <summary>Replays a previously committed choice when synchronizing progress.</summary>
         SyncDecision
     }
 
+    /// <summary>Gates irreversible story choices on partner consent and synchronizes committed flags.</summary>
     public class NpcVoteManager : MonoBehaviour
     {
         private const float VoteTimeoutSeconds = 30f;
@@ -71,6 +79,7 @@ namespace EasyHKMP.HybridCoop.Infra
         internal IReadOnlyCollection<string> Decisions => _decisions;
         internal bool HasActiveVote => _outgoing != null || _incoming != null;
 
+        /// <summary>Registers the vote receiver and hooks story events, flag writes and scene changes.</summary>
         public void Initialize(IHybridTransport transport, HybridPacketRouter router,
             NpcVoteToastUI ui, HostConfigSettings config)
         {
@@ -91,6 +100,11 @@ namespace EasyHKMP.HybridCoop.Infra
             {
                 Send(NpcVoteEvent.Cancel, _outgoing);
                 ClearOutgoing(false);
+            }
+            if (_incoming != null && Time.realtimeSinceStartup >= _incoming.Deadline)
+            {
+                Answer(_incoming, false);
+                _ui?.Hide();
             }
         }
 
@@ -163,6 +177,7 @@ namespace EasyHKMP.HybridCoop.Infra
             return value;
         }
 
+        /// <summary>Commits immediately offline, otherwise requests consent or cancels a conflicting choice.</summary>
         public void RequestBranchAgreement(string branchId, string displayText, Action onCommit, Action onCancel)
         {
             if (!_transport.IsConnected)
@@ -172,7 +187,7 @@ namespace EasyHKMP.HybridCoop.Infra
             }
 
             if (_outgoing != null || _incoming != null || !Choices.ContainsKey(branchId) ||
-                ConflictsWithDecision(branchId))
+                !CanPropose(branchId))
             {
                 onCancel?.Invoke();
                 return;
@@ -192,6 +207,7 @@ namespace EasyHKMP.HybridCoop.Infra
             Send(NpcVoteEvent.Propose, _outgoing);
         }
 
+        /// <summary>Dismisses both sides' pending choices and clears outstanding permissions locally.</summary>
         public void CancelPendingVote(string reason)
         {
             ClearOutgoing(false);
@@ -223,16 +239,26 @@ namespace EasyHKMP.HybridCoop.Infra
             }
         }
 
+        private bool CanPropose(string branch)
+        {
+            string other = Alternative(branch);
+            return !_localPermits.ContainsKey(branch) && !_remotePermits.ContainsKey(branch) &&
+                !_decisions.Contains(branch) && !_pendingSyncedDecisions.Contains(branch) &&
+                (other == null || !_pendingSyncedDecisions.Contains(other)) && !ConflictsWithDecision(branch);
+        }
+
+        private static string Alternative(string branch) => branch switch
+        {
+            NailsmithKill => NailsmithSpare,
+            NailsmithSpare => NailsmithKill,
+            GrimmBanish => GrimmRitual,
+            GrimmRitual => GrimmBanish,
+            _ => null
+        };
+
         private bool ConflictsWithDecision(string branch)
         {
-            string other = branch switch
-            {
-                NailsmithKill => NailsmithSpare,
-                NailsmithSpare => NailsmithKill,
-                GrimmBanish => GrimmRitual,
-                GrimmRitual => GrimmBanish,
-                _ => null
-            };
+            string other = Alternative(branch);
             return other != null && (_decisions.Contains(other) || _localPermits.ContainsKey(other) ||
                 _remotePermits.ContainsKey(other));
         }
@@ -256,10 +282,17 @@ namespace EasyHKMP.HybridCoop.Infra
                         break;
                     case NpcVoteEvent.Accept:
                         if (Matches(_outgoing, vote))
-                            ClearOutgoing(true);
+                        {
+                            bool valid = Time.realtimeSinceStartup < _outgoing.Deadline && CanPropose(vote.Branch);
+                            if (!valid) Send(NpcVoteEvent.Cancel, vote);
+                            ClearOutgoing(valid);
+                        }
+                        else if (_localPermits.TryGetValue(vote.Branch, out int active) && active == vote.Number)
+                        {
+                            // Duplicate acceptance must not revoke the other peer's permit during a long ritual.
+                        }
                         else
-                            // Late/stale Accept for an already-cancelled proposal: notify partner to clear _remotePermits (M2-09).
-                            Send(NpcVoteEvent.Cancel, vote);
+                            Send(_decisions.Contains(vote.Branch) ? NpcVoteEvent.Commit : NpcVoteEvent.Cancel, vote);
                         break;
                     case NpcVoteEvent.Decline when Matches(_outgoing, vote):
                         ClearOutgoing(false);
@@ -279,30 +312,34 @@ namespace EasyHKMP.HybridCoop.Infra
                         if (_remotePermits.TryGetValue(vote.Branch, out int accepted) && accepted == vote.Number)
                         {
                             _remotePermits.Remove(vote.Branch);
-                            ApplyDecision(vote.Branch);
+                            ReceiveDecision(vote.Branch);
                         }
                         break;
                     case NpcVoteEvent.SyncDecision:
-                        if (!ConflictsWithDecision(vote.Branch))
-                        {
-                            if (CanApplyDecisions)
-                                ApplyDecision(vote.Branch);
-                            else if (!_pendingSyncedDecisions.Contains(vote.Branch))
-                                _pendingSyncedDecisions.Add(vote.Branch);
-                        }
+                        ReceiveDecision(vote.Branch);
                         break;
                 }
             }
         }
 
+        private void ReceiveDecision(string branch)
+        {
+            if (ConflictsWithDecision(branch)) return;
+            if (CanApplyDecisions)
+                ApplyDecision(branch);
+            else if (!_pendingSyncedDecisions.Contains(branch))
+                _pendingSyncedDecisions.Add(branch);
+        }
+
         private void ReceiveProposal(Vote vote)
         {
             // Ignore late out-of-order Propose whose Cancel/Commit already arrived (M2-09).
-            if (_closedRemoteVotes.Contains(vote.Number))
+            if (_closedRemoteVotes.Contains(vote.Number) || Matches(_incoming, vote) ||
+                (_remotePermits.TryGetValue(vote.Branch, out int active) && active == vote.Number))
                 return;
 
-            if (_incoming != null || ConflictsWithDecision(vote.Branch) ||
-                (_outgoing != null && _transport.IsHost) || _remotePermits.ContainsKey(vote.Branch))
+            if (_incoming != null || !CanPropose(vote.Branch) ||
+                (_outgoing != null && _transport.IsHost))
             {
                 Send(NpcVoteEvent.Decline, vote);
                 return;
@@ -315,6 +352,7 @@ namespace EasyHKMP.HybridCoop.Infra
             }
             // Cancel any active Carry offer/whisper on receiver before presenting an irreversible vote (5-11).
             HybridCoopManager.Instance?.Carry?.CancelPendingOfferForExclusivePrompt();
+            vote.Deadline = Time.realtimeSinceStartup + VoteTimeoutSeconds;
             _incoming = vote;
             _ui?.ShowVote(Choices[vote.Branch], VoteTimeoutSeconds,
                 () => Answer(vote, true), () => Answer(vote, false));
@@ -325,8 +363,11 @@ namespace EasyHKMP.HybridCoop.Infra
             if (_incoming != vote)
                 return;
             _incoming = null;
+            yes = yes && Time.realtimeSinceStartup < vote.Deadline && CanPropose(vote.Branch);
             if (yes)
                 _remotePermits[vote.Branch] = vote.Number;
+            else
+                _closedRemoteVotes.Add(vote.Number);
             Send(yes ? NpcVoteEvent.Accept : NpcVoteEvent.Decline, vote);
         }
 

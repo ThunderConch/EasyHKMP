@@ -6,6 +6,7 @@ using UnitySceneManager = UnityEngine.SceneManagement.SceneManager;
 
 namespace EasyHKMP.HybridCoop.Exploration
 {
+    /// <summary>Projects the partner and their recoverable Shade onto the game map.</summary>
     public class MapPinTracker : MonoBehaviour
     {
         private IHybridTransport _transport;
@@ -21,15 +22,22 @@ namespace EasyHKMP.HybridCoop.Exploration
         private MonotonicSequenceGate _shadeSeqGate;
         private uint _locallyClearedShadeId;
 
+        /// <summary>Scene in the most recent partner position report.</summary>
         public string PartnerScene { get; private set; }
+        /// <summary>Latest partner position in world coordinates.</summary>
         public Vector3 PartnerPosition { get; private set; }
+        /// <summary>Last grounded position in this scene, available while the latest position report is less than 1.5 seconds old.</summary>
         public Vector3? LastKnownPartnerGroundPos =>
             PartnerScene == UnitySceneManager.GetActiveScene().name && Time.unscaledTime - _positionReceivedAt < 1.5f
                 ? _groundPosition : null;
+        /// <summary>Scene of the current partner Shade, or null when no Shade is tracked.</summary>
         public string PartnerShadeScene { get; private set; }
+        /// <summary>World coordinates of the Shade while a Shade scene is set.</summary>
         public Vector3 PartnerShadePosition { get; private set; }
+        /// <summary>Death identifier used to ignore updates for a Shade already cleared locally.</summary>
         public uint PartnerShadeId { get; private set; }
 
+        /// <summary>Subscribes to partner disconnects and map events for the lifetime of this component.</summary>
         public void Initialize(IHybridTransport transport)
         {
             _transport = transport;
@@ -38,6 +46,7 @@ namespace EasyHKMP.HybridCoop.Exploration
             On.GameMap.CloseQuickMap += OnCloseMap;
         }
 
+        /// <summary>Refreshes the map pin and discards the previous ground position when the partner changes scenes.</summary>
         public void UpdatePartnerTransform(string scene, Vector3 pos, bool onGround, Vector2? mapPosition = null)
         {
             if (PartnerScene != scene)
@@ -51,6 +60,7 @@ namespace EasyHKMP.HybridCoop.Exploration
             UpdatePins();
         }
 
+        /// <summary>Updates the Shade pin or removes it when the reported scene is empty or None.</summary>
         public void UpdatePartnerShade(string scene, Vector3 pos, Vector2? mapPosition = null, uint shadeId = 0, uint shadeSeq = 0)
         {
             // S9: Reject out-of-order stale shade positions arriving after a newer clear/position update.

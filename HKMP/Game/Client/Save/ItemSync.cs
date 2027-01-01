@@ -1,4 +1,5 @@
 // Part of Easy HKMP (2026-12), licensed under LGPL-2.1 like HKMP. See FORK_CHANGES.md.
+using UnityCompat = Hkmp.Util.UnityCompat;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -605,7 +606,7 @@ internal class ItemSync {
         CheckOpenedDoor();
 
         if (_grants.Count > 0 && CanGive()) {
-            var isTaking = Object.FindObjectsOfType<PersistentBoolItem>().Any(IsTaking);
+            var isTaking = UnityCompat.FindAll<PersistentBoolItem>().Any(IsTaking);
             var isTrading = _grants.Any(IsForTrade) && (IsTalkingToNailsmith() || IsShopOpen());
             var askedCounter = _grants.Any(IsForQuestion) ? GetAskedCounter() : null;
             if (isTrading) {
@@ -823,7 +824,7 @@ internal class ItemSync {
     /// <summary>
     /// Whether a shop is open, such as that of Iselda or Lemm.
     /// </summary>
-    private static bool IsShopOpen() => Object.FindObjectsOfType<PlayMakerFSM>()
+    private static bool IsShopOpen() => UnityCompat.FindAll<PlayMakerFSM>()
         .Any(fsm => fsm.FsmName == ShopFsm && !ShopQuietStates.Contains(fsm.ActiveStateName));
 
     /// <summary>
@@ -836,7 +837,7 @@ internal class ItemSync {
     private bool RefreshTrades() {
         var pd = PlayerData.instance;
         var isDone = true;
-        foreach (var fsm in Object.FindObjectsOfType<PlayMakerFSM>()) {
+        foreach (var fsm in UnityCompat.FindAll<PlayMakerFSM>()) {
             if (fsm.FsmName == ShopFsm && !ShopQuietStates.Contains(fsm.ActiveStateName)) {
                 isDone &= RefreshShop(fsm, pd);
             } else if (fsm.FsmName == ConversationFsm && fsm.ActiveStateName != "Idle" &&
@@ -910,7 +911,7 @@ internal class ItemSync {
     /// <param name="reason">Why, for the log.</param>
     /// <returns>Whether that is done, not while the question is still being written.</returns>
     private static bool AnswerQuestionNo(string reason) {
-        var question = Object.FindObjectsOfType<PlayMakerFSM>().FirstOrDefault(fsm =>
+        var question = UnityCompat.FindAll<PlayMakerFSM>().FirstOrDefault(fsm =>
             fsm.FsmName == QuestionBoxFsm && fsm.gameObject.name == QuestionBoxName
         );
         if (!question || question.ActiveStateName != "Ready for Input") {
@@ -938,7 +939,7 @@ internal class ItemSync {
     }
 
     private static IEnumerable<PersistentBoolItem> FindObjects(PersistentItemKey key) =>
-        Object.FindObjectsOfType<PersistentBoolItem>(true)
+        UnityCompat.FindAll<PersistentBoolItem>(true)
             .Where(item => GetKey(item) == key);
 
     private static PlayMakerFSM GetItemFsm(PersistentBoolItem item) =>
@@ -1243,7 +1244,7 @@ internal class ItemSync {
     /// Remove the objects in this room that hold something that the local player has now. Not all of them are stored as taken.
     /// </summary>
     private static void RemoveObjectsWith(string name) {
-        foreach (var fsm in Object.FindObjectsOfType<PlayMakerFSM>(true).Where(fsm => fsm.FsmName == "Shiny Control").ToList()) {
+        foreach (var fsm in UnityCompat.FindAll<PlayMakerFSM>(true).Where(fsm => fsm.FsmName == "Shiny Control").ToList()) {
             if (fsm.FsmVariables.FindFsmString("PD Bool Name")?.Value == name ||
                 fsm.FsmVariables.FindFsmBool("Charm")?.Value == true &&
                 "gotCharm_" + fsm.FsmVariables.FindFsmInt("Charm ID")?.Value == name) {
