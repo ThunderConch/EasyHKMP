@@ -397,6 +397,142 @@ Gameplay.Run(Check);
           !EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.ShouldRelayPacket(209) &&
           !EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.DispatchIncoming(true, 1, 1, 209, new byte[] { 1 }, (_, _, _) => dispatchedCount++),
         "R8: EasyHKMPTransportDispatch rejects unallocated packet ID 209");
+
+    // ---- 68e404e Re-Audit Shared Regression Suite (D20/M15, N14, N15, N16, S2, I-19/I-20) ----
+    // D20 / M15: Real EasyHKMPTransportDispatch.SendOutgoing / RelayPacket / DispatchIncoming enqueue count verification (200..207 on shade-revive)
+    foreach (HybridPacketId pid in Enum.GetValues(typeof(HybridPacketId))) {
+        byte raw = (byte)pid;
+        int relSent = 0, unrelSent = 0, relayed = 0, incoming = 0;
+        bool okRel = EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.SendOutgoing(
+            true, raw, new byte[] { 1, 2 }, 2048, true, (_, _) => relSent++, (_, _) => unrelSent++);
+        bool okUnrel = EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.SendOutgoing(
+            true, raw, new byte[] { 3 }, 2048, false, (_, _) => relSent++, (_, _) => unrelSent++);
+        bool okRelay = EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.RelayPacket(raw, true, () => relayed++);
+        bool okIn = EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.DispatchIncoming(
+            true, 7, 7, raw, new byte[] { 4 }, (_, _, _) => incoming++);
+        Check(okRel && okUnrel && okRelay && okIn && relSent == 1 && unrelSent == 1 && relayed == 1 && incoming == 1,
+            $"D20/M15: EasyHKMPTransportDispatch enqueues exactly once for {pid} ({raw}) across reliable/unreliable/relay/incoming");
+    }
+    int rejectedEnqueues = 0;
+    foreach (byte badId in new byte[] { 199, 208, 209 }) {
+        bool s1 = EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.SendOutgoing(
+            true, badId, new byte[] { 1 }, 2048, true, (_, _) => rejectedEnqueues++, (_, _) => rejectedEnqueues++);
+        bool r1 = EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.RelayPacket(badId, true, () => rejectedEnqueues++);
+        bool i1 = EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.DispatchIncoming(
+            true, 7, 7, badId, new byte[] { 1 }, (_, _, _) => rejectedEnqueues++);
+        Check(!s1 && !r1 && !i1, $"D20/M15: EasyHKMPTransportDispatch drops unallocated ID {badId}");
+    }
+    EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.SendOutgoing(false, 200, new byte[] { 1 }, 2048, true, (_, _) => rejectedEnqueues++, (_, _) => rejectedEnqueues++);
+    EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.RelayPacket(200, false, () => rejectedEnqueues++);
+    EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.DispatchIncoming(true, 7, 8, 200, new byte[] { 1 }, (_, _, _) => rejectedEnqueues++);
+    Check(rejectedEnqueues == 0, "D20/M15: EasyHKMPTransportDispatch enqueues 0 times on disconnected, invalid pair, wrong sender, or bad ID");
+
+    // N15: BossSettings server-side monotonic seq extraction (seq 12 accepted, stale seq 11 rejected, [0xFF, 0xFE] room notice ignored)
+    byte[] MakeBossSettings(bool share, uint seq) {
+        using var ms = new MemoryStream();
+        using var bw = new BinaryWriter(ms);
+        bw.Write(1.5f); bw.Write(1.0f); bw.Write(false); bw.Write(false); bw.Write(share); bw.Write(seq);
+        return ms.ToArray();
+    }
+    var n15Gate = new MonotonicSequenceGate();
+    bool ex12 = EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.TryExtractHostShareFieldEnemies(
+        (byte)HybridPacketId.BossSettings, MakeBossSettings(true, 12u), out bool share12, out uint seq12);
+    Check(ex12 && share12 && seq12 == 12u && n15Gate.TryAccept(seq12),
+        "N15: server extracts and accepts newer seq=12 ShareFieldEnemies=ON");
+    bool ex11 = EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.TryExtractHostShareFieldEnemies(
+        (byte)HybridPacketId.BossSettings, MakeBossSettings(false, 11u), out bool share11, out uint seq11);
+    Check(ex11 && !share11 && seq11 == 11u && !n15Gate.TryAccept(seq11),
+        "N15: server rejects stale out-of-order seq=11 ShareFieldEnemies=OFF");
+    Check(!EasyHKMP.HybridCoop.EasyHKMPTransportDispatch.TryExtractHostShareFieldEnemies(
+        (byte)HybridPacketId.BossSettings, new byte[] { 0xFF, 0xFE, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 }, out _, out _),
+        "N15: server ignores [0xFF, 0xFE] room-latch notices when syncing HybridShareFieldEnemies");
+
+    // N14: CoopSlotMetadataStore quarantines JSON before native clear, aborts if locked, restores on native fail, deletes on native success
+    string n14Dir = Path.Combine(Path.GetTempPath(), "EasyHKMP-n14-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(n14Dir);
+    try {
+        string metaPath = Path.Combine(n14Dir, "hybrid_coop_slot1.json");
+        File.WriteAllText(metaPath, "{\"SlotId\":1,\"old\":true}");
+        using (var lockStream = new FileStream(metaPath, FileMode.Open, FileAccess.Read, FileShare.Read)) {
+            bool lockedMove = CoopSlotMetadataStore.TryQuarantineBeforeClear(metaPath, out string lockedQ);
+            Check(!lockedMove && lockedQ == null && File.Exists(metaPath),
+                "N14: TryQuarantineBeforeClear aborts BEFORE native .dat clear when JSON is read-locked");
+        }
+        bool unlockedMove = CoopSlotMetadataStore.TryQuarantineBeforeClear(metaPath, out string q1);
+        Check(unlockedMove && !File.Exists(metaPath) && File.Exists(q1),
+            "N14: TryQuarantineBeforeClear moves unlocked JSON aside");
+        bool restored = !CoopSlotMetadataStore.CompleteClear(metaPath, q1, nativeCleared: false);
+        Check(restored && File.Exists(metaPath) && !File.Exists(q1),
+            "N14: CompleteClear restores quarantined JSON when native ClearSaveFile fails");
+        bool move2 = CoopSlotMetadataStore.TryQuarantineBeforeClear(metaPath, out string q2);
+        bool done = CoopSlotMetadataStore.CompleteClear(metaPath, q2, nativeCleared: true);
+        Check(move2 && done && !File.Exists(metaPath) && !File.Exists(q2),
+            "N14: CompleteClear deletes quarantined JSON after native ClearSaveFile succeeds");
+    } finally {
+        try { Directory.Delete(n14Dir, true); } catch { }
+    }
+
+    // N16: CoopBenchMergePolicy.MergeMissingBenches preserves benches discovered during in-flight async save
+    var capturedBenches = new List<BenchVisit> { new() { Scene = "Town", Marker = "b1", X = 10f, Y = 5f } };
+    var liveBenches = new List<BenchVisit> {
+        new() { Scene = "Town", Marker = "b1", X = 10f, Y = 5f },
+        new() { Scene = "Crossroads_04", Marker = "b2", X = 20f, Y = 5f }
+    };
+    CoopBenchMergePolicy.MergeMissingBenches(capturedBenches, liveBenches, b => b.Key);
+    Check(capturedBenches.Count == 2 && capturedBenches.Exists(b => b.Scene == "Crossroads_04"),
+        "N16: MergeMissingBenches merges benches discovered during in-flight async save without duplicating existing ones");
+
+    // S2: Finite one-shot wipe grace per episode NEVER loops infinitely across 20x 1.5s ticks and never re-arms
+    var s2Tracker = new RescueHitTracker();
+    s2Tracker.RecordHit(episode: 7u, damage: 9, out _);
+    s2Tracker.RecordHit(episode: 7u, damage: 9, out _);
+    Check(s2Tracker.IsWipeGraceActive(7u, 18, now: 0.0f, graceSeconds: 1.5f), "S2: grace arms once at t=0.0s");
+    Check(s2Tracker.IsWipeGraceActive(7u, 18, now: 1.4f, graceSeconds: 1.5f), "S2: grace remains active at t=1.4s");
+    int wipes = 0;
+    for (int step = 1; step <= 20; step++) {
+        if (!s2Tracker.IsWipeGraceActive(7u, 18, now: step * 1.5f, graceSeconds: 1.5f)) wipes++;
+    }
+    Check(wipes == 20 && s2Tracker.SumUnacked() == 0 && !s2Tracker.HasExpiredGrace(7u, 31.5f),
+        "S2: one-shot episode grace permanently expires at t=1.5s, clears unacked hits, and never re-arms across t=1.5..30.0s");
+    s2Tracker.RecordHit(episode: 7u, damage: 18, out _);
+    Check(!s2Tracker.IsWipeGraceActive(7u, 18, now: 32.0f, graceSeconds: 1.5f),
+        "S2: expired episode never re-arms wipe grace even if another hit is recorded on the same episode");
+
+    // I-19 / I-20: UpdaterFileSwap rolls back HKMP.dll when manifest update fails and writes strict LF when succeeding
+    string updRoot = Path.Combine(Path.GetTempPath(), "EasyHKMP-updtest-" + Guid.NewGuid().ToString("N"));
+    string updManaged = Path.Combine(updRoot, "Managed");
+    string updMod = Path.Combine(updManaged, "Mods", "HKMP");
+    Directory.CreateDirectory(updMod);
+    try {
+        byte[] oldDllBytes = System.Text.Encoding.ASCII.GetBytes("OLD-HKMP-DLL-CONTENT");
+        byte[] newDllBytes = System.Text.Encoding.ASCII.GetBytes("NEW-HKMP-DLL-CONTENT");
+        string dllPath = Path.Combine(updMod, "HKMP.dll");
+        string mfPath = Path.Combine(updManaged, "EasyHKMP-install-manifest.tsv");
+        File.WriteAllBytes(dllPath, oldDllBytes);
+        File.WriteAllText(mfPath, "# manifest\nMOD_FILE\tMods/HKMP/HKMP.dll\t-\toldsha\t-\n");
+        string blockerDir = mfPath + ".upd.tmp";
+        Directory.CreateDirectory(blockerDir);
+        bool threw = false;
+        try {
+            Hkmp.Util.UpdaterFileSwap.ReplaceFiles(new Dictionary<string, byte[]> { ["HKMP.dll"] = newDllBytes }, updMod);
+        } catch (IOException) {
+            threw = true;
+        }
+        Check(threw && File.ReadAllBytes(dllPath).SequenceEqual(oldDllBytes) && File.ReadAllText(mfPath).Contains("oldsha"),
+            "I-20: UpdaterFileSwap.ReplaceFiles throws and rolls back HKMP.dll when manifest update fails");
+        Directory.Delete(blockerDir);
+        Hkmp.Util.UpdaterFileSwap.ReplaceFiles(new Dictionary<string, byte[]> { ["HKMP.dll"] = newDllBytes }, updMod);
+        byte[] mfBytes = File.ReadAllBytes(mfPath);
+        bool hasCr = Array.IndexOf(mfBytes, (byte)'\r') >= 0;
+        string expectedNewSha;
+        using (var sha = System.Security.Cryptography.SHA256.Create())
+            expectedNewSha = BitConverter.ToString(sha.ComputeHash(newDllBytes)).Replace("-", "").ToLowerInvariant();
+        Check(!hasCr && File.ReadAllBytes(dllPath).SequenceEqual(newDllBytes) &&
+              System.Text.Encoding.UTF8.GetString(mfBytes).Contains(expectedNewSha),
+            "I-19/I-20: UpdaterFileSwap writes strict LF manifest matching updated HKMP.dll SHA-256");
+    } finally {
+        try { Directory.Delete(updRoot, true); } catch { }
+    }
 }
 
 static void Check(bool condition, string name) {

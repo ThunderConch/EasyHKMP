@@ -1,0 +1,286 @@
+﻿$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$repo = Split-Path $PSScriptRoot -Parent
+$srcPs1 = Join-Path $repo 'installer\install.ps1'
+
+# 1. PowerShell 5.1 AST parse check
+$tokens = $null; $errs = $null
+[void][System.Management.Automation.Language.Parser]::ParseFile($srcPs1, [ref]$tokens, [ref]$errs)
+if ($errs -and $errs.Count -gt 0) {
+    throw "PowerShell AST errors: $($errs | Out-String)"
+}
+Write-Host "PASS: PowerShell 5.1 AST parse (0 errors)"
+
+# 2. Check strict LF on Unix scripts
+foreach ($sh in @('installer\install-linux.sh', 'installer\install-mac.sh', 'tests\test_unix_installers.sh')) {
+    $p = Join-Path $repo $sh
+    if (Test-Path -LiteralPath $p) {
+        $bytes = [IO.File]::ReadAllBytes($p)
+        $crCount = ($bytes | Where-Object { $_ -eq 13 }).Count
+        if ($crCount -ne 0) { throw "$sh has $crCount CR bytes!" }
+    }
+}
+Write-Host "PASS: Unix scripts strict LF (CR=0)"
+
+function Get-Sha([string]$p) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $s = [IO.File]::OpenRead($p)
+        try { [BitConverter]::ToString($sha.ComputeHash($s)).Replace('-','').ToLowerInvariant() }
+        finally { $s.Dispose() }
+    } finally { $sha.Dispose() }
+}
+
+function New-FakeDll([string]$Path, [string]$Tag, [bool]$Modded, [string]$GameVer = '1.5.12620') {
+    $buf = New-Object byte[] 1100000
+    $buf[0] = 0x4D; $buf[1] = 0x5A # MZ
+    [BitConverter]::GetBytes([int]0x80).CopyTo($buf, 0x3C)
+    $pe = 0x80
+    $buf[$pe] = 0x50; $buf[$pe+1] = 0x45; $buf[$pe+2] = 0; $buf[$pe+3] = 0 # PE\0\0
+    $opt = $pe + 24
+    $buf[$opt] = 0x0B; $buf[$opt+1] = 0x01 # PE32
+    [BitConverter]::GetBytes([uint32]0x2000).CopyTo($buf, $opt + 208) # CLR RVA != 0
+    $ver = [Text.Encoding]::Unicode.GetBytes($GameVer)
+    $buf[0x400] = [byte]($GameVer.Length * 2 + 1)
+    $ver.CopyTo($buf, 0x401)
+    [Text.Encoding]::ASCII.GetBytes('HeroController').CopyTo($buf, 0x500)
+    if ($Modded) { [Text.Encoding]::ASCII.GetBytes('ModHooks').CopyTo($buf, 0x540) }
+    [Text.Encoding]::ASCII.GetBytes($Tag).CopyTo($buf, 0x600)
+    [IO.File]::WriteAllBytes($Path, $buf)
+}
+
+function New-ValidClrDll([string]$Path, [string]$Tag, [int]$Size = 8192) {
+    $buf = New-Object byte[] $Size
+    $buf[0] = 0x4D; $buf[1] = 0x5A # MZ
+    [BitConverter]::GetBytes([int]0x80).CopyTo($buf, 0x3C)
+    $pe = 0x80
+    $buf[$pe] = 0x50; $buf[$pe+1] = 0x45; $buf[$pe+2] = 0; $buf[$pe+3] = 0
+    $opt = $pe + 24
+    $buf[$opt] = 0x0B; $buf[$opt+1] = 0x01
+    [BitConverter]::GetBytes([uint32]0x2000).CopyTo($buf, $opt + 208)
+    [Text.Encoding]::ASCII.GetBytes($Tag).CopyTo($buf, 0x400)
+    [IO.File]::WriteAllBytes($Path, $buf)
+}
+
+function Write-Checksums([string]$RootDir, [string]$FolderName) {
+    $lines = @('# EasyHKMP mod payload checksums v1 (RELPATH<TAB>SIZE<TAB>SHA256)')
+    foreach ($req in @('HKMP.dll', 'BouncyCastle.Cryptography.dll')) {
+        $fp = Join-Path (Join-Path $RootDir $FolderName) $req
+        $len = (Get-Item -LiteralPath $fp).Length
+        $sha = Get-Sha $fp
+        $lines += "$FolderName/$req`t$len`t$sha"
+    }
+    [IO.File]::WriteAllText((Join-Path $RootDir 'checksums.tsv'), ($lines -join "`n") + "`n", (New-Object Text.UTF8Encoding $false))
+}
+
+$root = Join-Path ([IO.Path]::GetTempPath()) ('easyhkmp-win-torture-' + [guid]::NewGuid().ToString('N').Substring(0,8))
+New-Item -ItemType Directory -Path $root -Force | Out-Null
+
+try {
+    $apiStage = Join-Path $root 'api-stage'
+    New-Item -ItemType Directory -Path $apiStage -Force | Out-Null
+    New-FakeDll (Join-Path $apiStage 'Assembly-CSharp.dll') 'API-MODDED-V78' $true
+    New-ValidClrDll (Join-Path $apiStage 'Mono.Cecil.dll') 'API-CECIL'
+    [IO.File]::WriteAllText((Join-Path $apiStage 'ExtraApi.xml'), '<doc>api</doc>')
+    $apiZip = Join-Path $root 'api.zip'
+    Compress-Archive -Path (Join-Path $apiStage '*') -DestinationPath $apiZip
+    $apiZipSha = (Get-Sha $apiZip).ToUpperInvariant()
+    $apiGameSha = (Get-Sha (Join-Path $apiStage 'Assembly-CSharp.dll')).ToUpperInvariant()
+
+    $work = Join-Path $root 'installer-work'
+    $modDir = Join-Path $work 'HKMP-1.5.12620'
+    New-Item -ItemType Directory -Path $modDir -Force | Out-Null
+    New-ValidClrDll (Join-Path $modDir 'HKMP.dll') 'EASYHKMP-MOD-V20'
+    New-ValidClrDll (Join-Path $modDir 'BouncyCastle.Cryptography.dll') 'BOUNCY-V251'
+    Write-Checksums $work 'HKMP-1.5.12620'
+
+    $testPs1 = Join-Path $work 'install.ps1'
+    $raw = Get-Content -LiteralPath $srcPs1 -Raw -Encoding UTF8
+    $fileUri = ([Uri]$apiZip).AbsoluteUri
+    $raw = $raw -replace "ApiUrl = 'https://github.com/hk-modding/api/releases/download/1.5.12620-78/moddingapi.v78.windows.zip'", "ApiUrl = '$fileUri'"
+    $raw = $raw -replace "ApiZipHash = '2215288BDFF23F2CD5DF4DF1AF81DA09238C67BEF4318EA61BC132523D19B4F0'", "ApiZipHash = '$apiZipSha'"
+    $raw = $raw -replace "ApiGameHash = '635F88F09EA9E9EB509E902D5362EE49BED4B4584191F1ADC357F42F2AD402F0'", "ApiGameHash = '$apiGameSha'"
+    [IO.File]::WriteAllText($testPs1, $raw, (New-Object Text.UTF8Encoding $false))
+
+    function New-GameCopy([string]$Name) {
+        $g = Join-Path $root "game-$Name"
+        $m = Join-Path $g 'hollow_knight_Data\Managed'
+        $s = Join-Path $root "saves-$Name"
+        $b = Join-Path $root "baks-$Name"
+        $l = Join-Path $root "lumafly-$Name"
+        New-Item -ItemType Directory -Path $m, $s, $b, $l -Force | Out-Null
+        New-FakeDll (Join-Path $m 'Assembly-CSharp.dll') 'VANILLA-12620' $false
+        New-ValidClrDll (Join-Path $m 'Mono.Cecil.dll') 'VANILLA-CECIL'
+        [IO.File]::WriteAllText((Join-Path $s 'user1.dat'), 'save-data')
+        $settingsJson = @{ ManagedFolder = $m } | ConvertTo-Json
+        $modsJson = @{ Mods = @{ HKMP = @{ Installed = $true; Enabled = $true; Pinned = $false } }; NotInModlinksMods = @{} } | ConvertTo-Json -Depth 5
+        [IO.File]::WriteAllText((Join-Path $l 'HKInstallerSettings.json'), $settingsJson)
+        [IO.File]::WriteAllText((Join-Path $l 'InstalledMods.json'), $modsJson)
+        return @{ Game=$g; Managed=$m; Saves=$s; Backups=$b; Lumafly=$l }
+    }
+
+    function Run-Inst($envObj, [switch]$Uninstall, [string]$ScriptPath = $testPs1) {
+        $argsList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $ScriptPath,
+            '-GamePath', $envObj.Game, '-SavePath', $envObj.Saves, '-BackupRoot', $envObj.Backups, '-LumaflyPath', $envObj.Lumafly)
+        if ($Uninstall) { $argsList += '-Uninstall' } else { $argsList += '-Install' }
+        $p = Start-Process -FilePath 'powershell.exe' -ArgumentList $argsList -NoNewWindow -Wait -PassThru `
+            -RedirectStandardOutput (Join-Path $root 'last.out') -RedirectStandardError (Join-Path $root 'last.err')
+        return @{ Code = $p.ExitCode; Out = (Get-Content (Join-Path $root 'last.out') -Raw -ErrorAction SilentlyContinue); Err = (Get-Content (Join-Path $root 'last.err') -Raw -ErrorAction SilentlyContinue) }
+    }
+
+    # CASE 1: Normal install (with checksums.tsv) + LF manifest + I-12 third-party .vanilla.bak + normal uninstall
+    $c1 = New-GameCopy 'normal'
+    $vanMainSha = Get-Sha (Join-Path $c1.Managed 'Assembly-CSharp.dll')
+    $vanSibSha = Get-Sha (Join-Path $c1.Managed 'Mono.Cecil.dll')
+    $tpBak = Join-Path $c1.Managed 'Assembly-CSharp.dll.vanilla.bak'
+    [IO.File]::WriteAllText($tpBak, 'THIRD-PARTY-BACKUP-DO-NOT-TOUCH')
+    $tpSha = Get-Sha $tpBak
+    $r = Run-Inst $c1
+    if ($r.Code -ne 0) { throw "CASE1 install failed rc=$($r.Code): $($r.Out) $($r.Err)" }
+    if ((Get-Sha $tpBak) -ne $tpSha) { throw "FAIL I-12: third-party .vanilla.bak was overwritten!" }
+    $mfBytes = [IO.File]::ReadAllBytes((Join-Path $c1.Managed 'EasyHKMP-install-manifest.tsv'))
+    if (($mfBytes | Where-Object { $_ -eq 13 }).Count -ne 0) { throw "FAIL I-19: Windows manifest wrote CRLF!" }
+    $r2 = Run-Inst $c1 -Uninstall
+    if ($r2.Code -ne 0) { throw "CASE1 uninstall failed rc=$($r2.Code): $($r2.Out) $($r2.Err)" }
+    if ((Get-Sha (Join-Path $c1.Managed 'Assembly-CSharp.dll')) -ne $vanMainSha) { throw "CASE1 vanilla not restored!" }
+    if ((Get-Sha (Join-Path $c1.Managed 'Mono.Cecil.dll')) -ne $vanSibSha) { throw "CASE1 sibling not restored!" }
+    if ((Get-Sha $tpBak) -ne $tpSha) { throw "FAIL I-12: third-party .vanilla.bak touched!" }
+    if (Test-Path (Join-Path $c1.Managed 'EasyHKMP-install-manifest.tsv')) { throw "CASE1 manifest not cleaned!" }
+    $lmAfter = Get-Content (Join-Path $c1.Lumafly 'InstalledMods.json') -Raw | ConvertFrom-Json
+    if ($null -ne $lmAfter.NotInModlinksMods.HKMP) { throw "CASE1 Lumafly entry not removed!" }
+    Write-Host "PASS: Windows normal install/uninstall + checksums.tsv + LF manifest + I-12 + Lumafly clean"
+
+    # CASE 2: I-01 backup write failure aborts cleanly
+    $c2 = New-GameCopy 'bakfail'
+    $van2 = Get-Sha (Join-Path $c2.Managed 'Assembly-CSharp.dll')
+    New-Item -ItemType Directory -Path (Join-Path $c2.Managed 'EasyHKMP-backups\Assembly-CSharp.dll.vanilla.bak.tmp') -Force | Out-Null
+    $r = Run-Inst $c2
+    if ($r.Code -eq 0) { throw "FAIL I-01: backup write failure returned rc=0!" }
+    if ((Get-Sha (Join-Path $c2.Managed 'Assembly-CSharp.dll')) -ne $van2) { throw "FAIL I-01: game DLL changed on backup failure!" }
+    Write-Host "PASS: Windows I-01 backup write failure aborts cleanly"
+
+    # CASE 3: I-01 manifest-block-modded — ALREADY-MODDED Assembly-CSharp.dll MUST roll back to exact pre-run SHA!
+    $c3 = New-GameCopy 'manifest-block-modded'
+    New-FakeDll (Join-Path $c3.Managed 'Assembly-CSharp.dll') 'PRIOR-MODDED-CUSTOM-API' $true
+    $priorModSha = Get-Sha (Join-Path $c3.Managed 'Assembly-CSharp.dll')
+    $priorSibSha = Get-Sha (Join-Path $c3.Managed 'Mono.Cecil.dll')
+    New-Item -ItemType Directory -Path (Join-Path $c3.Managed 'EasyHKMP-install-manifest.tsv.tmp') -Force | Out-Null
+    $r = Run-Inst $c3
+    if ($r.Code -eq 0) { throw "FAIL I-01 manifest-block-modded: returned rc=0!" }
+    if ((Get-Sha (Join-Path $c3.Managed 'Assembly-CSharp.dll')) -ne $priorModSha) { throw "FAIL I-01 manifest-block-modded: prior modded Assembly-CSharp.dll was NOT rolled back!" }
+    if ((Get-Sha (Join-Path $c3.Managed 'Mono.Cecil.dll')) -ne $priorSibSha) { throw "FAIL I-01 manifest-block-modded: Mono.Cecil.dll was NOT rolled back!" }
+    if (Test-Path (Join-Path $c3.Managed 'ExtraApi.xml')) { throw "FAIL I-01 manifest-block-modded: ExtraApi.xml left behind!" }
+    if (Test-Path (Join-Path $c3.Managed 'EasyHKMP-install-manifest.tsv')) { throw "FAIL I-01 manifest-block-modded: manifest left behind!" }
+    Write-Host "PASS: Windows I-01 manifest-block-modded rolls back prior modded DLL and all files"
+
+    # CASE 4: I-16 trunc-64 (64-byte MZ header) AND tampered checksums.tsv DLL rejected BEFORE modifying game!
+    $c4 = New-GameCopy 'trunc64'
+    $van4 = Get-Sha (Join-Path $c4.Managed 'Assembly-CSharp.dll')
+    $workTrunc = Join-Path $root 'installer-trunc64'
+    New-Item -ItemType Directory -Path (Join-Path $workTrunc 'HKMP-1.5.12620') -Force | Out-Null
+    Copy-Item $testPs1 (Join-Path $workTrunc 'install.ps1')
+    $b64 = New-Object byte[] 64; $b64[0] = 0x4D; $b64[1] = 0x5A
+    [IO.File]::WriteAllBytes((Join-Path $workTrunc 'HKMP-1.5.12620\HKMP.dll'), $b64)
+    Copy-Item (Join-Path $modDir 'BouncyCastle.Cryptography.dll') (Join-Path $workTrunc 'HKMP-1.5.12620\BouncyCastle.Cryptography.dll')
+    $r = Run-Inst $c4 -ScriptPath (Join-Path $workTrunc 'install.ps1')
+    if ($r.Code -eq 0) { throw "FAIL I-16 trunc-64: returned rc=0!" }
+    if ((Get-Sha (Join-Path $c4.Managed 'Assembly-CSharp.dll')) -ne $van4) { throw "FAIL I-16 trunc-64: game DLL modified!" }
+    # Now valid CLR DLL but tampered against checksums.tsv
+    New-ValidClrDll (Join-Path $workTrunc 'HKMP-1.5.12620\HKMP.dll') 'TAMPERED-CLR-DLL'
+    Copy-Item (Join-Path $work 'checksums.tsv') (Join-Path $workTrunc 'checksums.tsv')
+    $r = Run-Inst $c4 -ScriptPath (Join-Path $workTrunc 'install.ps1')
+    if ($r.Code -eq 0) { throw "FAIL I-16 checksum tamper: returned rc=0!" }
+    if ((Get-Sha (Join-Path $c4.Managed 'Assembly-CSharp.dll')) -ne $van4) { throw "FAIL I-16 checksum tamper: game DLL modified!" }
+    Write-Host "PASS: Windows I-16 trunc-64 AND checksum-tampered DLL rejected before touching game"
+
+    # CASE 5: I-03 v1-luma unsigned 4-column manifest row preserves user-changed Lumafly entry (rc=2)
+    $c5 = New-GameCopy 'v1luma'
+    $r = Run-Inst $c5; if ($r.Code -ne 0) { throw "CASE5 install failed" }
+    $mfPath5 = Join-Path $c5.Managed 'EasyHKMP-install-manifest.tsv'
+    $mf5Lines = Get-Content -LiteralPath $mfPath5 | ForEach-Object {
+        if ($_ -like 'LUMAFLY*') {
+            $parts = $_ -split "`t"
+            "$($parts[0])`t$($parts[1])`t$($parts[2])`t$($parts[3])" # 4-column legacy v1 row without signature
+        } else { $_ }
+    }
+    [IO.File]::WriteAllText($mfPath5, ($mf5Lines -join "`n") + "`n", (New-Object Text.UTF8Encoding $false))
+    $lm5 = Get-Content (Join-Path $c5.Lumafly 'InstalledMods.json') -Raw | ConvertFrom-Json
+    $lm5.NotInModlinksMods.HKMP.Pinned = $true
+    [IO.File]::WriteAllText((Join-Path $c5.Lumafly 'InstalledMods.json'), ($lm5 | ConvertTo-Json -Depth 10))
+    $r = Run-Inst $c5 -Uninstall
+    if ($r.Code -ne 2) { throw "FAIL I-03 v1-luma: expected rc=2, got $($r.Code)" }
+    $lm5After = Get-Content (Join-Path $c5.Lumafly 'InstalledMods.json') -Raw | ConvertFrom-Json
+    if ($null -eq $lm5After.NotInModlinksMods.HKMP -or -not $lm5After.NotInModlinksMods.HKMP.Pinned) {
+        throw "FAIL I-03 v1-luma: user-modified legacy Lumafly registration was deleted!"
+    }
+    Write-Host "PASS: Windows I-03 v1-luma legacy unsigned row preserved (rc=2)"
+
+    # CASE 6: I-13 truncated-sibling (0-byte) preserves BOTH current file AND verified backup AND exits 2!
+    $c6 = New-GameCopy 'truncsib'
+    $van6Sib = Get-Sha (Join-Path $c6.Managed 'Mono.Cecil.dll')
+    $r = Run-Inst $c6; if ($r.Code -ne 0) { throw "CASE6 install failed" }
+    [IO.File]::WriteAllBytes((Join-Path $c6.Managed 'Mono.Cecil.dll'), (New-Object byte[] 0))
+    $r = Run-Inst $c6 -Uninstall
+    if ($r.Code -ne 2) { throw "FAIL I-13 truncated-sibling: expected rc=2, got $($r.Code): $($r.Out)" }
+    if ((Get-Item (Join-Path $c6.Managed 'Mono.Cecil.dll')).Length -ne 0) { throw "FAIL I-13: current file altered unexpectedly!" }
+    if (-not (Test-Path (Join-Path $c6.Managed 'EasyHKMP-backups\Mono.Cecil.dll.vanilla.bak'))) { throw "FAIL I-13: verified sibling backup was DELETED!" }
+    if ((Get-Sha (Join-Path $c6.Managed 'EasyHKMP-backups\Mono.Cecil.dll.vanilla.bak')) -ne $van6Sib) { throw "FAIL I-13: backup corrupted!" }
+    if (-not (Test-Path (Join-Path $c6.Managed 'EasyHKMP-install-manifest.tsv'))) { throw "FAIL I-13: manifest was deleted!" }
+    Write-Host "PASS: Windows I-13 truncated-sibling (0-byte) preserves backup + manifest and exits 2"
+
+    # CASE 7: I-17 adopt-old (1.5.78.11833 .vanilla.bak on 1.5.12620 game) MUST NOT be adopted or restored!
+    $c7 = New-GameCopy 'adoptold'
+    New-FakeDll (Join-Path $c7.Managed 'Assembly-CSharp.dll.vanilla.bak') 'VANILLA-OLD-1578' $false '1.5.78.11833'
+    $old78Sha = Get-Sha (Join-Path $c7.Managed 'Assembly-CSharp.dll.vanilla.bak')
+    New-FakeDll (Join-Path $c7.Managed 'Assembly-CSharp.dll') 'API-MODDED-V78' $true '1.5.12620'
+    New-Item -ItemType Directory -Path (Join-Path $c7.Managed 'Mods\HKMP') -Force | Out-Null
+    New-ValidClrDll (Join-Path $c7.Managed 'Mods\HKMP\HKMP.dll') 'EASYHKMP-MOD-V16'
+    $r = Run-Inst $c7
+    if ($r.Code -ne 0) { throw "CASE7 install failed rc=$($r.Code): $($r.Out) $($r.Err)" }
+    $r2 = Run-Inst $c7 -Uninstall
+    if ($r2.Code -ne 2) { throw "FAIL I-17 adopt-old: expected rc=2 (refuse restoring 1.5.78 onto 1.5.12620), got $($r2.Code)" }
+    if ((Get-Sha (Join-Path $c7.Managed 'Assembly-CSharp.dll')) -eq $old78Sha) { throw "FAIL I-17 adopt-old: 1.5.78 DLL was restored onto 1.5.12620 game!" }
+    if ((Get-Sha (Join-Path $c7.Managed 'Assembly-CSharp.dll.vanilla.bak')) -ne $old78Sha) { throw "FAIL I-17 adopt-old: legacy .vanilla.bak modified!" }
+    Write-Host "PASS: Windows I-17 adopt-old refuses adopting 1.5.78 .vanilla.bak onto 1.5.12620 (rc=2)"
+
+    # CASE 8: I-17 adopt-legacy control (same version 1.5.12620 .vanilla.bak) restores cleanly (rc=0)
+    $c8 = New-GameCopy 'adoptlegacy'
+    $van8Sha = Get-Sha (Join-Path $c8.Managed 'Assembly-CSharp.dll')
+    Copy-Item (Join-Path $c8.Managed 'Assembly-CSharp.dll') (Join-Path $c8.Managed 'Assembly-CSharp.dll.vanilla.bak') -Force
+    New-FakeDll (Join-Path $c8.Managed 'Assembly-CSharp.dll') 'API-MODDED-V78' $true '1.5.12620'
+    New-Item -ItemType Directory -Path (Join-Path $c8.Managed 'Mods\HKMP') -Force | Out-Null
+    New-ValidClrDll (Join-Path $c8.Managed 'Mods\HKMP\HKMP.dll') 'EASYHKMP-MOD-V16'
+    $r = Run-Inst $c8; if ($r.Code -ne 0) { throw "CASE8 upgrade failed rc=$($r.Code)" }
+    $r2 = Run-Inst $c8 -Uninstall
+    if ($r2.Code -ne 0) { throw "CASE8 uninstall failed rc=$($r2.Code): $($r2.Out)" }
+    if ((Get-Sha (Join-Path $c8.Managed 'Assembly-CSharp.dll')) -ne $van8Sha) { throw "CASE8 vanilla not restored!" }
+    Write-Host "PASS: Windows I-17 adopt-legacy same-version restores vanilla cleanly (rc=0)"
+
+    # CASE 9: I-18 REPAIR — deleting Mono.Cecil.dll after install and re-running -Install repairs it!
+    $c9 = New-GameCopy 'repair'
+    $van9Sib = Get-Sha (Join-Path $c9.Managed 'Mono.Cecil.dll')
+    $r = Run-Inst $c9; if ($r.Code -ne 0) { throw "CASE9 install failed" }
+    Remove-Item (Join-Path $c9.Managed 'Mono.Cecil.dll') -Force
+    $rRep = Run-Inst $c9
+    if ($rRep.Code -ne 0) { throw "FAIL I-18 REPAIR: rc=$($rRep.Code): $($rRep.Out) $($rRep.Err)" }
+    if (-not (Test-Path (Join-Path $c9.Managed 'Mono.Cecil.dll'))) { throw "FAIL I-18 REPAIR: Mono.Cecil.dll still missing!" }
+    $rUn = Run-Inst $c9 -Uninstall
+    if ($rUn.Code -ne 0 -or (Get-Sha (Join-Path $c9.Managed 'Mono.Cecil.dll')) -ne $van9Sib) {
+        throw "FAIL I-18 REPAIR: post-repair uninstall failed to restore original Mono.Cecil.dll!"
+    }
+    Write-Host "PASS: Windows I-18 REPAIR restores missing Mono.Cecil.dll and preserves original backup"
+
+    # CASE 10: I-05 locked mod file returns exit 2 and preserves manifest
+    $c10 = New-GameCopy 'lockedmod'
+    $r = Run-Inst $c10; if ($r.Code -ne 0) { throw "CASE10 install failed" }
+    $lockStream = [IO.File]::Open((Join-Path $c10.Managed 'Mods\HKMP\HKMP.dll'), 'Open', 'ReadWrite', 'None')
+    try { $r = Run-Inst $c10 -Uninstall } finally { $lockStream.Dispose() }
+    if ($r.Code -ne 2 -or -not (Test-Path (Join-Path $c10.Managed 'EasyHKMP-install-manifest.tsv'))) {
+        throw "FAIL I-05: locked mod returned rc=$($r.Code)!"
+    }
+    Write-Host "PASS: Windows I-05 locked mod file preserves manifest and exits 2"
+
+    Write-Host "`nALL WINDOWS INSTALLER TORTURE TESTS PASSED!" -ForegroundColor Green
+} finally {
+    Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+}

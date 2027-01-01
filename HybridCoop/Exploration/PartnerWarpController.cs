@@ -752,7 +752,10 @@ namespace EasyHKMP.HybridCoop.Exploration
         {
             if (_phase is WarpPhase.Channeling or WarpPhase.AwaitingConfirm)
             {
-                float progress = _phase == WarpPhase.Channeling ? Mathf.Clamp01(1f - (_deadline - Time.unscaledTime) / ChannelDuration) : 1f;
+                // D17: Cap visual fill at 95% during AwaitingConfirm so players hold until teleport begins.
+                float progress = _phase == WarpPhase.Channeling
+                    ? Mathf.Clamp(1f - (_deadline - Time.unscaledTime) / ChannelDuration, 0f, 0.95f)
+                    : 0.95f;
                 Hkmp.Ui.CoopHud.SoulBar(progress);
                 return;
             }

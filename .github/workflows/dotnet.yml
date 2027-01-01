@@ -5,6 +5,12 @@ on:
     branches: [ easy-hkmp, feat/shade-revive, feat/trial-of-rivals ]
   pull_request:
     branches: [ easy-hkmp ]
+  workflow_dispatch:
+    inputs:
+      verify_release_packages:
+        description: 'Run full HKMP/HKMPServer Release build & first-run packaging (requires HK_REFS_DIR)'
+        required: false
+        default: 'true'
 
 jobs:
   verify:
@@ -22,6 +28,9 @@ jobs:
       - name: Run HybridSmoke regression suite
         run: dotnet run --project tests/HybridSmoke/HybridSmoke.csproj -c Release
 
+      - name: Run Unix (Linux + macOS) installer torture suite
+        run: bash tests/test_unix_installers.sh
+
       - name: Verify OneClickInstaller Release build and embedded PayloadZip resource
         run: |
           mkdir -p installer/OneClickInstaller/obj
@@ -31,6 +40,7 @@ jobs:
           z = pathlib.Path(sys.argv[1])
           with zipfile.ZipFile(z, "w") as zf:
               zf.writestr("files/install.ps1", "# ci placeholder\n")
+              zf.writestr("files/checksums.tsv", "# ci placeholder\n")
           ' "$PAYLOAD_PATH"
           dotnet build installer/OneClickInstaller/OneClickInstaller.csproj -c Release "-p:PayloadZip=$PAYLOAD_PATH"
           python3 -c '
@@ -39,26 +49,20 @@ jobs:
           if not exe.is_file():
               sys.exit(f"Missing compiled installer: {exe}")
           blob = exe.read_bytes()
-          for needle in (b"EasyHKMP.payload.zip", b"files/install.ps1"):
+          for needle in (b"EasyHKMP.payload.zip", b"files/install.ps1", b"files/checksums.tsv"):
               if needle not in blob:
                   sys.exit(f"Embedded resource check failed: {needle!r} not found in {exe} ({len(blob)} bytes)")
           print(f"Verified embedded EasyHKMP.payload.zip inside {exe} ({len(blob)} bytes).")
           '
 
-      - name: Verify HKMP client/server Release build and first-run packaging (when game references are provided)
-        if: ${{ env.HK_REFS_DIR != '' }}
-        run: |
-          dotnet build HKMP/HKMP.csproj -c Release --no-incremental -p:References="$HK_REFS_DIR"
-          dotnet build HKMPServer/HKMPServer.csproj -c Release --no-incremental -p:References="$HK_REFS_DIR"
-          python3 installer/package.py "$HK_REFS_DIR"
-
       - name: Verify Unix installer syntax, LF endings, and relative doc links
         run: |
           bash -n installer/install-linux.sh
           bash -n installer/install-mac.sh
+          bash -n tests/test_unix_installers.sh
           python3 -c '
           import pathlib, re, sys
-          for p in ["installer/install-linux.sh", "installer/install-mac.sh", "installer/EasyHKMP-Linux.desktop"]:
+          for p in ["installer/install-linux.sh", "installer/install-mac.sh", "installer/EasyHKMP-Linux.desktop", "tests/test_unix_installers.sh"]:
               if b"\r" in pathlib.Path(p).read_bytes():
                   sys.exit(f"CRLF detected in {p}")
           md_files = [pathlib.Path("README.md")] + list(pathlib.Path("docs").rglob("*.md"))
@@ -78,3 +82,29 @@ jobs:
 
       - name: Verify package.py syntax
         run: python3 -m py_compile installer/package.py
+
+  release-verify:
+    if: ${{ github.event_name == 'workflow_dispatch' || env.HK_REFS_DIR != '' }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout clean repository
+        uses: actions/checkout@v5
+
+      - name: Setup .NET 9
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 9.0.x
+
+      - name: Require HK_REFS_DIR for full Release & first-run packaging verification
+        run: |
+          if [ -z "${HK_REFS_DIR:-}" ] || [ ! -d "${HK_REFS_DIR}" ]; then
+            echo "ERROR: HK_REFS_DIR is not configured or missing. Cannot verify first-run packaging without Hollow Knight Managed references." >&2
+            exit 1
+          fi
+
+      - name: First-run packaging on clean checkout (must succeed before any prior HKMP build)
+        run: python3 installer/package.py "$HK_REFS_DIR"
+
+      - name: Verify HKMPServer Release build
+        run: dotnet build HKMPServer/HKMPServer.csproj -c Release --no-incremental -p:References="$HK_REFS_DIR"

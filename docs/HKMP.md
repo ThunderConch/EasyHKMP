@@ -151,39 +151,43 @@ Suggestions or feature requests can be labeled with "Enhancement", bug reports w
 ## Build instructions
 ### Client mod
 The HKMP mod can also be built from scratch.
-This requires a few dependencies from the Hollow Knight game and the modding API.
-Namely, the following assemblies are needed from **the modding API**:
-- `Assembly-CSharp.dll (modified by the modding API)`
-- `MMHOOK_Assembly-CSharp.dll`
-- `MMHOOK_PlayMaker.dll`
-- `MonoMod.Utils.dll`
+Point `-p:References=<path-to-managed-folder>` directly at the **entire Hollow Knight `Managed` folder** (with Modding API `v78` installed) rather than copying individual DLLs.
 
-And the following assemblies are needed from **the Hollow Knight game/Unity**:
-- `PlayMaker.dll`
-- `UnityEngine.AudioModule.dll`
-- `UnityEngine.CoreModule.dll`
-- `UnityEngine.dll`
-- `UnityEngine.ImageConversionModule.dll`
-- `UnityEngine.InputLegacyModule`
-- `UnityEngine.ParticleSystemModule.dll`
-- `UnityEngine.Physics2DModule.dll`
-- `UnityEngine.TextRenderingModule.dll`
-- `UnityEngine.UI.dll`
-- `UnityEngine.UIModule.dll`
+For reference, `HKMP/HKMP.csproj` directly references the following assemblies from that `Managed` folder:
+- **Modding API**:
+  - `Assembly-CSharp.dll` *(modified by the Modding API)*
+  - `MMHOOK_Assembly-CSharp.dll`
+  - `MMHOOK_PlayMaker.dll`
+  - `MonoMod.RuntimeDetour.dll`
+  - `MonoMod.Utils.dll`
+  - `Mono.Cecil.dll`
+  - `MMHOOK_TeamCherry.TK2D.dll` *(Hollow Knight `1.5.12620` only)*
+- **Hollow Knight / Unity**:
+  - `Assembly-CSharp-firstpass.dll`
+  - `Newtonsoft.Json.dll`
+  - `PlayMaker.dll`
+  - `UnityEngine.dll`
+  - `UnityEngine.AnimationModule.dll`
+  - `UnityEngine.AudioModule.dll`
+  - `UnityEngine.CoreModule.dll`
+  - `UnityEngine.IMGUIModule.dll`
+  - `UnityEngine.InputLegacyModule.dll`
+  - `UnityEngine.JSONSerializeModule.dll`
+  - `UnityEngine.ParticleSystemModule.dll`
+  - `UnityEngine.Physics2DModule.dll`
+  - `UnityEngine.TextRenderingModule.dll`
+  - `UnityEngine.UI.dll`
+  - `UnityEngine.UIModule.dll`
+  - `UnityEngine.UnityWebRequestModule.dll`
+  - `TeamCherry.TK2D.dll`, `TeamCherry.Localization.dll`, `TeamCherry.SharedUtils.dll`, `com.rlabrecque.steamworks.net.dll` *(Hollow Knight `1.5.12620` only; plus transitive assemblies already present in `Managed` such as `netstandard.dll` and `Unity.TextMeshPro.dll`)*
 
-For Hollow Knight 1.5.12620 also `MMHOOK_TeamCherry.TK2D.dll` (modding API), `TeamCherry.TK2D.dll`,
-`TeamCherry.Localization.dll`, `TeamCherry.SharedUtils.dll`, `Unity.TextMeshPro.dll`, `Mono.Cecil.dll`,
-`Newtonsoft.Json.dll`, `com.rlabrecque.steamworks.net.dll`, and `Assembly-CSharp-firstpass.dll`.
-In practice, point `-p:References=...` directly at the **entire Hollow Knight `Managed` folder** (with Modding API installed) rather than copying individual DLLs.
-
-All the files above can be found in the following directory based on your operating system (and might vary depending on installation):
+The `Managed` folder can be found in the following directory based on your operating system (and might vary depending on installation):
 - **Windows**: `C:\Program Files (x86)\Steam\steamapps\common\Hollow Knight\hollow_knight_Data\Managed`.
 - **Mac**: `~/Library/Application Support/Steam/steamapps/common/Hollow Knight/hollow_knight.app/`, then click "open package contents" and `content -> resources -> data -> managed`
 - **Linux**: `~/.local/share/Steam/steamapps/common/Hollow Knight/hollow_knight_Data/Managed`
 
-With these assemblies handy (either in their original Hollow Knight directory or moved somewhere else) 
-you can either pass `-p:References=<path-to-managed-folder>` directly to `dotnet build` (recommended with .NET 9 SDK),
-or copy `HKMP/LocalBuildProperties_example.props` to `HKMP/LocalBuildProperties.props` and set your local paths:
+With the complete `Managed` directory ready, you can either pass `-p:References=<path-to-managed-folder>` directly to `dotnet build` (recommended with .NET 9 SDK),
+or copy `HKMP/LocalBuildProperties_example.props` to `HKMP/LocalBuildProperties.props` and set `References` to that full `Managed` path:
 
 ```bash
 dotnet build HKMP/HKMP.csproj -c Release -p:References=/path/to/Managed

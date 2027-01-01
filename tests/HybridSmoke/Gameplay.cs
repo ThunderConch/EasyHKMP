@@ -216,17 +216,71 @@ class Gameplay {
         Time.realtimeSinceStartup+=1.1f;g.Tick();
         check(g.game.pending?.SceneName=="Crossroads_10","standing up from bench lets player cleanly accept and travel to boss");
 
-        // Regression 5 (M2-04): External boss door walk-away cancels OutgoingOffer even when StartedInRoom == false.
+        // Regression 5 (M2-04): Walk-away cancels OutgoingOffer measured from the selected GATE position (gate=0, start=3.5, end=9.5 -> dist=9.5 > 6.5)!
         TransitionPoint.TransitionPoints.Clear();
         var extGate = new TransitionPoint { targetScene = "Crossroads_10", entryPoint = "left1" };
+        extGate.transform.position = new(0f, 0f, 0f);
         TransitionPoint.TransitionPoints.Add(extGate);
         h=new(true);g=new(false);h.net.other=g.net;g.net.other=h.net;
         h.scene="Crossroads_04";g.scene="Town";
+        h.hero.transform.position=new(3.5f,0,0); // Inside GateRange (4.0)
         h.Tick(KeyCode.B);g.Tick();
-        check(g.ui.accept!=null,"external boss door sends summon offer");
-        h.hero.transform.position=new(10f,0,0); // > GateRange(4) + 2.5 = 6.5
+        check(g.ui.accept!=null,"external boss door sends summon offer from x=3.5");
+        h.hero.transform.position=new(9.5f,0,0); // Only 6.0 from start (<= 6.5), but 9.5 from gate (> 6.5)!
         h.Tick();g.Tick();
-        check(g.ui.accept==null,"walking away from external boss door cancels OutgoingOffer on both peers (M2-04)");
+        check(g.ui.accept==null,"M2-04: walking to x=9.5 from gate=0 cancels OutgoingOffer even when delta from start=6.0");
+
+        // Regression 5b (M2-10): Out-of-order Cancel arriving before SummonRequest drops late offer, and late SummonAccept gets Cancel reply!
+        h=new(true);g=new(false);h.net.other=g.net;g.net.other=h.net;
+        h.scene="Crossroads_04";g.scene="Town";
+        h.Select();
+        using (var ms = new MemoryStream())
+        using (var bw = new BinaryWriter(ms)) {
+            bw.Write((byte)BossInstanceEvent.Cancel);
+            bw.Write(42);
+            g.Select();
+            g.coop.Router.SendReliable(HybridPacketId.BossInstance, ms.ToArray());
+        }
+        using (var ms = new MemoryStream())
+        using (var bw = new BinaryWriter(ms)) {
+            bw.Write((byte)BossInstanceEvent.SummonRequest);
+            bw.Write(42);
+            bw.Write("Crossroads_10");
+            bw.Write("left1");
+            bw.Write("Town");
+            bw.Write("b1");
+            bw.Write(0);
+            bw.Write(true);
+            bw.Write(false);
+            g.coop.Router.SendReliable(HybridPacketId.BossInstance, ms.ToArray());
+        }
+        h.Tick();
+        check(h.ui.accept == null, "M2-10: out-of-order Cancel before SummonRequest drops late offer");
+        // Late SummonAccept for an unknown/expired ID causes receiver to send Cancel back so partner never travels alone!
+        h.Tick(KeyCode.B); g.Tick();
+        h.boss.CancelPendingRequest("expired");
+        g.Select(); g.ui.accept();
+        h.Tick(); g.Tick();
+        Time.realtimeSinceStartup += 1.2f; h.Tick(); g.Tick();
+        check(h.game.pending == null && g.game.pending == null && g.scale == 1,
+            "M2-10: late SummonAccept for cancelled request receives Cancel reply so neither peer travels alone");
+
+        // Regression 5c (M2-11): Guest already inside an active ordinary boss room (InReviveRuleScene=true) still accepts same-room summon, while rejecting different-boss summon!
+        TransitionPoint.TransitionPoints.Clear();
+        TransitionPoint.TransitionPoints.Add(new TransitionPoint { targetScene = "Crossroads_10", entryPoint = "left1" });
+        h=new(true);g=new(false);h.net.other=g.net;g.net.other=h.net;
+        h.scene="Crossroads_04";g.scene="Crossroads_10";
+        BossArenaDetector.InReviveRuleScene = true;
+        h.Tick(KeyCode.B);
+        g.Tick();
+        check(g.ui.accept != null, "M2-11: pre-entered guest in active ordinary boss room accepts same-room join offer");
+        g.ui.decline(); h.Tick(); g.Tick();
+        TransitionPoint.TransitionPoints.Clear();
+        TransitionPoint.TransitionPoints.Add(new TransitionPoint { targetScene = "Fungus1_04", entryPoint = "left1" });
+        h.Tick(KeyCode.B);
+        g.Tick();
+        BossArenaDetector.InReviveRuleScene = false;
+        check(g.ui.accept == null, "M2-11: pre-entered guest in active boss room still rejects summon to a different boss");
 
         // Regression 6 (M2-08): Host requests from outside, Guest walks into boss room before accepting -> no IsSceneHost deadlock and Guest doesn't reload!
         TransitionPoint.TransitionPoints.Clear();
