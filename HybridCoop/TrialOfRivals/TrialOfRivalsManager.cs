@@ -1,3 +1,4 @@
+using UnityCompat = Hkmp.Util.UnityCompat;
 using System;
 using System.Collections;
 using System.IO;
@@ -29,15 +30,19 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
     private const float PartnerArrivalTimeoutSeconds = 20f;
     private const float SceneSettleTimeout = 30f;
 
+    /// <summary>Whether the next multiplayer connection should request a Trial invitation.</summary>
     public static bool PendingMenuLaunch { get; set; }
+    /// <summary>Whether this connection must bypass shared co-op saves and progression.</summary>
     public static bool IsTrialOnlySession { get; set; }
 
+    /// <summary>Whether the round has begun, including its countdown and combat lockouts.</summary>
     public bool IsMatchActive { get; private set; }
-    public bool IsLoadoutActive => _loadout.IsActive;
+    /// <summary>Whether the temporary loadout or pending blue mask restoration blocks saving.</summary>
+    public bool IsLoadoutActive => _loadout.SaveLocked;
     internal bool IsPrepPhase { get; private set; }
     internal bool TrialSkinPickerLocked => _handshake.GuestInputLocked || IsMatchActive;
     internal bool HasPendingEntry => _entry.Pending(Time.unscaledTime) || _pendingStartAfterWarp ||
-        _beginArenaCoroutine != null || _loadout.IsActive || _returnCoroutine != null;
+        _beginArenaCoroutine != null || _loadout.SaveLocked || _returnCoroutine != null;
     internal bool IsLocalBoss => IsMatchActive && _bossOwner.HasValue && _transport != null &&
         _bossOwner.Value == _transport.LocalPlayerId;
     internal bool IsRoarLocked => IsMatchActive && Time.unscaledTime < _roarLockUntil;
@@ -158,6 +163,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
     private bool _savedGlowingWomb;
     private bool _bossCharmsSuppressed;
 
+    /// <summary>Attaches the Trial HUD and registers transport, scene, save and hero hooks.</summary>
     public void Initialize(IHybridTransport transport, HybridPacketRouter router) {
         _transport = transport;
         _router = router;
@@ -195,7 +201,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         if (_returnCoroutine != null) return false;
         var gm = GameManager.UnsafeInstance;
         var hero = HeroController.SilentInstance;
-        if (!gm || !hero || gm.profileID <= 0 || PlayerData.instance == null || _loadout.IsActive ||
+        if (!gm || !hero || gm.profileID <= 0 || PlayerData.instance == null || _loadout.SaveLocked ||
             gm.IsInSceneTransition || hero.cState.dead || hero.controlReqlinquished) return false;
         if (HybridCoopManager.Instance?.Downed?.IsDowned == true) return false;
         return true;
@@ -218,6 +224,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
     private static bool Summoning => HybridCoopManager.Instance?.BossSummon?.HasPendingSummon == true;
 
     // Triggered by the 4th Soul Signpost in Room_Colosseum_01 or the Multiplayer menu shortcut.
+    /// <summary>Offers a duel when both the connection and local scene allow arena entry.</summary>
     public void RequestEntry() => RequestEntry(false);
 
     private void RequestEntry(bool fromLobby) {
@@ -249,13 +256,11 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         UpdatePrepPrompt();
     }
 
+    /// <summary>Optionally notifies the peer, then starts the return journey or cleans up locally.</summary>
     public void LeaveTrial(bool notifyPartner = true) {
         uint sessionId = _activeSessionId;
-        if (notifyPartner && _transport != null && _transport.IsConnected &&
-            (IsMatchActive || IsPrepPhase || _pendingStartAfterWarp || _beginArenaCoroutine != null || _loadout.IsActive)) {
-            SendPacket(TrialEvent.LeaveTrial, w => w.Write(sessionId));
-        }
-        if (_loadout.IsActive && UnitySceneManager.GetActiveScene().name == ArenaScene)
+        if (notifyPartner && sessionId != 0) NotifyTrialExit(sessionId);
+        if (_pendingStartAfterWarp || (_loadout.IsActive && UnitySceneManager.GetActiveScene().name == ArenaScene))
             ReturnToOriginScene();
         else
             CleanupMatchState();
@@ -274,6 +279,17 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
 
     private bool EnterArenaPrep(int maxStocks, uint sessionId) {
         if (Summoning || !CanStartTransition() || IsInVanillaColosseumArena()) return false;
+        try {
+            return BeginEntry(maxStocks, sessionId);
+        } catch (Exception ex) {
+            // The caller must still close this exact invite and notify the peer.
+            CleanupMatchState();
+            Modding.Logger.LogWarn($"[TrialOfRivals] Could not start entry: {ex.Message}");
+            return false;
+        }
+    }
+
+    private bool BeginEntry(int maxStocks, uint sessionId) {
         _warpingOutOfTrial = false;
         _isRematchPrep = false;
         _partnerArrivedInArena = false;
@@ -318,7 +334,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
     }
 
     private static string FindExistingSceneGate() {
-        var gates = FindObjectsOfType<TransitionPoint>();
+        var gates = UnityCompat.FindAll<TransitionPoint>();
         if (gates != null) {
             foreach (var g in gates) {
                 if (g && !string.IsNullOrEmpty(g.name)) return g.name;
@@ -462,11 +478,17 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
     }
 
     private void LeaveTrialAndReturn() {
-        uint sessionId = _activeSessionId;
-        if (_transport != null && _transport.IsConnected) {
-            SendPacket(TrialEvent.LeaveTrial, w => w.Write(sessionId));
-        }
+        if (_activeSessionId != 0) NotifyTrialExit(_activeSessionId);
         ReturnToOriginScene();
+    }
+
+    private void NotifyTrialExit(uint sessionId) {
+        try {
+            SendPacket(TrialEvent.LeaveTrial, w => w.Write(sessionId));
+        } catch (Exception ex) {
+            // The local rollback must still run if the transport is being torn down.
+            Modding.Logger.LogWarn($"[TrialOfRivals] Could not send exit notice: {ex.Message}");
+        }
     }
 
     private void SendStartDecision(TrialEvent ev, uint proposalId) {
@@ -499,7 +521,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         ResetLocalReady();
     }
 
-    private bool CanStartFromPrep => IsPrepPhase && _localReady && !_series.AwaitingOutcomeReceipt &&
+    private bool CanStartFromPrep => IsPrepPhase && _localReady && !_series.AwaitingOutcomeReceipt && IsSceneSettled() &&
         (_prepRoom == null || !_prepRoom.IsSeatedOnBench) && !IsPrepSkinPickerOpen();
 
     private void ApplyRemoteReady() {
@@ -692,20 +714,26 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
     private void BeginActiveCombat(uint proposalId) {
         if (IsMatchActive || _inCountdown || _series.AwaitingOutcomeReceipt) return;
         IsPrepPhase = false;
-        _hud.PrepPrompt = null;
-        ClosePrepSkinPickerImmediate();
+        _inCountdown = true;
+        _handshake.Countdown.Begin(proposalId, Time.unscaledTime);
+        try {
+            _hud.PrepPrompt = null;
+            ClosePrepSkinPickerImmediate();
 
-        if (_prepRoom) {
-            _prepRoom.SinkAndDestroy();
-            _prepRoom = null;
+            if (_prepRoom) {
+                _prepRoom.SinkAndDestroy();
+                _prepRoom = null;
+            }
+
+            if (_countdownCoroutine != null) StopCoroutine(_countdownCoroutine);
+            _countdownCoroutine = StartCoroutine(StartCountdownAndFightRoutine(proposalId));
+        } catch (Exception ex) {
+            Modding.Logger.LogError($"[TrialOfRivals] Failed starting countdown: {ex}");
+            LeaveTrialAndReturn();
         }
-
-        if (_countdownCoroutine != null) StopCoroutine(_countdownCoroutine);
-        _countdownCoroutine = StartCoroutine(StartCountdownAndFightRoutine(proposalId));
     }
 
     private IEnumerator StartCountdownAndFightRoutine(uint proposalId) {
-        _inCountdown = true;
         IsMatchActive = true;
         SetTrialUiSuppression(true);
         _stocks.Reset(_config.MaxStocks);
@@ -762,27 +790,35 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         // The guest signals only after receiving activation and initializing the match.
         // The probe and confirmations run alongside the existing three beats.
         var clock = _handshake.Countdown;
-        clock.Begin(proposalId, Time.unscaledTime);
         if (!_transport.IsHost) SendStartDecision(TrialEvent.CountdownReady, proposalId);
         var beat = NativeFx.FindClip("Zote_Tonk") ?? NativeFx.TryGetNailArtChimeClip();
-        yield return new WaitForSecondsRealtime(0.24f);
         float[] pitches = { 0.94f, 1.08f, 1.24f };
-        for (int i = 0; i < 3; i++) {
-            NativeFx.PlaySfx(beat ?? NativeFx.TryGetFocusHealClip(), 0.31f, pitches[i]);
-            yield return new WaitForSecondsRealtime(0.52f);
-            if (i == 0 && data != null) {
-                // Latch the actual PlayMaker-populated blue mask count once UPDATE BLUE HEALTH has settled.
-                _roundStartBlueMasks = Max(0, data.healthBlue);
-            }
-        }
-
-        // Do not enable damage, spend the previous series or schedule jars against
-        // a guest still waiting for activation. A missing peer exits via normal cleanup.
-        while (!clock.CanFight(Time.unscaledTime)) {
-            if (clock.Expired(Time.unscaledTime)) {
+        int nextBeat = 0;
+        float nextBeatAt = Time.unscaledTime + 0.24f;
+        // Only a live, initialized countdown may attest readiness to the other player.
+        while (true) {
+            float now = Time.unscaledTime;
+            if (clock.Expired(now) || _transport == null || !_transport.IsConnected) {
                 _countdownCoroutine = null;
                 LeaveTrialAndReturn();
                 yield break;
+            }
+            if (now >= nextBeatAt && nextBeat < pitches.Length) {
+                if (nextBeat == 1 && data != null) _roundStartBlueMasks = Max(0, data.healthBlue);
+                NativeFx.PlaySfx(beat ?? NativeFx.TryGetFocusHealClip(), 0.31f, pitches[nextBeat++]);
+                nextBeatAt += 0.52f;
+            }
+            if (IsSceneSettled()) {
+                if (clock.CanFight(now)) break;
+                if (clock.TryPulse(now, out uint proposal, out byte sequence, out byte echo)) {
+                    SendPacket(TrialEvent.CountdownDone, w => {
+                        w.Write(_activeSessionId);
+                        w.Write(_prepGen);
+                        w.Write(proposal);
+                        w.Write(sequence);
+                        w.Write(echo);
+                    });
+                }
             }
             yield return null;
         }
@@ -813,7 +849,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                 NativeFx.PlaySfx(cheer, 0.48f);
                 return;
             }
-            foreach (var src in FindObjectsOfType<AudioSource>()) {
+            foreach (var src in UnityCompat.FindAll<AudioSource>()) {
                 if (src && src.clip && !src.loop && src.clip.length < 5f &&
                     src.clip.name.IndexOf("cheer", StringComparison.OrdinalIgnoreCase) >= 0) {
                     NativeFx.PlaySfx(src.clip, 0.72f, 1.0f);
@@ -845,7 +881,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         // Target ONLY Colosseum wave-spawner FSMs so doors, cameras, and hero FSMs remain intact.
         // Preserve already-captured FSMs across rematches so RestoreVanillaColosseumWaves() always
         // has the complete list even after multiple consecutive rematches.
-        var fsms = FindObjectsOfType<PlayMakerFSM>();
+        var fsms = UnityCompat.FindAll<PlayMakerFSM>();
         foreach (var fsm in fsms) {
             if (!fsm || !fsm.gameObject || !fsm.enabled) continue;
             if (IsWaveController(fsm)) {
@@ -891,6 +927,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
 
     private void Update() {
         float now = Time.unscaledTime;
+        _loadout.ReconcileBlue(now);
 
         // Deferred loadout restoration if CleanupMatchState ran while PlayerData was temporarily null.
         if (_loadout.NeedsDeferredRestore && PlayerData.instance != null) {
@@ -945,7 +982,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         if (IsPrepPhase) {
             if (LeaveIfOutcomeExpired(now)) return;
             // TE-03: Require genuine PrepArrived / Ready / ConfigSync from partner; show reason AFTER return (5-10).
-            if (!_partnerArrivedInArena && now >= _partnerArrivalDeadline) {
+            if (_handshake.PrepTimedOut(_partnerArrivedInArena, _partnerArrivalDeadline, now)) {
                 _postCleanupPrompt = CoopText.Pick(
                     "Partner failed to reach the arena — returning.",
                     "상대가 투기장에 입장하지 못해 복귀합니다.");
@@ -987,13 +1024,18 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
             return;
         }
 
+        // Check independently of the countdown coroutine. An interrupted animation
+        // or failing setup must not leave the save and movement locks in place.
+        if (_inCountdown) {
+            if (_handshake.Countdown.Expired(now) || _transport == null || !_transport.IsConnected)
+                LeaveTrialAndReturn();
+            return;
+        }
         if (!IsMatchActive) return;
 
         float dt = Time.deltaTime;
 
         if (AbortExpiredMatchEnd(now)) return;
-
-        if (_inCountdown) return;
 
         // 1) Host-authoritative Boss Soul Glass Jar scheduling (paused during boss, disabled in Pure Knight mode).
         if (_transport.IsHost && !_finishingMatch && !_config.IsPureKnightMode) {
@@ -1038,10 +1080,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                     w.Write(_transformGen);
                 });
             }
-            float ratio = IsLocalBoss ? _armorBucket.Ratio : _remoteArmorRatio;
-            _activeBoss.Tick(dt, remaining, ratio, roarElapsed);
-
-            if (remaining <= 0f) {
+            if (remaining <= 0f || _bossClock.ViewerTimedOut(now)) {
                 if (IsLocalBoss) {
                     EndLocalBossExpired();
                 } else {
@@ -1051,6 +1090,9 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                     _remoteBossLocallyPausedGen = _transformGen;
                     EndBossLocalInternal(broken: false);
                 }
+            } else {
+                float ratio = IsLocalBoss ? _armorBucket.Ratio : _remoteArmorRatio;
+                _activeBoss.Tick(dt, remaining, ratio, roarElapsed);
             }
         }
 
@@ -1409,7 +1451,13 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         }
     }
 
-    private IEnumerator ReturnToOriginRoutine() {
+    private IEnumerator ReturnToOriginRoutine() =>
+        TrialEntry.GuardReturn(ReturnToOriginSteps(), () => {
+            _warpingOutOfTrial = false;
+            _returnCoroutine = null;
+        });
+
+    private IEnumerator ReturnToOriginSteps() {
         string dest = !string.IsNullOrEmpty(_returnScene) ? _returnScene : TrialSignpost.ColosseumLobbyScene;
         string gate = !string.IsNullOrEmpty(_returnGate) ? _returnGate : "left1";
         bool restorePosition = _hasReturnPosition && dest == _returnScene;
@@ -1424,7 +1472,6 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
             if (UnitySceneManager.GetActiveScene().name == ArenaScene) {
                 RecoverFailedArenaExit();
             }
-            _returnCoroutine = null;
             yield break;
         }
 
@@ -1432,12 +1479,11 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         if (!WarpToScene(dest, gate)) {
             _warpingOutOfTrial = false;
             RecoverFailedArenaExit();
-            _returnCoroutine = null;
             yield break;
         }
 
         // Hero entry moves the knight to the gate, so restore the exact position only after it settles.
-        yield return WaitUntilSceneSettled();
+        yield return WaitUntilSceneSettled(leavingArena: true);
         var hero = HeroController.SilentInstance;
         if (hero && IsSceneSettled() && UnitySceneManager.GetActiveScene().name == dest) {
             if (restorePosition) {
@@ -1456,7 +1502,6 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         } else if (UnitySceneManager.GetActiveScene().name == ArenaScene) {
             RecoverFailedArenaExit();
         }
-        _returnCoroutine = null;
     }
 
     private void RecoverFailedArenaExit() {
@@ -1488,9 +1533,11 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
             gm.gameState == GlobalEnums.GameState.PLAYING;
     }
 
-    private static IEnumerator WaitUntilSceneSettled() {
+    private static IEnumerator WaitUntilSceneSettled(bool leavingArena = false) {
         float waited = 0f;
-        while (!IsSceneSettled() && waited < SceneSettleTimeout) {
+        // BeginSceneTransition can return before the first frame of the transition.
+        while (waited < SceneSettleTimeout &&
+               (!IsSceneSettled() || (leavingArena && UnitySceneManager.GetActiveScene().name == ArenaScene))) {
             var gm = GameManager.UnsafeInstance;
             if (!gm || gm.gameState != GlobalEnums.GameState.PAUSED) waited += Time.unscaledDeltaTime;
             yield return null;
@@ -1619,6 +1666,14 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
     }
 
     private void StartBossTransform(ushort ownerId, BrawlBossKind kind, uint transformGen) {
+        bool isLocal = ownerId == _transport.LocalPlayerId;
+        var hero = HeroController.SilentInstance;
+        Transform remoteHost = isLocal ? null : FindRemotePlayerTransform(ownerId);
+        if (!hero || (!isLocal && !remoteHost)) {
+            // Never publish an inactive boss with no Tick path to expire it.
+            LeaveTrialAndReturn();
+            return;
+        }
         EndBossLocalInternal(broken: false);
         _bossOwner = ownerId;
         _transformGen = transformGen;
@@ -1628,11 +1683,8 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         _roarLockUntil = _roarStartedAt + RoarLockSeconds;
         _remoteArmorRatio = 1f;
 
-        bool isLocal = ownerId == _transport.LocalPlayerId;
         _bossClock.Start(_roarStartedAt, _activeBoss.MaxDuration, waitingForGuest: _transport.IsHost && !isLocal,
             waitForViewer: _transport.IsHost && isLocal, notifyOwner: !_transport.IsHost && !isLocal);
-        var hero = HeroController.SilentInstance;
-        if (!hero) return;
 
         if (isLocal) {
             // TC-08: If a stock refill was interrupted by Boss transform, complete ALL remaining white + blue masks
@@ -1649,8 +1701,12 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                         ? _roundStartBlueMasks
                         : (isJoni ? Max(0, Max(1, data.joniHealthBlue) - 1) : 0)
                           + (data.equippedCharm_8 ? 2 : 0) + (data.equippedCharm_9 ? 4 : 0);
-                    while (data.health < whiteTarget) hero.AddHealth(1);
-                    while (data.healthBlue < blueTarget) EventRegister.SendEvent("ADD BLUE HEALTH");
+                    if (!TrialBossTransition.FillMasks(whiteTarget, () => data.health, () => hero.AddHealth(1)) ||
+                        !TrialBossTransition.FillMasks(blueTarget, () => data.healthBlue,
+                            () => EventRegister.SendEvent("ADD BLUE HEALTH"))) {
+                        LeaveTrialAndReturn();
+                        return;
+                    }
                     SyncLocalStockHud(force: true, shockwave: false);
                 }
             }
@@ -1710,12 +1766,13 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                         w.Write(landFacing);
                     });
                 },
-                onLocalApexOrbs: apex => {
+                onLocalApexOrbs: (apex, actionId) => {
                     SendPacket(TrialEvent.BossApexOrbs, w => {
                         w.Write(_matchGen);
                         w.Write(_transformGen);
                         w.Write(apex.x);
                         w.Write(apex.y);
+                        w.Write(actionId);
                     });
                 },
                 onLocalLandImpact: (landPos, facing, actionId) => {
@@ -1729,8 +1786,6 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                     });
                 });
         } else {
-            Transform remoteHost = FindRemotePlayerTransform(ownerId);
-            if (!remoteHost) return;
             var remoteRend = remoteHost.GetComponent<Renderer>() ?? hero.GetComponent<Renderer>();
             _activeBoss.Begin(
                 remoteHost,
@@ -1906,7 +1961,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         if (_transport == null || !_transport.IsConnected) return;
         using var ms = new MemoryStream();
         using (var w = new BinaryWriter(ms)) {
-            w.Write((byte)ev);
+            if (!TrialEnvelope.Write(w, ev, _activeSessionId)) return;
             writeBody?.Invoke(w);
         }
         _transport.SendReliable((byte)HybridPacketId.TrialOfRivals, ms.ToArray());
@@ -1916,7 +1971,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         if (payload == null || payload.Length < 1) return;
         using var ms = new MemoryStream(payload);
         using var r = new BinaryReader(ms);
-        var ev = (TrialEvent)r.ReadByte();
+        if (sender != _transport.PartnerPlayerId || !TrialEnvelope.TryRead(r, _activeSessionId, out var ev)) return;
 
         switch (ev) {
             case TrialEvent.OfferEntry: {
@@ -2018,19 +2073,18 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
             }
 
             case TrialEvent.PrepArrived: {
-                uint sessionId = ms.Position + 4 <= ms.Length ? r.ReadUInt32() : _activeSessionId;
-                if (sessionId != 0u && _closedSessionIds.Contains(sessionId)) break;
-                if (IsPrepPhase && (sessionId == 0u || sessionId == _activeSessionId)) {
+                if (ms.Length - ms.Position < 4) break;
+                uint sessionId = r.ReadUInt32();
+                if (sessionId == 0u || _closedSessionIds.Contains(sessionId)) break;
+                if (IsPrepPhase && TrialEntry.MatchesSession(sessionId, _activeSessionId)) {
                     _partnerArrivedInArena = true;
                     if (_transport.IsHost) {
                         BroadcastConfigSync();
                         // PR-08: Resend Host's current ReadyState when Guest arrives in rematch Prep Room.
                         SendReadyState(_localReady);
                     }
-                } else if (((_pendingStartAfterWarp || _beginArenaCoroutine != null) &&
-                        TrialEntry.MatchesSession(sessionId, _activeSessionId)) ||
-                        ((_entry.Outgoing || _entry.AwaitingConfirmation) &&
-                            TrialEntry.MatchesSession(sessionId, _entry.InviteId))) {
+                } else if (_entry.CanBufferArrival(sessionId, _activeSessionId,
+                        _pendingStartAfterWarp || _beginArenaCoroutine != null)) {
                     _pendingPartnerArrivedSession = sessionId;
                 }
                 break;
@@ -2153,10 +2207,12 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                 uint rev = r.ReadUInt32();
                 uint session = r.ReadUInt32();
                 uint id = r.ReadUInt32();
-                if (session != _activeSessionId || prep != _prepGen || id == 0u) break;
+                if (session != _activeSessionId || prep != _prepGen || id == 0u ||
+                    id == _handshake.GuestLockedProposalId) break;
                 if (!_handshake.GuestTryAckProposal(id, match, prep, rev, _prepGen, _config.Revision,
                         CanStartFromPrep, Time.unscaledTime)) {
                     // A refused proposal never invalidates a match generation.
+                    _handshake.GuestCancelProposal(id);
                     SendStartDecision(TrialEvent.MatchStartReject, id);
                     break;
                 }
@@ -2218,8 +2274,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                 float now = Time.unscaledTime;
                 bool host = _transport.IsHost;
                 if (ev == TrialEvent.CountdownDone) {
-                    // Receipt confirms the scheduled tick. It never releases the controls by itself.
-                    if (clock.Confirm(id, now) && host) SendStartDecision(TrialEvent.CountdownDone, id);
+                    if (ms.Length - ms.Position == 2) clock.ReceivePulse(id, r.ReadByte(), r.ReadByte(), now);
                 } else if (ev == TrialEvent.CountdownReady && host) {
                     SendCountdownSample(TrialEvent.CountdownProbe, id, clock.Probe(id, now));
                 } else if (ms.Length - ms.Position >= 4) {
@@ -2231,9 +2286,8 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                             SendCountdownSample(TrialEvent.CountdownSchedule, id, sample, rtt);
                         else if (retry)
                             SendCountdownSample(TrialEvent.CountdownProbe, id, clock.Probe(id, now));
-                    } else if (ev == TrialEvent.CountdownSchedule && !host && ms.Length - ms.Position >= 4 &&
-                               clock.Schedule(id, sample, r.ReadSingle(), now)) {
-                        SendStartDecision(TrialEvent.CountdownDone, id);
+                    } else if (ev == TrialEvent.CountdownSchedule && !host && ms.Length - ms.Position >= 4) {
+                        clock.Schedule(id, sample, r.ReadSingle(), now);
                     }
                 }
                 break;
@@ -2383,19 +2437,30 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
             }
 
             case TrialEvent.BossTransform: {
-                if (_transport.IsHost || !IsMatchActive || ms.Position + 11 > ms.Length) break;
+                if (_transport.IsHost || !IsMatchActive || ms.Position + 15 > ms.Length) break;
                 uint gen = r.ReadUInt32();
                 if (gen != _matchGen) break;
                 uint tGen = r.ReadUInt32();
-                if (tGen <= _transformGen) break;
                 ushort ownerId = r.ReadUInt16();
                 var kind = (BrawlBossKind)r.ReadByte();
-                int brokenJarId = ms.Position + 4 <= ms.Length ? r.ReadInt32() : 0;
+                int brokenJarId = r.ReadInt32();
+                // The matching jar is gone even if expiration arrived before transformation.
+                // A newer jar may already have spawned and must not be shattered by this packet.
+                bool expired = _endedTransformGens.Contains(tGen);
+                if (expired && brokenJarId != 0) {
+                    _endedJarIds.Add(brokenJarId);
+                    _pendingJarMinHits.Remove(brokenJarId);
+                    if (_activeJar && _activeJar.JarId == brokenJarId) DespawnActiveJar();
+                }
+                if (!TrialBossTransition.AcceptTransform(IsMatchActive, _finishingMatch, _inCountdown,
+                        _transformGen, tGen, expired,
+                        ownerId == _transport.LocalPlayerId || ownerId == _transport.PartnerPlayerId,
+                        _config.IsBossEnabled(kind))) break;
                 if (brokenJarId != 0) {
                     _endedJarIds.Add(brokenJarId);
                     _pendingJarMinHits.Remove(brokenJarId);
                 }
-                if (_activeJar) {
+                if (_activeJar && _activeJar.JarId == brokenJarId) {
                     _activeJar.Shatter(ownerId == _transport.LocalPlayerId
                         ? HeroController.SilentInstance?.transform : FindRemotePlayerTransform(ownerId));
                     _activeJar = null;
@@ -2430,7 +2495,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
             }
 
             case TrialEvent.BossAction: {
-                if (!IsMatchActive || ms.Position + 21 > ms.Length) break;
+                if (!IsMatchActive || ms.Position + 29 > ms.Length) break;
                 uint gen = r.ReadUInt32();
                 uint tGen = r.ReadUInt32();
                 if (gen != _matchGen || tGen != _transformGen) break;
@@ -2438,10 +2503,9 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                 float x = r.ReadSingle();
                 float y = r.ReadSingle();
                 float facing = r.ReadSingle();
-                uint actionId = ms.Position + 4 <= ms.Length ? r.ReadUInt32() : 0u;
+                uint actionId = r.ReadUInt32();
                 float now = Time.unscaledTime;
-                if (!IsLocalBoss && _activeBoss?.IsActive == true && sender == _bossOwner &&
-                    ms.Position + 4 <= ms.Length) {
+                if (actionId != 0 && !IsLocalBoss && _activeBoss?.IsActive == true && sender == _bossOwner) {
                     float ownerRemaining = r.ReadSingle();
                     if (!_bossClock.ObserveOwner(now, ownerRemaining)) break;
                     float age = Max(0f, ownerRemaining - (_bossClock.EndsAt - now));
@@ -2451,16 +2515,17 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
             }
 
             case TrialEvent.BossActionEnd: {
-                if (!IsMatchActive || ms.Position + 9 > ms.Length) break;
+                if (!IsMatchActive || sender != _bossOwner || ms.Position + 26 > ms.Length) break;
                 uint gen = r.ReadUInt32();
                 uint tGen = r.ReadUInt32();
                 if (gen != _matchGen || tGen != _transformGen) break;
                 var slot = (BossAttackSlot)r.ReadByte();
-                uint actionId = ms.Position + 4 <= ms.Length ? r.ReadUInt32() : 0u;
-                bool landed = ms.Position < ms.Length && r.ReadBoolean();
-                float lx = ms.Position + 4 <= ms.Length ? r.ReadSingle() : 0f;
-                float ly = ms.Position + 4 <= ms.Length ? r.ReadSingle() : 0f;
-                float lFacing = ms.Position + 4 <= ms.Length ? r.ReadSingle() : 1f;
+                uint actionId = r.ReadUInt32();
+                if (actionId == 0) break;
+                bool landed = r.ReadBoolean();
+                float lx = r.ReadSingle();
+                float ly = r.ReadSingle();
+                float lFacing = r.ReadSingle();
                 if (!IsLocalBoss && _activeBoss != null && _activeBoss.IsActive) {
                     _activeBoss.OnRemoteActionEnd(slot, actionId, landed, new Vector2(lx, ly), lFacing);
                 }
@@ -2468,20 +2533,20 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
             }
 
             case TrialEvent.BossApexOrbs: {
-                if (!IsMatchActive || ms.Position + 16 > ms.Length) break;
+                if (!IsMatchActive || sender != _bossOwner || ms.Position + 20 > ms.Length) break;
                 uint gen = r.ReadUInt32();
                 uint tGen = r.ReadUInt32();
                 if (gen != _matchGen || tGen != _transformGen) break;
                 float x = r.ReadSingle();
                 float y = r.ReadSingle();
                 if (!IsLocalBoss && _activeBoss != null && _activeBoss.IsActive) {
-                    _activeBoss.OnRemoteApexOrbs(new Vector2(x, y));
+                    _activeBoss.OnRemoteApexOrbs(new Vector2(x, y), r.ReadUInt32());
                 }
                 break;
             }
 
             case TrialEvent.BossLandImpact: {
-                if (!IsMatchActive || ms.Position + 24 > ms.Length) break;
+                if (!IsMatchActive || sender != _bossOwner || ms.Position + 24 > ms.Length) break;
                 uint gen = r.ReadUInt32();
                 uint tGen = r.ReadUInt32();
                 if (gen != _matchGen || tGen != _transformGen) break;
@@ -2497,7 +2562,8 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
 
             case TrialEvent.BossDamageRequest: {
                 // TC-10: Exact symmetric IsRoarLocked cutoff matching the attacker's roar window.
-                if (!IsMatchActive || !IsLocalBoss || IsRoarLocked || ms.Position + 19 > ms.Length) break;
+                if (!IsMatchActive || !IsLocalBoss || IsRoarLocked || _bossClock.WaitingForViewer ||
+                    ms.Position + 19 > ms.Length) break;
                 uint gen = r.ReadUInt32();
                 uint tGen = r.ReadUInt32();
                 if (gen != _matchGen || tGen != _transformGen) break;
@@ -2533,13 +2599,13 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
             }
 
             case TrialEvent.BossArmorSync: {
-                if (!IsMatchActive || ms.Position + 12 > ms.Length) break;
+                if (!IsMatchActive || sender != _bossOwner || ms.Position + 12 > ms.Length) break;
                 uint gen = r.ReadUInt32();
                 uint tGen = r.ReadUInt32();
                 if (gen != _matchGen || tGen != _transformGen) break;
                 float nextRatio = Clamp01(r.ReadSingle());
                 // TC-05: Monotonic armor decrease so stale out-of-order packets never heal visual armor cracks.
-                if (nextRatio > _remoteArmorRatio) break;
+                if (!(nextRatio < _remoteArmorRatio)) break;
                 _remoteArmorRatio = nextRatio;
                 // TC-10: Play hit flash + confirm SFX strictly when Boss owner confirms the hit.
                 _activeBoss?.TriggerHitFlash();
@@ -2580,8 +2646,8 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                 if (!IsMatchActive || ms.Position + 8 > ms.Length) break;
                 uint gen = r.ReadUInt32();
                 uint tGen = r.ReadUInt32();
-                if (gen != _matchGen || tGen != _transformGen) break;
-                _endedTransformGens.Add(tGen);
+                if (gen != _matchGen || tGen == 0 || tGen < _transformGen ||
+                    !_endedTransformGens.Add(tGen) || tGen != _transformGen) break;
                 // TC-02: Immediately destroy any open remote groggy hurtbox when authoritative BossExpire arrives.
                 if (_remoteGroggyHurtbox) {
                     Destroy(_remoteGroggyHurtbox);
@@ -2899,6 +2965,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
     private void OnDestroy() {
         StopManagedCoroutine(ref _returnCoroutine);
         CleanupMatchState();
+        _loadout.ReconcileBlue(Time.unscaledTime, shuttingDown: true);
         Modding.ModHooks.SavegameLoadHook -= _loadout.OnProfileLoaded;
         UnitySceneManager.activeSceneChanged -= OnSceneChanged;
         On.PlayMakerFSM.OnEnable -= OnWaveFsmEnabled;

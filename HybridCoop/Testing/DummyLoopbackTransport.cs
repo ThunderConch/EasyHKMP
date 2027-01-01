@@ -20,16 +20,25 @@ namespace EasyHKMP.HybridCoop.Testing
     /// </summary>
     public class DummyLoopbackTransport : IHybridTransport
     {
+        /// <summary>Controls whether this endpoint can send and receive loopback packets.</summary>
         public bool IsConnected { get; set; } = true;
+        /// <summary>Whether this endpoint plays the host role in the simulation.</summary>
         public bool IsHost { get; }
+        /// <summary>Sender ID attached to packets sent by this endpoint.</summary>
         public ushort LocalPlayerId { get; }
+        /// <summary>Sender ID used to inject simulated packets from the peer.</summary>
         public ushort PartnerPlayerId { get; }
+        /// <summary>Simulated Steam identity for this endpoint, usable offline.</summary>
         public string LocalSteamId { get; }
 
+        /// <summary>One-way delay in unscaled seconds, with nonpositive values delivering immediately.</summary>
         public float SimulatedLatencySeconds { get; set; } = 0f;
+        /// <summary>Enables logging of the channel, packet ID and size on send.</summary>
         public bool LogTraffic { get; set; } = true;
 
+        /// <summary>Delivers the packet type, sender ID and payload to local handlers.</summary>
         public event Action<byte, ushort, byte[]> OnPacketReceived;
+        /// <summary>Reports the peer's ID when it simulates a disconnect.</summary>
         public event Action<ushort> OnPartnerDisconnected;
 
         private DummyLoopbackTransport _peer;
@@ -43,6 +52,7 @@ namespace EasyHKMP.HybridCoop.Testing
             public byte[] Payload;
         }
 
+        /// <summary>Creates an endpoint with the specified role and identities before peer linking.</summary>
         public DummyLoopbackTransport(bool isHost, ushort localId, ushort partnerId, string steamId)
         {
             IsHost = isHost;
@@ -71,11 +81,13 @@ namespace EasyHKMP.HybridCoop.Testing
             return (host, client);
         }
 
+        /// <summary>Forwards a copy on the simulated reliable channel if both endpoints are connected.</summary>
         public void SendReliable(byte packetTypeId, byte[] payload)
         {
             ForwardToPeer("RELIABLE", packetTypeId, payload);
         }
 
+        /// <summary>Uses the same delivery queue as reliable traffic without simulating packet loss.</summary>
         public void SendUnreliable(byte packetTypeId, byte[] payload)
         {
             ForwardToPeer("UNRELIABLE", packetTypeId, payload);
@@ -163,6 +175,7 @@ namespace EasyHKMP.HybridCoop.Testing
         private DummyLoopbackTransport _peerTransport;
         private uint _debugHitSequence;
 
+        /// <summary>Creates a persistent debug object that pumps both endpoints across scene loads.</summary>
         public static LoopbackDebugHarness Attach(DummyLoopbackTransport local, DummyLoopbackTransport peer)
         {
             var go = new GameObject("HybridCoop_LoopbackDebugHarness");

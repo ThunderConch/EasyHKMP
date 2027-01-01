@@ -15,39 +15,56 @@ namespace EasyHKMP.HybridCoop.Core
     /// </summary>
     public class HybridCoopManager : MonoBehaviour
     {
+        /// <summary>Persistent root shared across scenes after bootstrap.</summary>
         public static HybridCoopManager Instance { get; private set; }
 
+        /// <summary>Session adapter providing player identities and packet delivery.</summary>
         public IHybridTransport Transport { get; private set; }
+        /// <summary>Dispatches incoming co-op packets to the registered module for each type.</summary>
         public HybridPacketRouter Router { get; private set; }
+        /// <summary>Session rules used by the co-op modules.</summary>
         public HostConfigSettings Config { get; private set; }
         internal HostConfigMenu HostConfig { get; private set; }
         internal CoopEffects Effects { get; private set; }
         internal HybridReadyLobby Lobby { get; private set; }
 
         // Part 1
+        /// <summary>Coordinates incapacitation, rescue progress and party wipes.</summary>
         public DownedController Downed { get; private set; }
+        /// <summary>Displays progress toward reviving a downed player.</summary>
         public ReviveGaugeUI ReviveUI { get; private set; }
 
         // Part 2
+        /// <summary>Synchronizes shared pickups and progression flags.</summary>
         public ItemFlagSyncManager ItemSync { get; private set; }
+        /// <summary>Coordinates checkout decisions for shared shop stock.</summary>
         public ShopSyncHooks ShopSync { get; private set; }
+        /// <summary>Handles partner travel and remote Shade recovery.</summary>
         public PartnerWarpController PartnerWarp { get; private set; }
+        /// <summary>Tracks map markers used for co-op exploration.</summary>
         public MapPinTracker MapPins { get; private set; }
         internal CarryController Carry { get; private set; }
 
         // Part 3
+        /// <summary>Coordinates offers and readiness before a shared boss fight.</summary>
         public BossSummonManager BossSummon { get; private set; }
+        /// <summary>Presents a timed invitation to join a boss encounter.</summary>
         public BossSummonUI BossSummonUI { get; private set; }
         private HybridCoopGameBridge _bridge;
 
         // Part 4
+        /// <summary>Routes co-op profile data and maintains shared progress.</summary>
         public CoopSaveManager SaveManager { get; private set; }
+        /// <summary>Coordinates decisions that affect both players' NPC progression.</summary>
         public NpcVoteManager NpcVote { get; private set; }
+        /// <summary>Presents the pending NPC choice and collects a local response.</summary>
         public NpcVoteToastUI NpcVoteUI { get; private set; }
 
         // Part 5: Trial of Rivals (PvP Boss Brawl)
+        /// <summary>Controls entry, preparation and rounds in the competitive trial.</summary>
         public TrialOfRivalsManager TrialOfRivals { get; private set; }
 
+        /// <summary>Returns the existing root or creates a persistent one using the supplied transport and optional rules.</summary>
         public static HybridCoopManager Bootstrap(IHybridTransport transport, HostConfigSettings config = null)
         {
             if (Instance != null) return Instance;

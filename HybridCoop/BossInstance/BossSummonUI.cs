@@ -19,6 +19,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
 
         internal bool IsVisible => _visible;
 
+        /// <summary>Displays an incoming invitation and invokes the decline callback when its unscaled countdown expires.</summary>
         public void ShowRequest(string bossSceneName, float timeoutSeconds, Action onAccept, Action onDecline)
         {
             _bossSceneName = RegionName(bossSceneName);
@@ -56,6 +57,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
             };
         }
 
+        /// <summary>Dismisses the invitation and releases both callbacks without sending a response.</summary>
         public void Hide()
         {
             _visible = false;

@@ -1,4 +1,5 @@
 // Part of Easy HKMP (2026-12), licensed under LGPL-2.1 like HKMP. See FORK_CHANGES.md.
+using UnityCompat = Hkmp.Util.UnityCompat;
 using System;
 using GlobalEnums;
 using Hkmp.Game.Client;
@@ -367,7 +368,7 @@ internal class CoopGuest {
         }
 
         hero.GetComponent<MeshRenderer>().enabled = true;
-        hero.GetComponent<Rigidbody2D>().isKinematic = false;
+        UnityCompat.SetKinematic(hero.GetComponent<Rigidbody2D>(), false);
         hero.AffectedByGravity(true);
         ReflectionHelper.CallMethod(hero, "ResetMotion");
         data.SetBool("disablePause", false);

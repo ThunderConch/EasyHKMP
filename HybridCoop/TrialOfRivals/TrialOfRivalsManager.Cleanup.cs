@@ -6,6 +6,7 @@ namespace EasyHKMP.HybridCoop.TrialOfRivals;
 
 // Isolated cleanup partial compiled into BOTH HKMP.dll and tests/HybridSmoke so mutating
 // CleanupMatchState() or omitting any mandatory core restore step immediately fails HybridSmoke (D08 / M6).
+/// <summary>Coordinates entry, temporary equipment, combat and restoration for both Trial participants.</summary>
 public sealed partial class TrialOfRivalsManager {
     internal void CleanupMatchState() {
         // TE-07: Isolate UI/VFX disposal from mandatory core state restoration via TrialCleanupGuard

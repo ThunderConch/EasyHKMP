@@ -12,17 +12,26 @@ using UnitySceneManager = UnityEngine.SceneManagement.SceneManager;
 
 namespace EasyHKMP.HybridCoop.BossInstance
 {
+    /// <summary>Wire tags for coordinating a shared boss encounter.</summary>
     public enum BossInstanceEvent : byte
     {
+        /// <summary>Offers an encounter with a destination scene and entry gate.</summary>
         SummonRequest,
+        /// <summary>Agrees to join the offered encounter.</summary>
         SummonAccept,
+        /// <summary>Refuses an incoming offer before entry.</summary>
         SummonDecline,
+        /// <summary>Signals that the sender is ready in the destination scene.</summary>
         SceneReadyAck,
+        /// <summary>Allows the guest to resume the encounter after the host receives readiness.</summary>
         StartBossAI,
+        /// <summary>Abandons the identified summon, including an interrupted transition.</summary>
         Cancel,
+        /// <summary>Tells the host that the guest has already entered the destination.</summary>
         GuestEnteredRoom
     }
 
+    /// <summary>Coordinates invitations, arena entry and the readiness pause shared by both players.</summary>
     public class BossSummonManager : MonoBehaviour
     {
         private const float SummonTimeoutSeconds = 15f;
@@ -116,6 +125,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
             }
         }
 
+        /// <summary>Connects the summon handler to the session, prompt and downed-state controller.</summary>
         public void Initialize(IHybridTransport transport, HybridPacketRouter router,
             BossSummonUI ui, DownedController downed)
         {
@@ -142,36 +152,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
             var summon = _summon;
             if (summon != null)
             {
-                if (summon.Phase != Phase.Fighting && Time.realtimeSinceStartup >= summon.Deadline)
-                {
-                    bool guestRoomTimeout = summon.PartnerStartedInRoom || summon.StartedInRoom;
-                    SendEvent(BossInstanceEvent.Cancel, summon.Id);
-                    CancelPendingRequest("Boss summon timed out.");
-                    ShowStatusWhisper(guestRoomTimeout
-                        ? Hkmp.Ui.CoopText.Pick("Boss summon timed out — partner did not arrive in time.", "보스 소환 시간이 초과되었습니다.")
-                        : Hkmp.Ui.CoopText.Pick("Boss summon timed out.", "보스 소환 응답 시간이 초과되었습니다."));
-                    return;
-                }
-
-                if (summon.Phase == Phase.OutgoingOffer)
-                {
-                    var cfg = HybridCoopManager.Instance?.Config;
-                    float maxDist = (summon.StartedInRoom ? EntranceRange : GateRange) + 2.5f;
-                    bool leftOriginScene = !string.IsNullOrEmpty(summon.OriginScene) &&
-                        !string.Equals(UnitySceneManager.GetActiveScene().name, summon.OriginScene, StringComparison.Ordinal);
-                    // M2-04: Measure distance from the selected gate position (not the hero's offer position).
-                    bool walkedAway = leftOriginScene || (HeroController.SilentInstance &&
-                        ((Vector2)(HeroController.SilentInstance.transform.position - summon.OriginGatePosition)).sqrMagnitude
-                        > maxDist * maxDist);
-                    bool cancelled = CoopInput.DeclinePressed(cfg != null ? cfg.DeclineKey : KeyCode.N);
-                    if (walkedAway || cancelled)
-                    {
-                        if (cancelled) CoopInput.ConsumeDecline();
-                        SendEvent(BossInstanceEvent.Cancel, summon.Id);
-                        CancelPendingRequest(walkedAway ? "Walked away from boss entrance." : "Boss summon cancelled.");
-                        return;
-                    }
-                }
+                if (CancelExpiredOrWithdrawn(summon)) return;
                 if (summon.Phase == Phase.WaitForHost)
                 {
                     CheckGuestArrival(summon, UnitySceneManager.GetActiveScene().name);
@@ -242,6 +223,36 @@ namespace EasyHKMP.HybridCoop.BossInstance
 
             if (nearest)
                 SendBossSummonRequest(nearest.targetScene, nearest.entryPoint, originGatePosition: nearest.transform.position);
+        }
+
+        // Packet dispatch and UI callbacks can run before this frame's Update.
+        private bool CancelExpiredOrWithdrawn(Summon summon)
+        {
+            if (summon.Phase != Phase.Fighting && Time.realtimeSinceStartup >= summon.Deadline)
+            {
+                bool guestRoomTimeout = summon.PartnerStartedInRoom || summon.StartedInRoom;
+                SendEvent(BossInstanceEvent.Cancel, summon.Id);
+                CancelPendingRequest("Boss summon timed out.");
+                ShowStatusWhisper(guestRoomTimeout
+                    ? Hkmp.Ui.CoopText.Pick("Boss summon timed out — partner did not arrive in time.", "보스 소환 시간이 초과되었습니다.")
+                    : Hkmp.Ui.CoopText.Pick("Boss summon timed out.", "보스 소환 응답 시간이 초과되었습니다."));
+                return true;
+            }
+
+            if (summon.Phase != Phase.OutgoingOffer) return false;
+            var cfg = HybridCoopManager.Instance?.Config;
+            float maxDist = (summon.StartedInRoom ? EntranceRange : GateRange) + 2.5f;
+            bool leftOriginScene = !string.IsNullOrEmpty(summon.OriginScene) &&
+                !string.Equals(UnitySceneManager.GetActiveScene().name, summon.OriginScene, StringComparison.Ordinal);
+            bool walkedAway = leftOriginScene || (HeroController.SilentInstance &&
+                ((Vector2)(HeroController.SilentInstance.transform.position - summon.OriginGatePosition)).sqrMagnitude
+                > maxDist * maxDist);
+            bool cancelled = CoopInput.DeclinePressed(cfg != null ? cfg.DeclineKey : KeyCode.N);
+            if (!walkedAway && !cancelled) return false;
+            if (cancelled) CoopInput.ConsumeDecline();
+            SendEvent(BossInstanceEvent.Cancel, summon.Id);
+            CancelPendingRequest(walkedAway ? "Walked away from boss entrance." : "Boss summon cancelled.");
+            return true;
         }
 
         private bool IsPartnerInLocalScene()
@@ -316,6 +327,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
             IsBossDestination(scene) && !string.IsNullOrEmpty(gate) && gate.Length <= 80 &&
             Application.CanStreamedLevelBeLoaded(scene);
 
+        /// <summary>Offers the destination to the partner when connected and able to transition.</summary>
         public void SendBossSummonRequest(string bossSceneName, string entryGateName, bool startedInRoom = false,
             Vector3? originGatePosition = null)
         {
@@ -359,6 +371,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
             }
         }
 
+        /// <summary>Clears local summon state, hides its prompt and releases any readiness pause.</summary>
         public void CancelPendingRequest(string reason)
         {
             if (_summon == null && !_previousTimeScale.HasValue)
@@ -431,6 +444,8 @@ namespace EasyHKMP.HybridCoop.BossInstance
                     return;
                 }
 
+                if (type != BossInstanceEvent.Cancel && type != BossInstanceEvent.SummonDecline &&
+                    CancelExpiredOrWithdrawn(summon)) return;
                 switch (type)
                 {
                     case BossInstanceEvent.SummonAccept when summon.Phase == Phase.OutgoingOffer:
@@ -486,7 +501,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
             };
             bool partnerStartedInRoom = reader.BaseStream.Position < reader.BaseStream.Length && reader.ReadBoolean();
             // M2-10: Drop a late SummonRequest whose Cancel already arrived out of order.
-            if (_cancelledRemoteRequests.Remove(id)) return;
+            if (_cancelledRemoteRequests.Contains(id)) return;
             // M2-11: Allow receiving a same-room join offer when already inside the same ordinary boss room,
             // while still blocking offers to any different boss fight while in a revive-rule encounter.
             if (CoopInput.IsExclusivePromptActive || !IsValidDestination(scene, gate) || !CanTransition(allowBenchSeated: true) ||
@@ -519,6 +534,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
                         DeclineOffer(summon);
                         return;
                     }
+                    if (CancelExpiredOrWithdrawn(summon)) return;
                     // Block accepting while seated on a bench (bench sets isKinematic=true); keep offer alive so
                     // the player can stand up and immediately accept without zero-gravity/collision corruption!
                     if (PlayerData.instance?.atBench == true)

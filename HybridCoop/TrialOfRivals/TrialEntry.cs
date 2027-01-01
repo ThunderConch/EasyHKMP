@@ -85,6 +85,21 @@ internal sealed class TrialEntry {
 
     internal static bool MatchesSession(uint inviteId, uint sessionId) =>
         inviteId != 0 && inviteId == sessionId;
+
+    // Only an arrival for our current round of invitations can release the
+    // initial arena wait. A truncated message cannot stand in for a partner.
+    internal bool CanBufferArrival(uint sessionId, uint activeSessionId, bool entering) =>
+        (entering && MatchesSession(sessionId, activeSessionId)) ||
+        ((Outgoing || AwaitingConfirmation) && MatchesSession(sessionId, InviteId));
+
+    internal static System.Collections.IEnumerator GuardReturn(
+        System.Collections.IEnumerator steps, System.Action release) {
+        try {
+            while (steps.MoveNext()) yield return steps.Current;
+        } finally {
+            release();
+        }
+    }
 }
 
 // The slot number can be reused for a different PlayerData after a profile switch.

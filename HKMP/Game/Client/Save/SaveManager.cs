@@ -1,4 +1,5 @@
 // Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
+using UnityCompat = Hkmp.Util.UnityCompat;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -499,7 +500,7 @@ internal class SaveManager {
     private void OnSceneChanged(Scene oldScene, Scene newScene) {
         _persistentFsmData.Clear();
 
-        foreach (var geoRock in Object.FindObjectsOfType<GeoRock>()) {
+        foreach (var geoRock in UnityCompat.FindAll<GeoRock>()) {
             var geoRockObject = geoRock.gameObject;
 
             if (geoRockObject.scene != newScene) {
@@ -537,7 +538,7 @@ internal class SaveManager {
             GeoShares.OnEnterRoom(persistentFsmData);
         }
 
-        foreach (var persistentBoolItem in Object.FindObjectsOfType<PersistentBoolItem>()) {
+        foreach (var persistentBoolItem in UnityCompat.FindAll<PersistentBoolItem>()) {
             var itemObject = persistentBoolItem.gameObject;
 
             if (itemObject.scene != newScene) {
@@ -610,7 +611,7 @@ internal class SaveManager {
             GeoShares.OnEnterRoom(persistentFsmData);
         }
 
-        foreach (var persistentIntItem in Object.FindObjectsOfType<PersistentIntItem>()) {
+        foreach (var persistentIntItem in UnityCompat.FindAll<PersistentIntItem>()) {
             var itemObject = persistentIntItem.gameObject;
 
             if (itemObject.scene != newScene) {

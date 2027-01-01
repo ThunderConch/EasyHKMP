@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using EasyHKMP.HybridCoop.TrialOfRivals;
 
 internal static class PrepRegression {
@@ -52,7 +53,7 @@ internal static class PrepRegression {
         h.Begin(id, 100);
         g.Begin(id, 700);
         uint sample = h.Probe(id, 100);
-        check(!h.Confirm(id, 100.1f) && !g.Stamp(id - 1, sample, 700.1f) &&
+        check(!h.ReceivePulse(id, 1, 0, 100.1f) && !g.Stamp(id - 1, sample, 700.1f) &&
               g.Stamp(id, sample, 700.05f) && !g.Stamp(id, sample, 700.06f),
             "PR-01: activation alone, stale proposals and duplicate probes cannot unlock controls");
         check(!h.Measure(id, sample, 102.1f, out _, out bool retry) && retry,
@@ -63,31 +64,38 @@ internal static class PrepRegression {
             "PR-01: a retried probe rejects stale and invalid schedules");
         bool measured = h.Measure(id, fresh, 102.2f, out float rtt, out _);
         check(measured && g.Schedule(id, fresh, rtt, 702.25f) &&
-              h.Confirm(id, 104.25f) && !h.CanFight(104.25f) && !g.CanFight(704.25f) &&
-              g.Confirm(id, 704.3f) && !h.CanFight(104.59f) && !g.CanFight(704.59f) &&
+              Exchange(h, g, 104.25f, 704.25f) && !h.CanFight(104.25f) && !g.CanFight(704.25f) &&
+              !h.CanFight(104.59f) && !g.CanFight(704.59f) &&
               h.CanFight(104.61f) && g.CanFight(704.61f),
             "PR-01: delaying one completion by two seconds still opens at the same tick on unrelated clocks");
         h.Begin(id, 0);
         g.Begin(id, 0);
         sample = h.Probe(id, 0);
         check(g.Stamp(id, sample, .05f) && h.Measure(id, sample, .1f, out rtt, out _) &&
-              g.Schedule(id, sample, rtt, .15f) && h.Confirm(id, .2f) && g.Confirm(id, 2.2f) &&
+              g.Schedule(id, sample, rtt, .15f) && Exchange(g, h, 2.2f, 2.2f) &&
               !h.CanFight(2.21f) && !g.CanFight(2.21f) && g.CanFight(2.51f) && h.CanFight(2.51f),
             "PR-01: delaying the return confirmation also cannot unlock the host early");
         h.Begin(id, 0);
         g.Begin(id, 0);
         sample = h.Probe(id, 0);
         check(g.Stamp(id, sample, .05f) && h.Measure(id, sample, .1f, out rtt, out _) &&
-              !g.Schedule(id, sample, rtt, 2.51f) && !h.Confirm(id, 2.51f) &&
+              !g.Schedule(id, sample, rtt, 2.51f) && !h.ReceivePulse(id, 1, 0, 2.51f) &&
               h.Expired(2.51f) && !h.CanFight(2.51f) && g.Expired(12) && !g.CanFight(12),
             "PR-01: a missed start tick cannot be reactivated by stale schedule or confirmation");
         h.Begin(id, 0);
-        check(h.Probe(id, 10) == 0 && h.Expired(12) && !h.CanFight(12) && !h.Confirm(id, 12),
+        check(h.Probe(id, 10) == 0 && h.Expired(12) && !h.CanFight(12) && !h.ReceivePulse(id, 1, 0, 12),
             "PR-01: no usable RTT within the twelve-second window prevents a start");
+        CheckCountdownLink(check);
         guest.Reset(false);
         check(!g.CanFight(20) && !g.Stamp(id, fresh, 20),
             "PR-01: next prep forgets the prior countdown");
+        check(!guest.PrepTimedOut(true, 35, 34.9f) && guest.PrepTimedOut(true, 35, 35) &&
+              host.PrepTimedOut(false, 35, 35) && !host.PrepTimedOut(true, 35, 35),
+            "PR-11: a rematch arrival without its initial config cannot strand the guest");
         guest.GuestOnConfigSync(1, false);
+        check(!guest.PrepTimedOut(true, 35, 36) && !guest.GuestTryAckProposal(1, 0, 2, 1, 2, 1, true, 36) &&
+              !guest.GuestTryAckProposal(1, 1, 0, 1, 0, 1, true, 36),
+            "PR-11: valid config enables rematch, zero match and prep are refused");
         check(guest.LastAckedToggleSeq == 0 && guest.GuestRecordToggle() == 1 && !guest.CanGuestReady,
             "PR-07: last round's ACK cannot prepay this round's first request");
         guest.GuestOnConfigSync(1, false);
@@ -113,5 +121,77 @@ internal static class PrepRegression {
         ready.Invalidate();
         check(!ready.Matches(2, 4) && !ready.Receive(1, 1, 2, 4, 4, true),
             "PR-10: invalidation never resurrects an older packet");
+    }
+
+    private static bool Exchange(TrialCountdown a, TrialCountdown b, float ta, float tb) =>
+        a.TryPulse(ta, out uint id, out byte ai, out byte ae) &&
+        b.ReceivePulse(id, ai, ae, tb + .025f) &&
+        b.TryPulse(tb + .025f, out uint other, out byte bi, out byte be) &&
+        a.ReceivePulse(other, bi, be, ta + .05f) &&
+        a.TryPulse(ta + .05f, out id, out ai, out ae) &&
+        b.ReceivePulse(id, ai, ae, tb + .075f);
+
+    private static void CheckCountdownLink(Action<bool, string> check) {
+        const uint id = 9;
+        var host = new TrialCountdown();
+        var guest = new TrialCountdown();
+        bool Schedule() {
+            host.Begin(id, 100);
+            guest.Begin(id, 700);
+            uint sample = host.Probe(id, 100);
+            return guest.Stamp(id, sample, 700.05f) &&
+                   host.Measure(id, sample, 100.1f, out float rtt, out _) &&
+                   guest.Schedule(id, sample, rtt, 700.15f);
+        }
+
+        check(Schedule() && Exchange(host, guest, 100.2f, 700.2f) &&
+              host.ReceivePulse(id, 2, 2, 102.4f) &&
+              !host.CanFight(102.51f) && !guest.CanFight(702.51f),
+            "PR-01: stale echo arriving just before launch cannot renew proof of a live peer");
+        check(Schedule() && !host.ReceivePulse(id + 1, 1, 0, 102) &&
+              !host.ReceivePulse(id, 1, 1, 102) && !host.ReceivePulse(id, 255, 0, 102) &&
+              Exchange(host, guest, 102, 702) && !guest.ReceivePulse(id, 1, 0, 702.1f) &&
+              !host.ReceivePulse(id, 1, 1, 102.1f) && !host.ReceivePulse(id, 2, 0, 102.1f) &&
+              !host.TryPulse(102.1f, out _, out _, out _) &&
+              host.CanFight(102.51f) && guest.CanFight(702.51f) && !host.CanFight(102.8f),
+            "PR-01: refuse foreign, impossible, reordered and duplicate pulses, and missed release after stall");
+
+        foreach (int fps in new[] { 30, 60, 120 }) {
+            for (int outage = 0; outage <= 3; ++outage) {
+                bool ok = Schedule();
+                var wire = new List<(int frame, bool toGuest, uint proposal, byte sequence, byte echo)>();
+                int delivered = 0;
+                int limit = fps * 5 / 2;
+                for (int frame = (int)Math.Ceiling(.15 * fps); frame < limit; ++frame) {
+                    float t = (float)frame / fps;
+                    for (int i = wire.Count - 1; i >= 0; --i) {
+                        var packet = wire[i];
+                        if (packet.frame > frame) continue;
+                        wire.RemoveAt(i);
+                        TrialCountdown target = packet.toGuest ? guest : host;
+                        float now = (packet.toGuest ? 700 : 100) + t;
+                        if (target.ReceivePulse(packet.proposal, packet.sequence, packet.echo, now)) ++delivered;
+                    }
+                    void Send(TrialCountdown from, bool toGuest, float now) {
+                        if (!from.TryPulse(now, out uint proposal, out byte sequence, out byte echo)) return;
+                        if ((outage == 1 && toGuest) || (outage == 2 && !toGuest) ||
+                            (outage == 3 && toGuest && t > 1f)) return;
+                        // Delay the first message two seconds, lose the fourth, duplicate the rest.
+                        if (sequence == 4) return;
+                        int at = frame + (sequence == 1 ? 2 * fps : (int)Math.Ceiling(.05 * fps));
+                        wire.Add((at, toGuest, proposal, sequence, echo));
+                        wire.Add((at + 1, toGuest, proposal, sequence, echo));
+                    }
+                    Send(host, true, 100 + t);
+                    Send(guest, false, 700 + t);
+                    ok &= !host.CanFight(100 + t) && !guest.CanFight(700 + t);
+                }
+                bool shouldStart = outage == 0;
+                check(ok && delivered > 0 && host.CanFight(102.51f) == shouldStart &&
+                      guest.CanFight(702.51f) == shouldStart && host.Expired(102.51f) != shouldStart &&
+                      guest.Expired(702.51f) != shouldStart,
+                    $"PR-01: two clocks at {fps} fps, one-way outage case {outage}, both start={shouldStart}");
+            }
+        }
     }
 }

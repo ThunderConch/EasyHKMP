@@ -32,6 +32,9 @@ jobs:
       - name: Run HybridSmoke regression suite
         run: dotnet run --project tests/HybridSmoke/HybridSmoke.csproj -c Release
 
+      - name: Exercise Trial loadout capture and restore against engine doubles
+        run: dotnet run --project tests/TrialRestoreSmoke/TrialRestoreSmoke.csproj -c Release -p:TreatWarningsAsErrors=true
+
       - name: Run Unix (Linux + macOS) installer torture suite
         run: bash tests/test_unix_installers.sh
 

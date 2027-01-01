@@ -371,16 +371,26 @@ SH
     dest8="$m8/Mods/HKMP"; mf8="$m8/EasyHKMP-install-manifest.tsv"
     mkdir -p "$dest8"
     printf 'user-list' > "$dest8/whitelist.json"
+    printf 'unrelated' > "$dest8/user.easyhkmp-new"
     printf 'stale-list' > "$patched_dir/files/HKMP-1.5.12620/whitelist.json"
     HOME="$home_dir" bash "$work_script" --install "$g8" > "$ROOT/out.log" 2>&1 &&
         [ "$(cat "$dest8/whitelist.json")" = user-list ] && ! grep -Fq 'whitelist.json' "$mf8" ||
         { echo "FAIL [$mode] I-23 unexpected file copied or claimed"; cat "$ROOT/out.log"; exit 1; }
     make_fake_dll "$m8/Assembly-CSharp.dll" "EXTERNAL-API" 1
     cp "$m8/Assembly-CSharp.dll" "$ROOT/external-$mode.dll"
+    local dep8="BouncyCastle.Cryptography.dll"
+    printf 'external-dependency' >> "$dest8/$dep8"
+    cp "$dest8/$dep8" "$ROOT/external-dep-$mode.dll" || exit 1
     HOME="$home_dir" bash "$work_script" --install "$g8" > "$ROOT/out.log" 2>&1 &&
         cmp -s "$ROOT/external-$mode.dll" "$m8/EasyHKMP-backups/Assembly-CSharp.dll.conflict" &&
         cmp -s "$m8/Assembly-CSharp.dll" "$API_STAGE/Assembly-CSharp.dll" ||
         { echo "FAIL [$mode] I-24 lost external API"; cat "$ROOT/out.log"; exit 1; }
+    cmp -s "$ROOT/external-dep-$mode.dll" "$m8/EasyHKMP-backups/mod-$dep8.conflict" &&
+        cmp -s "$dest8/$dep8" "$patched_dir/files/HKMP-1.5.12620/$dep8" ||
+        { echo "FAIL [$mode] I-29 changed mod dependency lost during reinstall"; exit 1; }
+    mkdir "$dest8/.easyhkmp-upd-legacy" || exit 1
+    printf 'only surviving version' > "$dest8/.easyhkmp-upd-legacy/HKMP.dll.old"
+    printf '.easyhkmp-upd-legacy\n' > "$dest8/EasyHKMP-updater-temp.txt"
     # Older releases could claim a user file in the manifest. Even a matching row must not delete it.
     whitelist_sha=$(sha256sum < "$dest8/whitelist.json" | cut -d ' ' -f 1)
     printf 'MOD_FILE\tMods/HKMP/whitelist.json\t-\t%s\t-\n' "$whitelist_sha" >> "$mf8"
@@ -393,6 +403,20 @@ SH
             { echo "FAIL [$mode] I-23/I-24/I-25 incomplete removal $attempt"; cat "$ROOT/out.log"; exit 1; }
     done
     echo "PASS [$mode]: I-23/I-24/I-25 preserve settings, external main and unowned DLL on both removals"
+
+    cmp -s "$ROOT/external-dep-$mode.dll" "$m8/EasyHKMP-backups/mod-$dep8.conflict" &&
+        [ "$(cat "$dest8/.easyhkmp-upd-legacy/HKMP.dll.old")" = 'only surviving version' ] ||
+        { echo "FAIL [$mode] I-29/I-31 uninstall lost user recovery data"; exit 1; }
+    echo "PASS [$mode]: I-29/I-31 changed mod dependency and legacy updater stage preserved"
+
+    [ "$(cat "$dest8/user.easyhkmp-new")" = unrelated ] ||
+        { echo "FAIL [$mode] I-33 cleanup removed an unrelated file"; exit 1; }
+    printf 'interrupted' > "$m8/Assembly-CSharp.dll.easyhkmp-new"
+    HOME="$home_dir" bash "$work_script" --install "$g8" > "$ROOT/out.log" 2>&1
+    [ "$?" = 1 ] && [ "$(cat "$m8/Assembly-CSharp.dll.easyhkmp-new")" = interrupted ] &&
+        [ ! -e "$m8/Mono.Cecil.dll.easyhkmp-new" ] ||
+        { echo "FAIL [$mode] I-33 staging collision lost data or leaked a new file"; cat "$ROOT/out.log"; exit 1; }
+    echo "PASS [$mode]: I-33 cleanup preserves unrelated and interrupted staging files"
 
     # CASE 9: force only the final Lumafly manifest write to fail.
     local reg="$patched_dir/register.sh" lhome="$ROOT/luma-$mode" ldir
@@ -415,6 +439,44 @@ SH
         cmp -s "$ldir/InstalledMods.json" "$ROOT/list-$mode.json" ||
         { echo "FAIL [$mode] I-27 Lumafly write must be deferred"; cat "$ROOT/out.log"; exit 1; }
     echo "PASS [$mode]: I-27 failed manifest update keeps Lumafly list intact"
+
+    # CASE 10: fail only the attempt to restore the original after an interrupted installation.
+    local rb="$patched_dir/rollback.sh" m10="$ROOT/blocked-rollback-$mode"
+    mkdir -p "$m10" || exit 1
+    sed '/^main "\$@"/d' "$work_script" > "$rb"
+    cat >> "$rb" <<'SH'
+MANAGED="$HOME"
+TEMP="$HOME/temporary"
+printf 'vanilla' > "$MANAGED/Assembly-CSharp.dll"
+tx_begin
+tx_record_target "$MANAGED/Assembly-CSharp.dll" || exit 11
+save_new_backup Assembly-CSharp.dll vanilla.bak
+printf 'changed' > "$MANAGED/Assembly-CSharp.dll"
+cp() { return 1; }
+false
+finish
+SH
+    HOME="$m10" EASYHKMP_WINDOW='' bash "$rb" > "$ROOT/out.log" 2>&1
+    [ "$?" = 1 ] && grep -q 'Rollback incomplete' "$ROOT/out.log" &&
+        [ "$(cat "$m10/EasyHKMP-backups/Assembly-CSharp.dll.vanilla.bak")" = vanilla ] &&
+        [ "$(cat "$m10/temporary/tx-rollback/files/snap_1.bin")" = vanilla ] ||
+        { echo "FAIL [$mode] I-30 failed rollback lost the original"; cat "$ROOT/out.log"; exit 1; }
+    echo "PASS [$mode]: I-30 failed rollback retains both recovery sources"
+
+    # CASE 11: a standalone script must request the matching release channel, without network access.
+    local standalone="$ROOT/standalone-$mode" expected_zip=EasyHKMP.zip g11
+    [ ! -f "$REPO/HKMP/Util/ShadeUpdateChannel.cs" ] || expected_zip=EasyHKMP-shade.zip
+    g11=$(mk_game fallback)
+    mkdir "$standalone" || exit 1
+    sed '/^main "\$@"/d' "$work_script" > "$standalone/install.sh"
+    cat >> "$standalone/install.sh" <<'SH'
+download() { printf '%s\n' "$1" > "$HOME/requested-url"; return 1; }
+main "$@"
+SH
+    HOME="$home_dir" bash "$standalone/install.sh" --install "$g11" > "$ROOT/out.log" 2>&1
+    [ "$?" = 1 ] && [ "$(cat "$home_dir/requested-url")" = "https://github.com/ThunderConch/EasyHKMP/releases/latest/download/$expected_zip" ] ||
+        { echo "FAIL [$mode] I-32 wrong standalone download channel"; cat "$ROOT/out.log"; exit 1; }
+    echo "PASS [$mode]: I-32 standalone script requests $expected_zip"
 
 }
 

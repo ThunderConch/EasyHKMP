@@ -8,7 +8,7 @@ internal static class Version {
     /// <summary>
     /// The version as a string.
     /// </summary>
-    public const string String = "3.0.0-easy24-hybrid22";
+    public const string String = "3.0.0-easy24-hybrid24";
 
     /// <summary>
     /// The version of Hollow Knight that this build is for.

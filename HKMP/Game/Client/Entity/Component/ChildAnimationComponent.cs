@@ -34,7 +34,7 @@ internal class ChildAnimationComponent : EntityComponent {
     private readonly List<HostClientPair<tk2dSpriteAnimator>> _animators = new();
 
     /// <summary>
-    /// What was last sent or received: one byte for each animator, see <see cref="GetState"/>.
+    /// What was last sent or received: each byte packs the clip index and <see cref="RestartBit"/>.
     /// </summary>
     private readonly byte[] _lastState;
     /// <summary>

@@ -1,7 +1,7 @@
 # EasyHKMP 기획 · 배포 의사결정 확정 기록 (Decisions Log)
 
 > `c733a76` 및 `271cb83` 이후 수정 후보의 배포 기준입니다. 과거 감사 기록과 이전 빌드의 검증 결과는 이번 후보의 출시 판정에서 제외합니다.<br>
-> **버전 체계**: 통합 후보 `3.0.0-easy24-hybrid22` (`trial-15`) · 보존판 수정 후보 `3.0.0-easy24-hybrid20` (`shade-12`)
+> **버전 체계**: 통합 후보 `3.0.0-easy24-hybrid24` (`trial-16`) · 보존판 수정 후보 `3.0.0-easy24-hybrid23` (`shade-13`)
 
 ---
 
@@ -14,7 +14,7 @@
   - `codex/shade-qa@7841201`의 과거 QA 목차는 통합판 [결투 기획서](04-trial-of-rivals/boss-brawl-gdd.md)로 연결됩니다. 보관된 구현은 이번 두 후보의 빌드·배포 원본에서 제외합니다.
 
 ### `D-02` GitHub Releases 바이너리 업로드 시점 (404 해소)
-- **결정**: `[x] A안 확정` — 통합 후보는 [실기 판정표](../qa/in-game-qa-guide.md#10-최종-go--no-go-집계표) 55/55 PASS와 자동 시험·배포물 검사를 모두 통과해야 첫 태그(`v3.0.0-easy24-hybrid22`)를 붙이고 `EasyHKMP-Installer.exe`, `.command`, `.sh`, `EasyHKMP.zip`을 일괄 업로드합니다. 실패 또는 미실시 항목이 있으면 배포를 보류합니다. 보존판은 별도 34건을 적용합니다. 첫 릴리스 전에는 저장소 루트에서 `python installer/package.py "/path/to/Managed"`로 패키지를 생성합니다. 인자는 Modding API v78이 준비된 1.5.12620의 전체 `Managed` 폴더로 바꿉니다. 통합판은 `EasyHKMP.zip`, 별도 보존판 릴리스를 게시할 경우에는 `EasyHKMP-shade.zip`으로 구분합니다.
+- **결정**: `[x] A안 확정` — 통합 후보는 [실기 판정표](../qa/in-game-qa-guide.md#10-최종-go--no-go-집계표) 55/55 PASS와 자동 시험·배포물 검사를 모두 통과해야 첫 태그(`v3.0.0-easy24-hybrid24`)를 붙이고 `EasyHKMP-Installer.exe`, `.command`, `.sh`, `EasyHKMP.zip`을 일괄 업로드합니다. 실패 또는 미실시 항목이 있으면 배포를 보류합니다. 보존판은 별도 34건을 적용합니다. 첫 릴리스 전에는 저장소 루트에서 `python installer/package.py "/path/to/Managed"`로 패키지를 생성합니다. 인자는 Modding API v78이 준비된 1.5.12620의 전체 `Managed` 폴더로 바꿉니다. 통합판은 `EasyHKMP.zip`, 별도 보존판 릴리스를 게시할 경우에는 `EasyHKMP-shade.zip`으로 구분합니다.
 
 ### `D-03` 구버전 Hollow Knight (`1.5.78`) 병행 지원 여부
 - **결정**: `[x] A안 확정 (반영 완료)` — v1은 `1.5.12620` 단독 지원 유지. `install.ps1`/`install-linux.sh`/`install-mac.sh`의 미지원 구버전 안내와 `README-manual.txt` 모두 `1.5.78` 파일이 없는 단독 패키지에서 `'None' (1.5.12620)`을 권장하도록 통일 완료.
@@ -56,7 +56,7 @@
 
 ### `D-13` 공개 출시 전 버전 넘버링 · `README.md` 전면 개편 · 코드 서명
 - **결정**: `[x] 전부 확정 (반영 완료)`
-  1. 버전 분기: 보존판 수정 후보 = `3.0.0-easy24-hybrid20` (`shade-12`), 통합 후보 = `3.0.0-easy24-hybrid22` (`trial-15`). 두 계열과 이전 프로토콜은 서로 호환되지 않습니다.
+  1. 버전 분기: 보존판 수정 후보 = `3.0.0-easy24-hybrid23` (`shade-13`), 통합 후보 = `3.0.0-easy24-hybrid24` (`trial-16`). 두 계열과 이전 프로토콜은 서로 호환되지 않습니다.
   2. 루트 `README.md`: HybridCoop·그림자 부활·결투의 시련·2인 외형 구분·오디오 믹스·1-Click 설치기 중심 한/영 문서 전면 개편 완료.
   3. 코드 서명: 미서명 배포 + `README.md`/릴리스 노트에 SmartScreen(`추가 정보 → 실행`)·Gatekeeper(`우클릭 → 열기`) 안내 명시.
 

@@ -249,17 +249,16 @@ internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
         orb.Launch(this, dir * 8.2f, _refBody);
     }
 
-    public void Hit(HitInstance hit) {
-        if (!CanAttack) return;
+    public void Hit(HitInstance hit) => TryHit(hit);
+
+    private bool TryHit(HitInstance hit) {
+        if (!CanAttack) return false;
         var coop = HybridCoopManager.Instance;
         int damage = RemoteDownedHitbox.GetReviveHitDamage(hit, _isAwakening);
         if (_router == null || coop == null || coop.Downed.IsDowned ||
             !coop.Downed.IsPartnerDowned || !coop.Transport.IsConnected ||
-            coop.Transport.PartnerPlayerId != _partnerId || damage <= 0) return;
-
-        float now = Time.unscaledTime;
-        if (now < _nextHitTime) return;
-        _nextHitTime = now + HitCooldown;
+            coop.Transport.PartnerPlayerId != _partnerId ||
+            !ReviveEncounterRules.TryReserveHit(damage, Time.unscaledTime, HitCooldown, ref _nextHitTime)) return false;
 
         // Crisp knockback & hit flash away from the hero's nail slash.
         _hitFlash = 1f;
@@ -283,6 +282,7 @@ internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
             HitSeq = hitSeq
         };
         _router.SendReliable(HybridPacketId.ReviveState, packet.Serialize());
+        return true;
     }
 
     private void OnTriggerEnter2D(Collider2D other) {
@@ -290,13 +290,12 @@ internal sealed class ReviveShade : MonoBehaviour, IHitResponder {
         var fluke = other.GetComponent<SpellFluke>();
         if (!fluke || other.GetComponentInParent<Hkmp.Animation.RemoteNail>() != null) return;
         int flukeDmg = PlayerData.instance?.equippedCharm_19 == true ? 5 : 4;
-        Hit(new HitInstance {
+        if (TryHit(new HitInstance {
             Source = other.gameObject,
             AttackType = AttackTypes.Spell,
             DamageDealt = flukeDmg,
             Multiplier = 1f
-        });
-        other.gameObject.Recycle();
+        })) other.gameObject.Recycle();
     }
 
     private void OnDestroy() {

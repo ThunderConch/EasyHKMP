@@ -20,7 +20,7 @@ internal static class BossTimingRegression {
         viewer.Start(0.4f, 15f, false, notifyOwner: true);
         check(owner.WaitingForViewer && !viewer.TakeViewerReady(0.74f, true) &&
               viewer.TakeViewerReady(1.1f, false) && !viewer.TakeViewerReady(1.2f, false),
-            "B15: delayed viewer sends exactly one readiness after its roar");
+            "B15: delayed viewer waits for its roar and throttles the next readiness");
         owner.ConfirmViewer(1.12f);
         check(!owner.WaitingForViewer && owner.EndsAt == 15f,
             "B15: the opening gate does not buy extra transformation time");
@@ -46,5 +46,68 @@ internal static class BossTimingRegression {
               !TrialProjectileSweep.Wave(1.3f, 1.36f, -1.3f, 1.36f, 1f) &&
               !TrialProjectileSweep.Wave(2f, 1f, -2f, 1f, 0.2f),
             "B14: the floor wave retains jump clearance and respects wall clipping");
+
+        owner.Start(0f, 15f, false, waitForViewer: true);
+        viewer.Start(0.4f, 15f, false, notifyOwner: true);
+        check(viewer.TakeViewerReady(1.11f, false) && !viewer.TakeViewerReady(1.30f, false) &&
+              viewer.TakeViewerReady(1.37f, false) && viewer.TakeViewerReady(1.63f, false) &&
+              viewer.TakeViewerReady(1.89f, false) && !viewer.TakeViewerReady(2.2f, false),
+            "B16: readiness survives three drops without indefinite packet spam");
+        owner.ConfirmViewer(1.93f);
+        check(!owner.ViewerTimedOut(4f) && !owner.WaitingForViewer && owner.EndsAt == 15f,
+            "B16: the first delivered retry releases controls without extending the boss");
+        owner.Start(35f, 15f, false, waitForViewer: true);
+        owner.ConfirmViewer(38f);
+        check(!owner.ViewerTimedOut(37.99f) && owner.ViewerTimedOut(38f) && owner.WaitingForViewer,
+            "B16: the timeout wins over a late packet even if Receive precedes Update");
+        owner.Stop();
+        check(!owner.ViewerTimedOut(39f), "B16: stopping clears an unresolved readiness timeout");
+
+        int masks = 2, calls = 0;
+        check(TrialBossTransition.FillMasks(9, () => masks, () => { masks++; calls++; }) &&
+              masks == 9 && calls == 7 && TrialBossTransition.FillMasks(9, () => masks, () => calls++) && calls == 7,
+            "B17: interrupted refill emits only missing masks");
+        check(!TrialBossTransition.FillMasks(14, () => masks, () => calls++) && calls == 8,
+            "B17: no-progress blue health callback aborts on the first ignored event");
+        bool Accept(bool finish = false, bool countdown = false, bool expired = false, bool validOwner = true,
+                bool enabled = true, uint id = 2) =>
+            TrialBossTransition.AcceptTransform(true, finish, countdown, 1, id, expired, validOwner, enabled);
+        check(Accept() && !Accept(true) && !Accept(countdown: true) && !Accept(expired: true) &&
+              !Accept(validOwner: false) && !Accept(enabled: false) && !Accept(id: 1),
+            "B17: expire-before-transform, countdown, finish, wrong owner and disabled bosses stay closed");
+        var tracker = new TrialActionOrderTracker();
+        check(!tracker.TryStart(0) && tracker.TryStart(1) && !tracker.TryStart(1) &&
+              tracker.TryConsumeApex(1) && !tracker.TryConsumeApex(1) &&
+              tracker.TryConsumeApex(2) && !tracker.TryStart(2),
+            "B18: one uppercut and one apex volley even if the apex outruns its action");
+        tracker.Reset();
+        check(tracker.TryStart(1) && tracker.TryConsumeApex(1) && !tracker.TryConsumeLandImpact(0),
+            "B18: the next transformation reuses IDs and never accepts zero-ID landings");
+
+        bool Sweep(float from, float to, float begin, float end, float y = 0f, bool stormHit = false) {
+            var sweep = new TrialStrikeSweep();
+            sweep.Step(0, from, y, begin, end, 1f, 1f, stormHit);
+            return sweep.Step(1, to, y, begin, end, 1f, 1f, stormHit);
+        }
+        check(Sweep(-4f, 4f, .4f, .6f) && !Sweep(-4f, 4f, .7f, .95f) &&
+              !Sweep(-4f, 4f, .1f, .3f) && !Sweep(-4f, 4f, .5f, .5f),
+            "B19: moving strike catches a complete between-frame pass only inside the active window");
+        check(Sweep(1f, .85f, .25f, .9f, .85f) && !Sweep(1f, .85f, .25f, .9f, .85f, true),
+            "B19: circular storm never inherits rectangular corner damage");
+        check(Math.Abs(TrialProjectileSweep.StartFraction(0.2f, 0.4f, 0.38f) - 0.90f) < .0001f,
+            "B19: first falling rock frame excludes the 90 percent spent telegraphing");
+
+        foreach (int fps in new[] { 12, 30, 60, 120 }) {
+            bool hit = false;
+            var sweep = new TrialStrikeSweep();
+            float height = 0f;
+            for (int frame = 0; frame <= fps; frame++) {
+                float now = frame / (float)fps;
+                hit |= sweep.Step(now, 60f * (now - 0.19f), 0.1f, 0.18f, 0.21f, 0.85f, 4.85f);
+                height = TrialProjectileSweep.BallisticHeight(6.8f, 18f, now);
+            }
+            check(hit && Math.Abs(height + 2.2f) < 0.0001f,
+                $"B19: {fps}fps samples agree on narrow pillar crossing and 1s orbital height");
+        }
     }
 }

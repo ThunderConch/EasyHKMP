@@ -1,4 +1,5 @@
 // Part of Easy HKMP (2026-12), licensed under LGPL-2.1 like HKMP. See FORK_CHANGES.md.
+using UnityCompat = Hkmp.Util.UnityCompat;
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -110,11 +111,11 @@ internal class ScuttlerSync {
     }
 
     private void OnFlingObjects(On.HealthCocoon.orig_FlingObjects orig, HealthCocoon self, HealthCocoon.FlingPrefab fling) {
-        var before = new HashSet<ScuttlerControl>(Object.FindObjectsOfType<ScuttlerControl>());
+        var before = new HashSet<ScuttlerControl>(UnityCompat.FindAll<ScuttlerControl>());
 
         orig(self, fling);
 
-        _opened?.AddRange(Object.FindObjectsOfType<ScuttlerControl>()
+        _opened?.AddRange(UnityCompat.FindAll<ScuttlerControl>()
             .Where(scuttler => scuttler.healthScuttler && !before.Contains(scuttler)));
     }
 
@@ -326,8 +327,8 @@ internal class ScuttlerSync {
 
         var body = control.GetComponent<Rigidbody2D>();
         if (body) {
-            body.velocity = Vector2.zero;
-            body.isKinematic = isControlled;
+            UnityCompat.SetVelocity(body, Vector2.zero);
+            UnityCompat.SetKinematic(body, isControlled);
         }
     }
 }

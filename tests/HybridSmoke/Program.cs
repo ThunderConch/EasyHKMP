@@ -11,6 +11,8 @@ Check(DuoAppearance.Matches(1, "same", 8, "same"), "same package at two local ID
 Check(!DuoAppearance.Matches(1, "one", 1, "two"), "different files can share a local ID");
 Check(DuoAppearance.Matches(237, null, 237, "mask"), "pending same-ID selection is reserved");
 
+UpdaterRecoveryRegression.Run(Check);
+
 var firstSeat = new BenchVisit { Scene = "White_Palace_01", Marker = "RestBench", X = 17, Y = 9 };
 var otherSeat = new BenchVisit { Scene = firstSeat.Scene, Marker = firstSeat.Marker, X = 38, Y = 9 };
 var visits = new HashSet<string> { firstSeat.Key };
@@ -1066,6 +1068,7 @@ EntryRegression.Run(Check);
 SeriesRegression.Run(Check);
 BossRegression.Run(Check);
 PrepRegression.Run(Check);
+SessionRegression.Run(Check);
 EntrySafetyRegression.Run(Check);
 PromptRegression.Run(Check);
 ShadeRecoveryRegression.Run(Check);

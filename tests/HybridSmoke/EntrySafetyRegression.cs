@@ -53,5 +53,37 @@ internal static class EntrySafetyRegression {
             "TE-17: do not apply an old loadout to a replacement object or another slot");
         check(TrialProfileIdentity.Check(current, 1, current, 1) == TrialRestoreTarget.Same,
             "TE-17: the original object and slot may still restore after a transient gap");
+
+        receiver.Clear();
+        receiver.Open(15, true, false, 0);
+        check(!receiver.CanBufferArrival(15, 0, false) && !receiver.CanBufferArrival(0, 0, true),
+            "TE-21: no early arrival without consent and no zero session");
+        check(receiver.BeginAcceptance(1) && receiver.CanBufferArrival(15, 0, false) &&
+              !receiver.CanBufferArrival(16, 0, false),
+            "TE-21: only a matching arrival may overtake EntryConfirmed");
+        check(receiver.TakeConfirmation(15, 2) && receiver.CanBufferArrival(15, 15, true) &&
+              !receiver.CanBufferArrival(15, 16, true) && !receiver.CanBufferArrival(15, 15, false),
+            "TE-21: a closed session cannot acknowledge the next arena");
+        sender.Open(16, false, false, 0);
+        check(sender.CanBufferArrival(16, 0, false) && !sender.CanBufferArrival(15, 0, false),
+            "TE-21: sender accepts a matching early arrival only");
+
+        static System.Collections.IEnumerator ExitSteps(bool broken) {
+            yield return null;
+            if (broken) throw new InvalidOperationException("exit HUD was destroyed");
+        }
+        int unlocked = 0;
+        var failed = TrialEntry.GuardReturn(ExitSteps(true), () => unlocked++);
+        bool began = failed.MoveNext();
+        bool threw = false;
+        try { failed.MoveNext(); } catch (InvalidOperationException) { threw = true; }
+        check(began && threw && unlocked == 1, "TE-22: exit exception releases the pending return handle");
+        var retry = TrialEntry.GuardReturn(ExitSteps(false), () => unlocked++);
+        check(retry.MoveNext() && unlocked == 1 && !retry.MoveNext() && !retry.MoveNext() && unlocked == 2,
+            "TE-22: a healthy retry finishes exactly once");
+        var stopped = TrialEntry.GuardReturn(ExitSteps(false), () => unlocked++);
+        stopped.MoveNext();
+        ((IDisposable)stopped).Dispose();
+        check(unlocked == 3, "TE-22: disposing a suspended return also releases its handle");
     }
 }

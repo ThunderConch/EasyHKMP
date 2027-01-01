@@ -52,5 +52,79 @@ internal static class ShadeRecoveryRegression {
         check(credit.AcceptedHits == 0 && credit.Record(1) && RescueCredit.UnpaidSoul(9, 12) == 8 &&
               RescueCredit.UnpaidSoul(9, 20) == 0,
             "S16: rescue credit resets for a new down and never exceeds the 20 soul cap");
+
+        var profile = new ShadeProfile();
+        object loaded = new object();
+        profile.Bind(2, loaded);
+        check(profile.Matches(2, loaded) && !profile.Matches(3, loaded) &&
+              !profile.Matches(2, new object()) && !profile.Matches(2, null),
+            "S17: shade recovery requires both the published slot and the original PlayerData");
+        profile.Bind(0, null);
+        check(!profile.Matches(2, loaded) && !profile.Matches(0, null),
+            "S17: disconnect drops the owner, including when the profile ID is unknown");
+
+        var early = new ReviveStatePacket {
+            EventType = ReviveEventType.Revived, TargetPlayerId = 0, Episode = 4, Scene = scene
+        };
+        check(early.CompletesBeforeEntry(0, true, 3, 2) && !early.CompletesBeforeEntry(0, true, 4, 3)
+            && !early.CompletesBeforeEntry(0, true, 5, 3) && !early.CompletesBeforeEntry(0, false, 3, 4)
+            && !early.CompletesBeforeEntry(1, true, 3, 2),
+            "S18: early completion retires an older active episode, never the current or a newer one");
+
+        SimulateLastStrikes(check, scene);
+        float nextHit = 0;
+        check(ReviveEncounterRules.TryReserveHit(4, 1f, 0.2f, ref nextHit) &&
+              !ReviveEncounterRules.TryReserveHit(4, 1.1f, 0.2f, ref nextHit) &&
+              !ReviveEncounterRules.TryReserveHit(0, 1.2f, 0.2f, ref nextHit) &&
+              ReviveEncounterRules.TryReserveHit(5, 1.2f, 0.2f, ref nextHit),
+            "S20: only valid shade strikes consume a fluke, even at the cooldown boundary");
+    }
+
+    private static void SimulateLastStrikes(Action<bool, string> check, string scene) {
+        ReviveStatePacket Wire(ReviveStatePacket packet) => ReviveStatePacket.Deserialize(packet.Serialize());
+        const uint ownerEpisode = 3, rescuerEpisode = 17;
+        var sender = new RescueHitTracker();
+        var owner = new RescueHitTracker();
+        var credit = new RescueCredit();
+        var down = new ReviveStatePacket {
+            EventType = ReviveEventType.EnteredDowned, Episode = rescuerEpisode, Scene = scene,
+            RemainingHits = 15, DownCount = 1
+        };
+        var strike = new ReviveStatePacket {
+            EventType = ReviveEventType.ReviveHit, Episode = ownerEpisode, Scene = scene, RemainingHits = 5
+        };
+        strike.HitSeq = sender.RecordHit(ownerEpisode, 5, out _);
+        down.IncludeRescue(sender, ownerEpisode, 15, strike.HitSeq, 1f);
+        check(Wire(down).RescueEpisode == 0, "S19: a nonlethal pending strike cannot postpone a wipe");
+        uint first = strike.HitSeq;
+        uint middle = sender.RecordHit(ownerEpisode, 5, out _);
+        uint last = sender.RecordHit(ownerEpisode, 5, out _);
+        sender.ArmGraceOnce(ownerEpisode, 1.4f);
+        down.IncludeRescue(sender, ownerEpisode, 15, last, 1.45f);
+        var received = Wire(down);
+        check(received.AllowPriorStrikes(owner, ownerEpisode + 1, 1.5f) == 0 &&
+              !owner.IsWipeGraceActive(rescuerEpisode, 15, 1.5f),
+            "S19: a crossed rescue for another owner episode cannot arm a grace period");
+        uint cutoff = received.AllowPriorStrikes(owner, ownerEpisode, 1.5f);
+        check(cutoff == last && owner.IsWipeGraceActive(rescuerEpisode, 15, 1.5f),
+            "S19: EnteredDowned overtaking three lethal hits delays the owner's wipe");
+        int hp = 15;
+        foreach (uint sequence in new[] { last + 1, middle, middle, last, first }) {
+            strike.HitSeq = sequence;
+            var hit = Wire(strike);
+            if (hit.IsPriorStrike(cutoff, owner, rescuerEpisode, 1.8f) && credit.Record(hit.HitSeq))
+                hp -= hit.RemainingHits;
+        }
+        check(hp == 0 && credit.AcceptedHits == 3,
+            "S19: reordering, duplicating, and appending a post-down hit still gives exactly three strikes");
+        received.AllowPriorStrikes(owner, ownerEpisode, 2.95f);
+        check(Wire(strike).IsPriorStrike(cutoff, owner, rescuerEpisode, 2.99f) &&
+            !Wire(strike).IsPriorStrike(cutoff, owner, rescuerEpisode, 3f) &&
+            !owner.IsWipeGraceActive(rescuerEpisode, 15, 3.01f),
+            "S19: duplicate entry cannot restart the 1.5s deadline, even when a strike arrives before Update");
+        var expired = new ReviveStatePacket { EventType = ReviveEventType.EnteredDowned, DownCount = 1 };
+        expired.IncludeRescue(sender, ownerEpisode, 15, last, 3f);
+        check(expired.RescueEpisode == 0, "S19: a sender cannot advertise an expired rescue attempt");
+
     }
 }

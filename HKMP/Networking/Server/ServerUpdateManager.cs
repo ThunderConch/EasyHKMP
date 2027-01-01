@@ -197,6 +197,7 @@ internal class ServerUpdateManager : UdpUpdateManager<ClientUpdatePacket, Client
     /// <param name="entityUpdateList">An enumerable of EntityUpdate instances to add.</param>
     /// <param name="reliableEntityUpdateList">An enumerable of ReliableEntityUpdate instances to add.</param>
     /// <param name="sceneHost">Whether the player is the scene host.</param>
+    /// <param name="shareFieldEnemies">Whether field enemies are synchronized for this scene visit.</param>
     public void AddPlayerAlreadyInSceneData(
         ushort scene,
         ushort visit,

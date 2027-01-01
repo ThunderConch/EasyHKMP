@@ -1,4 +1,5 @@
 // Written for Easy HKMP (2026-12), licensed under LGPL-2.1 like HKMP. See FORK_CHANGES.md.
+using UnityCompat = Hkmp.Util.UnityCompat;
 using Hkmp.Networking.Client;
 using Hkmp.Networking.Packet.Data;
 using Hkmp.Util;
@@ -73,7 +74,7 @@ internal class TransformComponent : EntityComponent {
         _lastZ = GetZ(gameObject.Host);
 
         _body = gameObject.Host.GetComponent<Rigidbody2D>();
-        IsKinematic = _body && _body.isKinematic;
+        IsKinematic = _body && UnityCompat.IsKinematic(_body);
 
         MonoBehaviourUtil.Instance.OnLateUpdateEvent += OnUpdate;
     }
@@ -92,7 +93,7 @@ internal class TransformComponent : EntityComponent {
 
         var layer = GameObject.Host.layer;
         var z = _syncZ ? GetZ(GameObject.Host) : _lastZ;
-        var isSame = layer == _lastLayer && (_body && _body.isKinematic) == IsKinematic;
+        var isSame = layer == _lastLayer && (_body && UnityCompat.IsKinematic(_body)) == IsKinematic;
         if (isSame && Mathf.Abs(z - _lastZ) < 0.001f) {
             return;
         }
@@ -112,7 +113,7 @@ internal class TransformComponent : EntityComponent {
         _lastLayer = layer;
         _lastZ = z;
         _lastSendTime = Time.unscaledTime;
-        IsKinematic = _body && _body.isKinematic;
+        IsKinematic = _body && UnityCompat.IsKinematic(_body);
 
         var data = new EntityNetworkData {
             Type = EntityComponentType.Transform

@@ -83,6 +83,11 @@ internal static class SaveBackup {
             return;
         }
 
+        if ((content == null ? main.Length : content.Length) == 0)
+            throw new InvalidDataException("Refusing to rotate backups for an empty DAT.");
+        string pending = Path.Combine(saves, $"hybrid_coop_slot{slot}.json.pending");
+        if (File.Exists(pending))
+            throw new IOException("Co-op profile is being saved or requires recovery.");
         var root = Directory.CreateDirectory(Path.Combine(saves, FolderName, $"Slot {slot}"));
 
         // The names start with the date, so they are in order
@@ -115,7 +120,14 @@ internal static class SaveBackup {
                 }
             }
 
+            if (!AllSlotFilesMatch(saves, staging.FullName, main.Name, content, trackedNames) || File.Exists(pending))
+                throw new IOException("Save changed during backup. No generation was published.");
+
             DateTime stamp = DateTime.Now;
+            // Preserve the first generation even when the system clock rolls back.
+            if (newestDir != null && DateTime.TryParseExact(newestDir.Name, BackupFormats,
+                CultureInfo.InvariantCulture, DateTimeStyles.None, out var last) && stamp <= last)
+                stamp = last.AddTicks(1);
             string destination;
             do {
                 destination = Path.Combine(root.FullName, stamp.ToString(BackupFormats[1], CultureInfo.InvariantCulture));
@@ -129,7 +141,13 @@ internal static class SaveBackup {
 
         // The very first copy always stays
         foreach (var old in copies.Skip(1).Take(copies.Count + 1 - MaxCopies)) {
-            old.Delete(true);
+            if ((old.Attributes & FileAttributes.ReparsePoint) != 0) continue;
+            var entries = old.GetFileSystemInfos();
+            if (!entries.Any(entry => entry.Name == main.Name) ||
+                entries.Any(entry => (entry.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0 ||
+                    !trackedNames.Contains(entry.Name))) continue;
+            foreach (var entry in entries) entry.Delete();
+            old.Delete(false);
         }
 
         Logger.Info($"Made a copy of save slot {slot}");

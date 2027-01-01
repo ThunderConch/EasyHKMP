@@ -83,7 +83,7 @@ internal sealed class FalseKnightBrawlBoss : IBrawlBoss {
         Action<int, Vector2> onRemoteAttackHitLocal,
         Func<bool> isRoarLocked = null,
         Action<BossAttackSlot, uint, bool, Vector2, float> onLocalActionEnd = null,
-        Action<Vector2> onLocalApexOrbs = null,
+        Action<Vector2, uint> onLocalApexOrbs = null,
         Action<Vector2, float, uint> onLocalLandImpact = null) {
         End(false);
         if (!host) return;
@@ -192,7 +192,7 @@ internal sealed class FalseKnightBrawlBoss : IBrawlBoss {
         }
     }
 
-    public void OnRemoteApexOrbs(Vector2 apexPos) { }
+    public void OnRemoteApexOrbs(Vector2 apexPos, uint actionId) { }
 
     // B02: Synchronize False Knight's Leap Slam impact VFX & shockwave hitbox to exact touchdown position/time.
     // Uses TryConsumeLandImpact(actionId) independently of MarkEnded so out-of-order BossActionEnd never drops the shockwave!
@@ -586,7 +586,9 @@ internal sealed class FalseKnightBrawlBoss : IBrawlBoss {
 
         internal static void ClearAll() {
             for (int i = Active.Count - 1; i >= 0; i--) {
-                if (Active[i]) UnityEngine.Object.Destroy(Active[i].gameObject);
+                if (!Active[i]) continue;
+                Active[i].enabled = false;
+                UnityEngine.Object.Destroy(Active[i].gameObject);
             }
             Active.Clear();
         }
@@ -643,7 +645,9 @@ internal sealed class FalseKnightBrawlBoss : IBrawlBoss {
 
         internal static void ClearAll() {
             for (int i = Active.Count - 1; i >= 0; i--) {
-                if (Active[i]) UnityEngine.Object.Destroy(Active[i].gameObject);
+                if (!Active[i]) continue;
+                Active[i].enabled = false;
+                UnityEngine.Object.Destroy(Active[i].gameObject);
             }
             Active.Clear();
         }
@@ -683,7 +687,7 @@ internal sealed class FalseKnightBrawlBoss : IBrawlBoss {
             var hit = Physics2D.Raycast(from + Vector2.up * 0.6f, dir, step + 0.55f, BrawlBossCommon.TerrainMask);
             if (hit.collider && step > 0f) end = Min(end, Clamp01((hit.distance - 0.55f) / step));
             Vector2 pos = Vector2.Lerp(from, to, end);
-            if (_harmLocalHero && !_hitOnce && _motion.Crosses(from, to, end, 0f, wave: true)) {
+            if (_harmLocalHero && !_hitOnce && _motion.Crosses(from, to, end, 0f, _startAt, wave: true)) {
                 _hitOnce = true;
                 _onHitHero?.Invoke(pos);
             }
@@ -719,7 +723,9 @@ internal sealed class FalseKnightBrawlBoss : IBrawlBoss {
 
         internal static void ClearAll() {
             for (int i = Active.Count - 1; i >= 0; i--) {
-                if (Active[i]) UnityEngine.Object.Destroy(Active[i].gameObject);
+                if (!Active[i]) continue;
+                Active[i].enabled = false;
+                UnityEngine.Object.Destroy(Active[i].gameObject);
             }
             Active.Clear();
         }
@@ -758,7 +764,7 @@ internal sealed class FalseKnightBrawlBoss : IBrawlBoss {
             float floor = _floorY + 0.3f;
             float limit = y <= floor && from.y > y ? Clamp01((from.y - floor) / (from.y - y)) : 1f;
             Vector2 to = new Vector2(_x, y);
-            if (_harmLocalHero && !_hitOnce && _motion.Crosses(from, to, limit, 1.05f)) {
+            if (_harmLocalHero && !_hitOnce && _motion.Crosses(from, to, limit, 1.05f, _startAt + TelegraphDuration)) {
                 _hitOnce = true;
                 _onHitHero?.Invoke(Vector2.Lerp(from, to, limit));
             }
