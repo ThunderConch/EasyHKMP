@@ -463,13 +463,6 @@ internal class ModMenu {
                             Values = [CoopText.Pick("Off", "끄기"), CoopText.Pick("On", "켜기")],
                             Saver = index => _modSettings.ShowEmotes = index == 1,
                             Loader = () => _modSettings.ShowEmotes ? 1 : 0
-                        },
-                        new IMenuMod.MenuEntry {
-                            Name = CoopText.Pick("Count Me", "통계 참여"),
-                            Description = CoopText.Pick("Counts how many people play. Sends nothing about you", "개인 정보 없이 플레이어 수만 집계합니다"),
-                            Values = [CoopText.Pick("Off", "끄기"), CoopText.Pick("On", "켜기")],
-                            Saver = index => _modSettings.CountMe = index == 1,
-                            Loader = () => _modSettings.CountMe ? 1 : 0
                         }
                     ],
                     c,

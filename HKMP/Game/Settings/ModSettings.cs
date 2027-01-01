@@ -96,9 +96,9 @@ internal class ModSettings {
     public bool CheckForUpdates { get; set; } = true;
 
     /// <summary>
-    /// Whether the player may be counted, see <see cref="Hkmp.Util.UserCount"/>.
+    /// Legacy preference retained for saved settings. Counting is disabled.
     /// </summary>
-    public bool CountMe { get; set; } = true;
+    public bool CountMe { get; set; } = false;
 
     /// <summary>
     /// Whether the player was counted.

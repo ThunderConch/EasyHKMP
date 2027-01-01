@@ -1,3 +1,5 @@
+> **Archived QA build.** Read the [current installation guide](https://github.com/ThunderConch/EasyHKMP/blob/easy-hkmp/README.md) before installing. This branch preserves earlier co-op behavior.
+
 <p align="center">
   <img src="docs/images/banner.png" alt="Easy HKMP: Hollow Knight with friends" width="100%">
 </p>
@@ -270,10 +272,9 @@ Run the installer again.
 <details>
 <summary><b>Does the mod send anything about me?</b></summary>
 
-No. It asks GitHub for the newest version when the game starts, and it counts how many people play: it downloads a
-[tiny text file](https://github.com/ThunderConch/EasyHKMP/releases/tag/player-count) from GitHub once per player, and one more on
-each day you host or join a game. I only see how often the files were downloaded, not your name, your Steam account or anything else about
-you. To turn the counting off, set **Count Me** to Off under Options > Mods > HKMP Options > Your Settings.
+This archived QA build has player counting disabled, including when older settings have `CountMe` enabled.
+The separate version check contacts the [ThunderConch fork on GitHub](https://github.com/ThunderConch/EasyHKMP/releases)
+when `CheckForUpdates` is enabled.
 </details>
 
 <details>

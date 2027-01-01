@@ -1,3 +1,5 @@
+> Player counting is disabled in this archived QA build. Counting features below describe upstream history.
+
 # Easy HKMP: changes to HKMP
 
 Easy HKMP is a modified version of [HKMP](https://github.com/Extremelyd1/HKMP) by Extremelyd1 and contributors, based on
