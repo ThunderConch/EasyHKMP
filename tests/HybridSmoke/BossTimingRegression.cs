@@ -43,9 +43,27 @@ internal static class BossTimingRegression {
               TrialProjectileSweep.Circle(0.1f, -1.1f, -0.2f, 1.2f, 0.95f, 1f),
             "B14: firebats and apex orbs sweep against a moving hero");
         check(TrialProjectileSweep.Wave(-1.3f, 1.25f, 1.3f, 1.25f, 1f) &&
-              !TrialProjectileSweep.Wave(1.3f, 1.36f, -1.3f, 1.36f, 1f) &&
+              TrialProjectileSweep.Wave(1.3f, 1.40f, -1.3f, 1.40f, 1f) &&
+              !TrialProjectileSweep.Wave(1.3f, 2.3f, -1.3f, 2.3f, 1f) &&
               !TrialProjectileSweep.Wave(2f, 1f, -2f, 1f, 0.2f),
-            "B14: the floor wave retains jump clearance and respects wall clipping");
+            "B14/R7-14: the floor wave hits a standing knight (1.39 up), clears a jump and respects walls");
+        check(TrialBossMotion.LeapSpeed(10f) == 19.8f && TrialBossMotion.LeapSpeed(25f) == 25f,
+            "R7-15: a held jump cannot pull the False Knight leap down to normal speed");
+        check(TrialBossMotion.KeepsRise(5f, true, false) && TrialBossMotion.KeepsRise(5f, false, true) &&
+              !TrialBossMotion.KeepsRise(5f, false, false) && !TrialBossMotion.KeepsRise(-5f, true, true),
+            "R7-16: only a boss attack or knockback keeps rising without the jump key");
+        foreach (int fps in new[] { 30, 60, 144 }) {
+            // 15.5 up at 0.48 s with the hero's gravity reaches its top at about 0.81 s. The action was 0.76 s long.
+            float t = 0.48f, vy = 15.5f, end = 0.76f;
+            while (t < end && vy > 0.1f) {
+                t += 1f / fps;
+                vy -= 47.4f / fps;
+                end = TrialBossMotion.UppercutEnd(end, t, vy, false);
+            }
+            check(vy <= 0.1f && t <= end, $"R7-16: the uppercut reaches the point of its flame orbs ({fps}fps)");
+        }
+        check(TrialBossMotion.UppercutEnd(0.76f, 1.2f, 9f, false) == 0.76f && TrialBossMotion.UppercutEnd(0.76f, 0.9f, 9f, true) == 0.76f,
+            "R7-16: an uppercut without an end or after its orbs is not extended");
 
         owner.Start(0f, 15f, false, waitForViewer: true);
         viewer.Start(0.4f, 15f, false, notifyOwner: true);

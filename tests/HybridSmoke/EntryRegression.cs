@@ -120,6 +120,29 @@ internal static class EntryRegression {
               waiting.OwesDecline,
             "R6-01: a host who loads much longer needs a fresh yes, and an unanswered offer is declined");
 
+        var late = new TrialEntry();
+        late.BeginLobbyLaunch(false, true, 0f);
+        late.Arrive(20f);
+        late.ExpireLaunch(35f);
+        check(late.EnteringFromLobby(299f) && !late.EnteringFromLobby(300f),
+            "R7-17: the shell is held back no longer than the host's own loading limit");
+        late.Clear();
+        late.Open(26, true, true, 400f);
+        late.Arrive(405f);
+        late.Arrive(415f);
+        check(late.Pending(419.9f) && !late.Pending(420f), "R6-01: arriving twice does not renew an invite");
+
+        var seated = new TrialEntry();
+        seated.BeginLobbyLaunch(false, true, 0f);
+        check(!seated.TakeSeatHint(false) && seated.TakeSeatHint(true) && !seated.TakeSeatHint(true),
+            "R7-18: a seated player is told once how to enter");
+        seated.BeginLobbyLaunch(false, true, 1f);
+        seated.Arrive(2f);
+        check(!seated.TakeSeatHint(true), "R7-18: no bench hint after the player has arrived");
+        seated.BeginLobbyLaunch(false, true, 3f);
+        seated.Open(27, true, true, 4f);
+        check(!seated.TakeSeatHint(true), "R7-18: a visible invite carries its own bench text");
+
         waiting.Clear();
         waiting.BeginLobbyLaunch(false, true, 200f);
         waiting.Arrive(200f);

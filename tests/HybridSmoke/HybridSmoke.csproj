@@ -23,4 +23,17 @@
     <Compile Include="../../HybridCoop/Core/CoopSaveJournal.cs" />
     <Compile Include="../../HybridCoop/TrialOfRivals/TrialEnvelope.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="../../HybridCoop/EasyHKMPTransportAdapter.cs" LogicalName="EasyHKMPTransportAdapter.cs" />
+    <EmbeddedResource Include="../../HybridCoop/Core/BossArenaDetector.cs" LogicalName="BossArenaDetector.cs" />
+    <EmbeddedResource Include="../../HybridCoop/BossInstance/BossSummonManager.cs" LogicalName="BossSummonManager.cs" />
+    <EmbeddedResource Include="../../HybridCoop/Infra/CoopSaveManager.cs" LogicalName="CoopSaveManager.cs" />
+    <EmbeddedResource Include="../../HybridCoop/Infra/NpcVoteManager.cs" LogicalName="NpcVoteManager.cs" />
+    <EmbeddedResource Include="../../HybridCoop/Revive/DownedController.cs" LogicalName="DownedController.cs" />
+    <EmbeddedResource Include="../../HKMP/Game/Client/PauseManager.cs" LogicalName="PauseManager.cs" />
+    <EmbeddedResource Include="../../HybridCoop/TrialOfRivals/TrialOfRivalsManager.cs" LogicalName="TrialOfRivalsManager.cs" />
+    <EmbeddedResource Include="../../HybridCoop/TrialOfRivals/TrialOfRivalsManager.Cleanup.cs" LogicalName="TrialOfRivalsManager.Cleanup.cs" />
+    <EmbeddedResource Include="../../HybridCoop/TrialOfRivals/GrimmBrawlBoss.cs" LogicalName="GrimmBrawlBoss.cs" />
+    <EmbeddedResource Include="../../HybridCoop/TrialOfRivals/FalseKnightBrawlBoss.cs" LogicalName="FalseKnightBrawlBoss.cs" />
+  </ItemGroup>
 </Project>
