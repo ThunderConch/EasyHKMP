@@ -505,17 +505,18 @@ Gameplay.Run(Check);
         string mfPath = Path.Combine(updManaged, "EasyHKMP-install-manifest.tsv");
         File.WriteAllBytes(dllPath, oldDllBytes);
         File.WriteAllText(mfPath, "# manifest\nMOD_FILE\tMods/HKMP/HKMP.dll\t-\toldsha\t-\n");
-        string blockerDir = mfPath + ".upd.tmp";
-        Directory.CreateDirectory(blockerDir);
+        // Two records for one file cannot be updated.
+        string mfGood = File.ReadAllText(mfPath);
+        File.AppendAllText(mfPath, "MOD_FILE\tMods/HKMP/HKMP.dll\t-\tduplicate\t-\n");
         bool threw = false;
         try {
             Hkmp.Util.UpdaterFileSwap.ReplaceFiles(new Dictionary<string, byte[]> { ["HKMP.dll"] = newDllBytes }, updMod);
-        } catch (IOException) {
+        } catch (InvalidDataException) {
             threw = true;
         }
         Check(threw && File.ReadAllBytes(dllPath).SequenceEqual(oldDllBytes) && File.ReadAllText(mfPath).Contains("oldsha"),
             "I-20: UpdaterFileSwap.ReplaceFiles throws and rolls back HKMP.dll when manifest update fails");
-        Directory.Delete(blockerDir);
+        File.WriteAllText(mfPath, mfGood);
         Hkmp.Util.UpdaterFileSwap.ReplaceFiles(new Dictionary<string, byte[]> { ["HKMP.dll"] = newDllBytes }, updMod);
         byte[] mfBytes = File.ReadAllBytes(mfPath);
         bool hasCr = Array.IndexOf(mfBytes, (byte)'\r') >= 0;
@@ -530,6 +531,7 @@ Gameplay.Run(Check);
     }
 }
 
+SourceContract.Run(Check);
 SaveRegression.Run(Check);
 ShadeRegression.Run(Check);
 PromptRegression.Run(Check);

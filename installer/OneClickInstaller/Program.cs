@@ -26,7 +26,7 @@ internal static class Program {
 
             using (Stream resource = Assembly.GetExecutingAssembly().GetManifestResourceStream(ResourceName)) {
                 if (resource == null) {
-                    Console.WriteLine("Embedded installer payload is missing. Please re-download EasyHKMP-Installer.exe.");
+                    Console.WriteLine("Embedded installer payload is missing. Please re-download EasyHKMP-shade-Installer.exe.");
                     return 1;
                 }
                 using (FileStream fs = File.Create(zipPath)) {

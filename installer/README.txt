@@ -11,8 +11,8 @@ Manage > Browse local files to see where it is.
 
 INSTALL ON STEAM DECK AND LINUX
 1. On a Steam Deck, hold the power button and choose "Switch to Desktop".
-2. Download EasyHKMP-Installer.sh from GitHub Releases and run:
-   chmod +x EasyHKMP-Installer.sh && ./EasyHKMP-Installer.sh
+2. Download EasyHKMP-shade-Installer.sh from GitHub Releases and run:
+   chmod +x EasyHKMP-shade-Installer.sh && ./EasyHKMP-shade-Installer.sh
    (Or extract EasyHKMP-shade.zip, open a terminal in that folder and run: bash install-linux.sh)
 3. When it's done, start the game. You don't need a password or launch options.
 Run it again if you change the Compatibility setting of the game in Steam.
@@ -20,8 +20,8 @@ People on Windows, Linux and Steam Deck can play together.
 
 INSTALL ON MAC (NEW)
 This part is new. The installer is tested on a Mac, but the game with the mod is not yet.
-1. Download EasyHKMP-Installer.command from GitHub Releases and run (right-click > Open,
-   or run in Terminal: bash EasyHKMP-Installer.command).
+1. Download EasyHKMP-shade-Installer.command from GitHub Releases and run (right-click > Open,
+   or run in Terminal: bash EasyHKMP-shade-Installer.command).
    (Or extract EasyHKMP-shade.zip, open Terminal in that folder and run: bash install-mac.sh)
 2. If macOS refuses to change Hollow Knight, allow Terminal under
    System Settings > Privacy & Security > App Management, reopen Terminal and run it again.
@@ -80,7 +80,7 @@ These steps are for the Steam version. The game from the Microsoft Store keeps i
 work there. Keep the copies and ask on github.com/ThunderConch/EasyHKMP/issues, and don't delete the save slot.
 
 REMOVE / RESTORE VANILLA
-Run the 1-Click installer (EasyHKMP-Installer.exe / .command / .sh) and choose option [2] Uninstall & Restore Vanilla
+Run the 1-Click installer (EasyHKMP-shade-Installer.exe / .command / .sh) and choose option [2] Uninstall & Restore Vanilla
 (or pass --uninstall from the terminal). It verifies SHA-256 hashes against Managed/EasyHKMP-install-manifest.tsv,
 restores the backed-up vanilla Assembly-CSharp.dll from Managed/EasyHKMP-backups/, removes only EasyHKMP-owned files
 in Managed/Mods/HKMP, and cleans Lumafly's custom entry without touching your save files, backup folders, user configs

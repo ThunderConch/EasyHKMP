@@ -656,8 +656,13 @@ namespace EasyHKMP.HybridCoop.Infra
         {
             if (dedicated)
                 CoopSaveJournal.Recover(path, DatPath(slotId), json => ParseSnapshot(json, slotId));
-            string text = CoopSlotMetadataStore.ReadOptionalText(path);
-            return text == null ? null : ParseSnapshot(text, slotId);
+            return CoopSlotMetadataStore.ReadOrSetAside(path, text => ParseSnapshot(text, slotId), kept =>
+            {
+                Logger.LogWarn($"[HybridCoop] Damaged co-op data of slot {slotId} was kept as {Path.GetFileName(kept)}");
+                Hkmp.Ui.UiManager.InternalChatBox?.AddMessage(Hkmp.Ui.CoopText.Pick(
+                    "The co-op data of this profile was damaged. It was kept as a backup and the game save is used.",
+                    "이 프로필의 코옵 기록이 손상되어 백업으로 보관하고, 게임 저장 기준으로 계속합니다."));
+            });
         }
 
         private void LoadSnapshot(int slotId)

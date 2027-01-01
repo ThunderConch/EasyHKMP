@@ -35,10 +35,10 @@
 
 > **지원 게임 버전**: Steam 최신판 **Hollow Knight `1.5.12620`** 단독 지원 (구버전 `1.5.78` 감지 시 Steam 베타를 **`없음(None)`** 으로 전환하도록 안내합니다).
 
-- **Windows**: `EasyHKMP-Installer.exe` 다운로드 후 더블클릭 실행 *(Windows 10/11 기본 내장 .NET 4.7.2 사용)*
+- **Windows**: `EasyHKMP-shade-Installer.exe` 다운로드 후 더블클릭 실행 *(Windows 10/11 기본 내장 .NET 4.7.2 사용)*
   - 서명되지 않은 커뮤니티 모드이므로 Windows SmartScreen 파란 경고창이 뜨면 **`추가 정보(More info)` → `실행(Run anyway)`** 을 클릭하세요.
-- **macOS**: `EasyHKMP-Installer.command` 다운로드 후 **우클릭 → 열기(Open)** *(Gatekeeper 경고가 뜨면 `시스템 설정 > 개인정보 보호 및 보안`에서 열기 허용. 일부 최신 macOS 정책에서 `.command` 우클릭 실행이 막히면 터미널에서 `bash EasyHKMP-Installer.command`로 실행하거나 보존판 배포 파일 `EasyHKMP-shade.zip`을 이용하세요)*
-- **Linux / Steam Deck**: `EasyHKMP-Installer.sh` 다운로드 후 터미널에서 `chmod +x EasyHKMP-Installer.sh && ./EasyHKMP-Installer.sh` *(또는 파일 관리자에서 실행 권한 부여 후 더블클릭)*
+- **macOS**: `EasyHKMP-shade-Installer.command` 다운로드 후 **우클릭 → 열기(Open)** *(Gatekeeper 경고가 뜨면 `시스템 설정 > 개인정보 보호 및 보안`에서 열기 허용. 일부 최신 macOS 정책에서 `.command` 우클릭 실행이 막히면 터미널에서 `bash EasyHKMP-shade-Installer.command`로 실행하거나 보존판 배포 파일 `EasyHKMP-shade.zip`을 이용하세요)*
+- **Linux / Steam Deck**: `EasyHKMP-shade-Installer.sh` 다운로드 후 터미널에서 `chmod +x EasyHKMP-shade-Installer.sh && ./EasyHKMP-shade-Installer.sh` *(또는 파일 관리자에서 실행 권한 부여 후 더블클릭)*
 
 ### 1-Click 제거 / 순정 복원 (Uninstall & Vanilla Restore)
 - 설치기를 다시 실행하고 **`[2] 모드 제거 및 순정 복원 (Uninstall & restore vanilla)`** 을 선택하거나 `--uninstall` 인자로 실행하면, 설치 매니페스트(`Managed/EasyHKMP-install-manifest.tsv`) SHA-256 및 `Managed/EasyHKMP-backups/` 순정 백업을 검증한 뒤 순정 `Assembly-CSharp.dll`을 복원하고 EasyHKMP 소유 파일과 Lumafly 커스텀 항목만 정리합니다(Steam 업데이트·외부 모드/백업·사용자 `whitelist.json`·세이브/백업은 절대 훼손하지 않습니다).

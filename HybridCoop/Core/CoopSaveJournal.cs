@@ -63,8 +63,14 @@ internal sealed class CoopSaveJournal {
 
     internal void Commit(string snapshot) {
         ExpectOwnRecord();
-        string dat = Fingerprint(_dat);
-        WriteAtomic(_path + ".pending", Record("confirmed", dat, snapshot));
+        string record = Record("confirmed", Fingerprint(_dat), snapshot);
+        // The DAT is already new here. A short lock, such as a virus scan, must not cost the matching co-op data.
+        for (int tries = 0; ; tries++) {
+            try { WriteAtomic(_path + ".pending", record); break; }
+            catch (Exception ex) when (tries < 4 && (ex is IOException || ex is UnauthorizedAccessException)) {
+                System.Threading.Thread.Sleep(50);
+            }
+        }
         Publish(_path, _original, snapshot);
     }
 
@@ -78,25 +84,36 @@ internal sealed class CoopSaveJournal {
         File.Delete(path + ".pending");
     }
 
+    // Only a confirmed record that matches both files is replayed. Every other record is kept beside the
+    // profile and play continues from the last complete JSON. A crash after the DAT write but before its
+    // callback always leaves such a record, so refusing it here would lock the profile for good.
+    // File access errors still stop the load.
     internal static void Recover(string path, string datPath, Action<string> validate) {
         string pending = path + ".pending";
         string record = CoopSlotMetadataStore.ReadOptionalText(pending);
         if (record == null) return;
-        int start = record.IndexOf('\n');
-        if (start <= 0 || record.Substring(0, start) != Digest(record.Substring(start + 1)))
-            throw new InvalidDataException("Damaged co-op recovery journal. Both files were kept.");
-        var parts = record.Substring(start + 1).Split(new[] { '\n' }, 4);
-        if (parts.Length != 4 || parts[1] != Fingerprint(datPath))
-            throw new InvalidDataException("Co-op recovery does not match this DAT. Both files were kept.");
-        if (parts[0] == "prepared" && parts[1] != "-") {
-            // No success callback, and the file-backed DAT is unchanged.
+        if (!CanReplay(record, path, datPath, validate, out string original, out string snapshot)) {
             File.Move(pending, pending + ".unconfirmed." + Guid.NewGuid().ToString("N"));
             return;
         }
-        if (parts[0] != "confirmed" || parts[1] == "-")
-            throw new InvalidDataException("Cannot verify this co-op recovery against a local DAT.");
-        validate(parts[3]);
-        Publish(path, parts[2], parts[3]);
+        Publish(path, original, snapshot);
+    }
+
+    private static bool CanReplay(string record, string path, string datPath, Action<string> validate,
+        out string original, out string snapshot) {
+        original = snapshot = null;
+        int start = record.IndexOf('\n');
+        if (start <= 0 || record.Substring(0, start) != Digest(record.Substring(start + 1))) return false;
+        var parts = record.Substring(start + 1).Split(new[] { '\n' }, 4);
+        if (parts.Length != 4 || parts[0] != "confirmed" || parts[1] == "-" || parts[1] != Fingerprint(datPath))
+            return false;
+        original = parts[2];
+        snapshot = parts[3];
+        string current = Fingerprint(path);
+        if (current != original && current != Digest(snapshot)) return false;
+        try { validate(snapshot); }
+        catch (Exception ex) when (ex is not IOException) { return false; }
+        return true;
     }
 
     internal static void CheckProfile<T>(int expectedSlot, int slot, System.Collections.Generic.IEnumerable<T> players,

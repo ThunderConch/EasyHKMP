@@ -158,8 +158,8 @@ run_unix_suite() { # MODE(linux|mac)
     mkdir -p "$home_dir"
 
     # Make terminal availability and Steam discovery deterministic in the fixture only.
-    local guidance="$patched_dir/guidance.sh" single_path=EasyHKMP-Installer.sh
-    [ "$mode" != mac ] || single_path=EasyHKMP-Installer.command
+    local guidance="$patched_dir/guidance.sh" single_path=EasyHKMP-shade-Installer.sh
+    [ "$mode" != mac ] || single_path=EasyHKMP-shade-Installer.command
     sed -e 's@< /dev/tty@< "$HOME/missing-tty"@g' -e '/^main "\$@"/d' "$work_script" > "$guidance"
     cat >> "$guidance" <<'SH'
 find_manifests() { :; }
@@ -210,11 +210,12 @@ SH
 
     # Repair cannot replace the original hash or backup, even on a later rollback.
     local sib1="$m1/Mono.Cecil.dll" bak1="$m1/EasyHKMP-backups/Mono.Cecil.dll.vanilla.bak"
+    local blocked="$patched_dir/blocked-manifest.sh"
+    sed '/^main "\$@"/d' "$work_script" > "$blocked"
+    printf 'manifest_set() { return 1; }\nmain "$@"\n' >> "$blocked"
     : > "$sib1"
-    mkdir "$mf1.easyhkmp-new" || exit 1
-    HOME="$home_dir" bash "$work_script" --install "$g1" > "$ROOT/out.log" 2>&1
+    HOME="$home_dir" bash "$blocked" --install "$g1" > "$ROOT/out.log" 2>&1
     rc=$?
-    rmdir "$mf1.easyhkmp-new" || exit 1
     [ "$rc" = 1 ] && [ -f "$sib1" ] && [ ! -s "$sib1" ] &&
         cmp -s "$mf1" "$ROOT/installed-$mode.tsv" &&
         [ "$(sha256sum < "$bak1" | cut -d ' ' -f 1)" = "$van_sib" ] ||
@@ -238,8 +239,7 @@ SH
     make_fake_dll "$m2/Assembly-CSharp.dll" "PRIOR-MODDED-CUSTOM-API" 1 "1.5.12620"
     prior_mod=$(sha256sum < "$m2/Assembly-CSharp.dll" | cut -d ' ' -f 1)
     prior_sib=$(sha256sum < "$m2/Mono.Cecil.dll" | cut -d ' ' -f 1)
-    mkdir -p "$m2/EasyHKMP-install-manifest.tsv.easyhkmp-new"
-    HOME="$home_dir" bash "$work_script" --install "$g2" > "$ROOT/out.log" 2>&1
+    HOME="$home_dir" bash "$blocked" --install "$g2" > "$ROOT/out.log" 2>&1
     rc=$?
     [ "$rc" != 0 ] || { echo "FAIL [$mode] I-01 manifest-block-modded returned rc=0!"; exit 1; }
     [ "$(sha256sum < "$m2/Assembly-CSharp.dll" | cut -d ' ' -f 1)" = "$prior_mod" ] || { echo "FAIL [$mode] I-01 prior modded DLL not rolled back!"; exit 1; }
@@ -413,9 +413,9 @@ SH
         { echo "FAIL [$mode] I-33 cleanup removed an unrelated file"; exit 1; }
     printf 'interrupted' > "$m8/Assembly-CSharp.dll.easyhkmp-new"
     HOME="$home_dir" bash "$work_script" --install "$g8" > "$ROOT/out.log" 2>&1
-    [ "$?" = 1 ] && [ "$(cat "$m8/Assembly-CSharp.dll.easyhkmp-new")" = interrupted ] &&
-        [ ! -e "$m8/Mono.Cecil.dll.easyhkmp-new" ] ||
-        { echo "FAIL [$mode] I-33 staging collision lost data or leaked a new file"; cat "$ROOT/out.log"; exit 1; }
+    [ "$?" = 0 ] && [ "$(cat "$m8/Assembly-CSharp.dll.easyhkmp-new")" = interrupted ] &&
+        [ -z "$(find "$m8" -name '*.easyhkmp-new.*')" ] ||
+        { echo "FAIL [$mode] I-33 old staging file lost, blocking or leaked"; cat "$ROOT/out.log"; exit 1; }
     echo "PASS [$mode]: I-33 cleanup preserves unrelated and interrupted staging files"
 
     # CASE 9: force only the final Lumafly manifest write to fail.
@@ -477,6 +477,95 @@ SH
     [ "$?" = 1 ] && [ "$(cat "$home_dir/requested-url")" = "https://github.com/ThunderConch/EasyHKMP/releases/latest/download/$expected_zip" ] ||
         { echo "FAIL [$mode] I-32 wrong standalone download channel"; cat "$ROOT/out.log"; exit 1; }
     echo "PASS [$mode]: I-32 standalone script requests $expected_zip"
+
+    # CASE 12: a run that was killed with its files staged must not block the next run or the removal.
+    local g12 m12 van12 killed="$patched_dir/killed.sh"
+    g12=$(mk_game killed); m12="$g12/$managed_rel"
+    van12=$(sha256sum < "$m12/Assembly-CSharp.dll")
+    sed '/^main "\$@"/d' "$work_script" > "$killed"
+    printf 'publish_stage() { case $2 in *Managed/Assembly-CSharp.dll) kill -9 $$ ;; esac; mv -f -- "$1" "$2"; }\nmain "$@"\n' >> "$killed"
+    { HOME="$home_dir" bash "$killed" --install "$g12" > "$ROOT/out.log" 2>&1; rc=$?; } 2> /dev/null
+    [ "$rc" = 137 ] && [ -n "$(find "$m12" -name 'Assembly-CSharp.dll.easyhkmp-new*')" ] ||
+        { echo "FAIL [$mode] R7-04 fixture did not stop mid-install rc=$rc"; cat "$ROOT/out.log"; exit 1; }
+    HOME="$home_dir" bash "$work_script" --install "$g12" > "$ROOT/out.log" 2>&1 &&
+        HOME="$home_dir" bash "$work_script" --uninstall "$g12" >> "$ROOT/out.log" 2>&1
+    [ "$(sha256sum < "$m12/Assembly-CSharp.dll")" = "$van12" ] && [ ! -e "$m12/EasyHKMP-install-manifest.tsv" ] ||
+        { echo "FAIL [$mode] R7-04 killed run blocks the next one"; cat "$ROOT/out.log"; exit 1; }
+    echo "PASS [$mode]: R7-04 killed installation does not block install or uninstall"
+
+    # CASE 13: Steam replaces the main file AND a sibling. Those are the originals from then on.
+    local g13 m13 again new_main new_sib
+    for again in reinstall remove; do
+        g13=$(mk_game "steam-$again"); m13="$g13/$managed_rel"
+        HOME="$home_dir" bash "$work_script" --install "$g13" > "$ROOT/out.log" 2>&1 || { cat "$ROOT/out.log"; exit 1; }
+        make_fake_dll "$m13/Assembly-CSharp.dll" "VANILLA-NEXT-BUILD" 0 "1.5.12620"
+        make_valid_clr_dll "$m13/Mono.Cecil.dll" "VANILLA-CECIL-NEXT-BUILD"
+        new_main=$(sha256sum < "$m13/Assembly-CSharp.dll"); new_sib=$(sha256sum < "$m13/Mono.Cecil.dll")
+        if [ "$again" = reinstall ]; then
+            HOME="$home_dir" bash "$work_script" --install "$g13" > "$ROOT/out.log" 2>&1 &&
+                cmp -s "$m13/Mono.Cecil.dll" "$API_STAGE/Mono.Cecil.dll" ||
+                { echo "FAIL [$mode] R7-05 reinstall after a Steam update"; cat "$ROOT/out.log"; exit 1; }
+        fi
+        HOME="$home_dir" bash "$work_script" --uninstall "$g13" > "$ROOT/out.log" 2>&1
+        rc=$?
+        [ "$rc" = 0 ] && [ "$(sha256sum < "$m13/Assembly-CSharp.dll")" = "$new_main" ] &&
+            [ "$(sha256sum < "$m13/Mono.Cecil.dll")" = "$new_sib" ] && [ ! -e "$m13/EasyHKMP-install-manifest.tsv" ] ||
+            { echo "FAIL [$mode] R7-05 $again after a Steam update rc=$rc"; cat "$ROOT/out.log"; exit 1; }
+    done
+    echo "PASS [$mode]: R7-05 files of a Steam update survive reinstall and removal (rc=0)"
+
+    # CASE 14: a lost sibling backup does not stop an update that leaves that sibling as it is.
+    local g14 m14
+    g14=$(mk_game lost-backup); m14="$g14/$managed_rel"
+    HOME="$home_dir" bash "$work_script" --install "$g14" > "$ROOT/out.log" 2>&1 || { cat "$ROOT/out.log"; exit 1; }
+    rm -f "$m14/EasyHKMP-backups/Mono.Cecil.dll.vanilla.bak" "$m14/ExtraApi.xml"
+    HOME="$home_dir" bash "$work_script" --install "$g14" > "$ROOT/out.log" 2>&1
+    rc=$?
+    [ "$rc" = 0 ] && cmp -s "$m14/ExtraApi.xml" "$API_STAGE/ExtraApi.xml" ||
+        { echo "FAIL [$mode] R7-06 lost backup blocks an update rc=$rc"; cat "$ROOT/out.log"; exit 1; }
+    rm -f "$m14/ExtraApi.xml"
+    printf 'changed' >> "$m14/Mono.Cecil.dll"
+    HOME="$home_dir" bash "$work_script" --install "$g14" > "$ROOT/out.log" 2>&1
+    [ "$?" = 1 ] && grep -q 'Verify integrity' "$ROOT/out.log" && ! cmp -s "$m14/Mono.Cecil.dll" "$API_STAGE/Mono.Cecil.dll" ||
+        { echo "FAIL [$mode] R7-06 unknown sibling without backup was replaced"; cat "$ROOT/out.log"; exit 1; }
+    echo "PASS [$mode]: R7-06 lost sibling backup blocks only a real replacement"
+
+    # CASE 16: removal never overwrites a main file that another tool installed, and a backup is never replaced.
+    local g16 m16 ext16 col16="$patched_dir/collision.sh"
+    g16=$(mk_game external-uninstall); m16="$g16/$managed_rel"
+    HOME="$home_dir" bash "$work_script" --install "$g16" > "$ROOT/out.log" 2>&1 || { cat "$ROOT/out.log"; exit 1; }
+    make_fake_dll "$m16/Assembly-CSharp.dll" "EXTERNAL-API-NEWER" 1
+    ext16=$(sha256sum < "$m16/Assembly-CSharp.dll")
+    HOME="$home_dir" bash "$work_script" --uninstall "$g16" > "$ROOT/out.log" 2>&1
+    rc=$?
+    [ "$rc" = 2 ] && [ "$(sha256sum < "$m16/Assembly-CSharp.dll")" = "$ext16" ] &&
+        [ -f "$m16/EasyHKMP-backups/Assembly-CSharp.dll.vanilla.bak" ] && [ -f "$m16/EasyHKMP-install-manifest.tsv" ] ||
+        { echo "FAIL [$mode] R7-20 removal replaced an external main file rc=$rc"; cat "$ROOT/out.log"; exit 1; }
+    sed '/^main "\$@"/d' "$work_script" > "$col16"
+    printf 'backup_owned_file "$1" "$2"\n' >> "$col16"
+    printf 'first' > "$ROOT/first-$mode"; printf 'second' > "$ROOT/second-$mode"
+    HOME="$home_dir" bash "$col16" "$ROOT/second-$mode" "$ROOT/first-$mode" > "$ROOT/out.log" 2>&1
+    [ "$?" != 0 ] && [ "$(cat "$ROOT/first-$mode")" = first ] ||
+        { echo "FAIL [$mode] R7-20 an existing backup was replaced"; exit 1; }
+    echo "PASS [$mode]: R7-20 removal keeps an external main file and no backup is replaced"
+
+    if [ "$mode" = linux ]; then
+        # CASE 15: the launcher uses the script beside it from any folder, and downloads its own edition.
+        local launch="$ROOT/launcher dir" line asset=EasyHKMP-Installer.sh
+        [ ! -f "$REPO/HKMP/Util/ShadeUpdateChannel.cs" ] || asset=EasyHKMP-shade-Installer.sh
+        line=$(sed -n "s/^Exec=bash -c '\(.*\)' _ %k\$/\1/p" "$REPO/installer/EasyHKMP-Linux.desktop")
+        mkdir -p "$launch" "$ROOT/curl-log"
+        printf 'echo local-script\n' > "$launch/install-linux.sh"
+        printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$@" > "$HOME/launcher-args"\nexit 1\n' > "$ROOT/curl-log/curl"
+        chmod +x "$ROOT/curl-log/curl"
+        [ -n "$line" ] && (cd / && HOME="$home_dir" PATH="$ROOT/curl-log:$PATH" bash -c "$line" _ "$launch/EasyHKMP-Linux.desktop" < /dev/null) |
+            grep -q local-script || { echo "FAIL R7-07 launcher ignores the script beside it"; exit 1; }
+        rm -f "$launch/install-linux.sh"
+        (cd / && HOME="$home_dir" PATH="$ROOT/curl-log:$PATH" bash -c "$line" _ "$launch/EasyHKMP-Linux.desktop" < /dev/null) > /dev/null
+        grep -Fqx "https://github.com/ThunderConch/EasyHKMP/releases/latest/download/$asset" "$home_dir/launcher-args" ||
+            { echo "FAIL R7-07 launcher downloads another edition"; cat "$home_dir/launcher-args"; exit 1; }
+        echo "PASS: R7-07 desktop launcher finds its own script and edition"
+    fi
 
 }
 

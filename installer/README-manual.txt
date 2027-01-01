@@ -1,7 +1,7 @@
 EASY HKMP, MANUAL INSTALL
 
 This is for when the installer doesn't work for you, or if you'd rather copy the files yourself.
-Everybody else: the 1-Click installer (EasyHKMP-Installer.exe / .command / .sh) or EasyHKMP.zip is easier, it does all of this for you.
+Everybody else: the 1-Click installer (EasyHKMP-shade-Installer.exe / .command / .sh) or EasyHKMP.zip is easier, it does all of this for you.
 https://github.com/ThunderConch/EasyHKMP
 
 BEFORE YOU START

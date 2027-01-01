@@ -104,21 +104,31 @@ internal static class SaveRegression {
                     "N25: a post-DAT metadata lock leaves the confirmed snapshot recoverable");
             }
             string record = File.ReadAllText(pending);
+            // A journal that cannot be replayed is kept beside the profile. It must never lock the profile.
+            bool SetAside(string bytes) {
+                var kept = fixture.GetFiles("*.pending.unconfirmed.*");
+                bool ok = !File.Exists(pending) && kept.Length == 1 && File.ReadAllText(kept[0].FullName) == bytes;
+                foreach (var file in kept) file.Delete();
+                return ok;
+            }
             File.WriteAllText(pending, record + "x");
-            check(Rejected(Recover) && File.ReadAllText(json) == old,
-                "N25: a damaged journal cannot overwrite a prior profile");
+            check(!Rejected(Recover) && File.ReadAllText(json) == old && SetAside(record + "x"),
+                "N25: a damaged journal cannot overwrite a prior profile or lock it");
             File.WriteAllText(pending, record);
             File.WriteAllText(datPath, "DAT 3");
-            check(Rejected(Recover) && File.ReadAllText(json) == old && File.ReadAllText(pending) == record,
-                "N25: recovery cannot attach to a different DAT generation");
+            check(!Rejected(Recover) && File.ReadAllText(json) == old && SetAside(record),
+                "N25: recovery cannot attach to a different DAT generation or block its profile");
+            File.WriteAllText(pending, record);
             File.WriteAllText(datPath, "DAT 2");
             File.WriteAllText(json, "external edit");
-            check(Rejected(Recover) && File.ReadAllText(json) == "external edit" && File.Exists(pending),
-                "N25: external metadata changes preserve both versions");
+            check(!Rejected(Recover) && File.ReadAllText(json) == "external edit" && SetAside(record),
+                "N25: external metadata changes preserve both versions and stay playable");
             File.WriteAllText(json, old);
-            check(Rejected(() => CoopSaveJournal.Recover(json, datPath, _ => throw new InvalidDataException())) &&
-                  File.ReadAllText(json) == old && File.Exists(pending),
+            File.WriteAllText(pending, record);
+            check(!Rejected(() => CoopSaveJournal.Recover(json, datPath, _ => throw new InvalidDataException())) &&
+                  File.ReadAllText(json) == old && SetAside(record),
                 "N25: recovery validates the snapshot before replacing the old JSON");
+            File.WriteAllText(pending, record);
             Recover();
             check(!File.Exists(pending) && File.ReadAllText(json) == final,
                 "N25: unlocked retry replays the exact confirmed generation including late benches");
@@ -128,9 +138,64 @@ internal static class SaveRegression {
                 "N25: replay after the final rename is idempotent");
 
             tx = CoopSaveJournal.Begin(json, datPath, draft);
+            check(!Rejected(() => CoopSaveJournal.Recover(json, datPath, _ => { })) &&
+                  File.ReadAllText(json) == final && !File.Exists(pending) &&
+                  fixture.GetFiles("*.pending.unconfirmed.*").Length == 1,
+                "N25: a save killed before the DAT was replaced keeps the old profile and its draft");
+            foreach (var file in fixture.GetFiles("*.pending.unconfirmed.*")) file.Delete();
+
+            // The game replaces the DAT first and reports success one frame later. A crash in between
+            // must not guess that the save finished, and must not refuse the profile on every later start.
+            CoopSaveJournal.Begin(json, datPath, draft);
+            string interrupted = File.ReadAllText(pending);
             File.WriteAllText(datPath, "DAT 4");
-            check(Rejected(Recover) && File.Exists(pending) && File.ReadAllText(json) == final,
-                "N25: a write interrupted before the success callback is never guessed to be complete");
+            check(!Rejected(Recover) && File.ReadAllText(json) == final && SetAside(interrupted),
+                "R7-01: a crash between the DAT write and its callback leaves the co-op profile playable");
+            check(!Rejected(Recover) && !Rejected(() => CoopSaveJournal.Begin(json, datPath, draft).Cancel(false)),
+                "R7-01: the next start and the next save both work after that crash");
+            tx = CoopSaveJournal.Begin(json, datPath, draft);
+            File.WriteAllText(datPath, "DAT 4b");
+            using (File.Open(pending, FileMode.Open, FileAccess.Read, FileShare.None)) {
+                check(Rejected(() => tx.Commit(final)), "R7-01: a lock on the journal fails only this save");
+            }
+            check(!Rejected(Recover) && File.ReadAllText(json) == final,
+                "R7-01: one failed commit does not refuse every later save in the session");
+            foreach (var file in fixture.GetFiles("*.pending.unconfirmed.*")) file.Delete();
+
+            tx = CoopSaveJournal.Begin(json, datPath, draft);
+            File.WriteAllText(datPath, "DAT 4c");
+            File.WriteAllText(json, "external edit");
+            check(Rejected(() => tx.Commit(final)) && File.ReadAllText(json) == "external edit" && File.Exists(pending),
+                "R7-01: metadata changed during the DAT write is not overwritten by the commit");
+            File.Delete(pending);
+            File.WriteAllText(json, final);
+
+            // On Windows a reader that forbids writing also stops the rename. On Linux it does not.
+            tx = CoopSaveJournal.Begin(json, datPath, draft);
+            var scan = File.Open(pending, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var release = new System.Threading.Thread(() => { System.Threading.Thread.Sleep(60); scan.Dispose(); });
+            release.Start();
+            check(!Rejected(() => tx.Commit(final)) && !File.Exists(pending) && File.ReadAllText(json) == final,
+                "R7-01: a short virus scan does not cost the co-op data of a finished save");
+            release.Join();
+
+            File.WriteAllText(json, "{ damaged");
+            string aside = null;
+            check(CoopSlotMetadataStore.ReadOrSetAside<string>(json, _ => throw new FormatException(), p => aside = p) == null &&
+                  aside != null && File.ReadAllText(aside) == "{ damaged" && !File.Exists(json),
+                "R7-02: damaged metadata is kept under another name while the intact DAT stays playable");
+            File.Delete(aside);
+            File.WriteAllText(json, final);
+            aside = null;
+            using (File.Open(json, FileMode.Open, FileAccess.Read, FileShare.None)) {
+                check(Rejected(() => CoopSlotMetadataStore.ReadOrSetAside(json, t => t, p => aside = p)) && aside == null,
+                    "R7-02: a locked metadata file is not mistaken for a damaged one");
+            }
+            check(CoopSlotMetadataStore.ReadOrSetAside(json, t => t, p => aside = p) == final && aside == null &&
+                  CoopSlotMetadataStore.ReadOrSetAside(json + ".absent", t => t, p => aside = p) == null && aside == null,
+                "R7-02: readable and missing metadata pass through unchanged");
+
+            tx = CoopSaveJournal.Begin(json, datPath, draft);
             tx.Cancel(true);
             check(!File.Exists(pending) && fixture.GetFiles("*.stale.*").Length == 1 &&
                   File.ReadAllText(json) == final, "N25: stale callbacks preserve drafts outside the active path");

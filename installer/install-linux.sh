@@ -4,7 +4,7 @@
 # It copies your saves to Documents first. Then it changes the game's Managed folder, and if you use Lumafly, the entry of
 # HKMP in its list. It never needs sudo.
 #
-# Use it from the extracted EasyHKMP-shade.zip or the single-file EasyHKMP-Installer.sh from:
+# Use it from the extracted EasyHKMP-shade.zip or the single-file EasyHKMP-shade-Installer.sh from:
 #   https://github.com/ThunderConch/EasyHKMP/releases/latest
 # On a Steam Deck, EasyHKMP-Linux.desktop does the same with a double-click. Firefox adds .download to its name, which has to
 # be removed first.
@@ -50,7 +50,8 @@ extract() { # ZIP FOLDER
 
 # Copies files into a folder of the game. They get their real names only after all of them are there, so that a full disk or a
 # closed window never leaves half a file. The last one also changes last.
-NEW=.easyhkmp-new
+# The name is new in every run. A run that was killed leaves its files behind, and they must not block the next one.
+NEW=.easyhkmp-new.$$.$RANDOM
 # A suffix alone does not prove ownership. Never reuse an interrupted run's staging file.
 STAGED=()
 reserve_stage() {
@@ -165,8 +166,8 @@ ask_folder() {
     local answer path found
     step 'I could not find Hollow Knight by myself'
     if ! { : < /dev/tty; } 2> /dev/null; then
-        fail "Install Hollow Knight in Steam first. If you have it already, download EasyHKMP-Installer.sh (or extract EasyHKMP-shade.zip) from $RELEASE_PAGE and run:
-  Single-file: bash EasyHKMP-Installer.sh --$action \"/path/to/Hollow Knight\"
+        fail "Install Hollow Knight in Steam first. If you have it already, download EasyHKMP-shade-Installer.sh (or extract EasyHKMP-shade.zip) from $RELEASE_PAGE and run:
+  Single-file: bash EasyHKMP-shade-Installer.sh --$action \"/path/to/Hollow Knight\"
   From ZIP:    bash install-linux.sh --$action \"/path/to/Hollow Knight\""
     fi
     echo 'If you have the game, type or paste the path of its folder.'
@@ -771,7 +772,7 @@ preserve_conflict() { # NAME
 }
 
 install_api() { # RELEASE NAME HASH
-    local zip="$TEMP/api.zip" files="$TEMP/api" file base main_before='' main_bak_rel='' api_sha cur_sha prior prior_before prior_after prior_bak
+    local zip="$TEMP/api.zip" files="$TEMP/api" file base main_before='' main_bak_rel='' api_sha cur_sha prior prior_before prior_after prior_bak fresh_game=0
     local -a new=() pending_ops=()
     local op action_op kind rel before after bak
     step 'Installing the Modding API'
@@ -787,6 +788,7 @@ install_api() { # RELEASE NAME HASH
     if is_valid_vanilla_dll "$GAME_DLL"; then
         if prior=$(manifest_get MAIN Assembly-CSharp.dll 2> /dev/null); then
             IFS=$'\t' read -r prior_before prior_after prior_bak <<< "$prior"
+            [ "$(sha256 "$GAME_DLL")" = "$prior_before" ] || fresh_game=1
             if valid_original_backup "$prior_bak" "$prior_before" && cmp -s "$GAME_DLL" "$MANAGED/$prior_bak"; then
                 main_bak_rel=$prior_bak
                 main_before=$prior_before
@@ -815,12 +817,22 @@ install_api() { # RELEASE NAME HASH
                 fi
                 if prior=$(manifest_get SIBLING "$base" 2> /dev/null); then
                     IFS=$'\t' read -r prior_before prior_after prior_bak <<< "$prior"
-                    if ! valid_original_backup "$prior_bak" "$prior_before"; then
-                        # Only the exact pre-install bytes can replace a missing/corrupt original.
-                        [ -n "$cur_sha" ] && [ "$cur_sha" = "$prior_before" ] ||
-                            fail "The original backup for $base is missing or damaged. Left the current file unchanged."
+                    if [ "$fresh_game" = 1 ] && [ "$cur_sha" != "$prior_before" ] && [ "$cur_sha" != "$api_sha" ] &&
+                        [ "$cur_sha" != "$prior_after" ] && is_valid_pe_dll "$MANAGED/$base"; then
+                        # Steam installed another build of the game. Its file is the original now. The old backup
+                        # belongs to a game version that is gone.
                         save_new_backup "$base" vanilla.bak
+                        prior_before=$BACKUP_SHA
                         prior_bak=$RESOLVED_BAK_REL
+                    elif ! valid_original_backup "$prior_bak" "$prior_before"; then
+                        # Only the exact pre-install bytes can replace a missing/corrupt original. A file that is
+                        # already the one to install needs no change, so a lost backup does not stop a mod update.
+                        if [ -n "$cur_sha" ] && [ "$cur_sha" = "$prior_before" ]; then
+                            save_new_backup "$base" vanilla.bak
+                            prior_bak=$RESOLVED_BAK_REL
+                        elif [ "$cur_sha" != "$api_sha" ]; then
+                            fail "The original backup for $base is missing or damaged. Left the current file unchanged. Use Verify integrity of game files in Steam, then try again."
+                        fi
                     elif [ "$cur_sha" != "$prior_before" ] && [ "$cur_sha" != "$api_sha" ] && [ "$cur_sha" != "$prior_after" ]; then
                         preserve_conflict "$base"
                     fi
@@ -958,8 +970,8 @@ choose_game() { # MANIFESTS
     if ! { : < /dev/tty; } 2> /dev/null; then
         for manifest in "${@:2}"; do
             hint "There is another copy of the game: $(game_folder "$manifest")"
-            hint "To run the same operation there, download EasyHKMP-Installer.sh (or extract EasyHKMP-shade.zip) from $RELEASE_PAGE and run:"
-            printf '  Single-file: bash EasyHKMP-Installer.sh --%s %q\n' "$action" "$(game_folder "$manifest")"
+            hint "To run the same operation there, download EasyHKMP-shade-Installer.sh (or extract EasyHKMP-shade.zip) from $RELEASE_PAGE and run:"
+            printf '  Single-file: bash EasyHKMP-shade-Installer.sh --%s %q\n' "$action" "$(game_folder "$manifest")"
             printf '  From ZIP:    bash install-linux.sh --%s %q\n' "$action" "$(game_folder "$manifest")"
         done
         return 0
@@ -997,7 +1009,7 @@ finish() {
 uninstall_all() {
     local restored=0 partial=0 hkmp_dir="$MANAGED/Mods/HKMP" disabled_dir="$MANAGED/Mods/Disabled" d f is_hkmp_dir found_disabled=0
     local mf own_bak main_row main_before='' main_after='' main_bak_rel='' cur_main_sha=''
-    local kind rel before after bak orig sib_bak cur_sha bak_sha other_mods=0 owned_mod_count=0 owned_lumafly=0 lumafly_sig='' leftover=0
+    local kind rel before after bak orig sib_bak cur_sha bak_sha other_mods=0 owned_mod_count=0 owned_lumafly=0 lumafly_sig='' leftover=0 fresh_game=0
     local -a keep_rows=()
     mf=$(manifest_file)
     FAIL_PREFIX='Uninstall failed'
@@ -1018,6 +1030,7 @@ uninstall_all() {
     step 'Restoring vanilla Assembly-CSharp.dll (Modding API removal)'
     if is_valid_vanilla_dll "$GAME_DLL"; then
         echo 'Assembly-CSharp.dll is already vanilla (skipped restore to preserve your current game version).'
+        [ -z "$main_before" ] || [ "$cur_main_sha" = "$main_before" ] || fresh_game=1
         if [ -n "$main_before" ] && [ -f "$own_bak" ] && [ "$(sha256 "$own_bak")" = "$main_before" ]; then
             if ! rm_checked "$own_bak"; then
                 partial=1
@@ -1129,6 +1142,13 @@ uninstall_all() {
                                 hint "Skipped restoring $rel (backup missing or hash mismatch; preserved current file)."
                             fi
                         elif [ "$cur_sha" = "$before" ]; then
+                            if [ "$bak_sha" = "$before" ] && ! rm_checked "$sib_bak"; then
+                                partial=1
+                                keep_rows+=("$kind	$rel	$before	$after	$bak")
+                            fi
+                        elif [ "$fresh_game" = 1 ] && is_valid_pe_dll "$orig"; then
+                            # Steam replaced this file together with the game. The backup is of the old version.
+                            echo "Kept $rel of your current game version."
                             if [ "$bak_sha" = "$before" ] && ! rm_checked "$sib_bak"; then
                                 partial=1
                                 keep_rows+=("$kind	$rel	$before	$after	$bak")
