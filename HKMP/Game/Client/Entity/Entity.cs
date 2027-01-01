@@ -1,4 +1,5 @@
 // Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
+using UnityCompat = Hkmp.Util.UnityCompat;
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -731,7 +732,7 @@ internal class Entity {
         }
 
         if (!bossSceneController.gameObject.scene.Equals(activeScene)) {
-            bossSceneController = UnityEngine.Object.FindObjectsOfType<BossSceneController>().FirstOrDefault(
+            bossSceneController = UnityCompat.FindAll<BossSceneController>().FirstOrDefault(
                 con => con.gameObject.scene.Equals(activeScene)
             );
             if (bossSceneController == null) {
@@ -1719,14 +1720,14 @@ internal class Entity {
             if (_components.TryGetValue(EntityComponentType.Transform, out var transform) &&
                 ((TransformComponent) transform).IsKinematic) {
                 Logger.Debug("  Rigidbody stays kinematic, like it was for the previous player");
-                rigidBody.isKinematic = true;
+                UnityCompat.SetKinematic(rigidBody, true);
             } else if (!IsMatoWaiting()) {
                 Logger.Debug("  Resetting isKinematic of Rigidbody to ensure physics work for host object");
-                rigidBody.isKinematic = false;
+                UnityCompat.SetKinematic(rigidBody, false);
             }
 
             // Let it keep moving, because some states only set the velocity when they start
-            rigidBody.velocity = velocity;
+            UnityCompat.SetVelocity(rigidBody, velocity);
         }
 
         _lastIsActive = _hasParent ? Object.Host.activeSelf : Object.Host.activeInHierarchy;

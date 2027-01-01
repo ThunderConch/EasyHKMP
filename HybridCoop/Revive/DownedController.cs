@@ -8,6 +8,7 @@ using UnitySceneManager = UnityEngine.SceneManagement.SceneManager;
 
 namespace EasyHKMP.HybridCoop.Revive
 {
+    /// <summary>Intercepts eligible deaths and coordinates rescue or party defeat with the partner.</summary>
     public class DownedController : MonoBehaviour
     {
         private const int TerrainMask = 1 << 8;
@@ -28,21 +29,30 @@ namespace EasyHKMP.HybridCoop.Revive
             return Math.Min(masks * mult, ushort.MaxValue);
         }
 
+        /// <summary>Whether the local hero is awaiting rescue or awakening.</summary>
         public bool IsDowned { get; private set; }
+        /// <summary>Whether the partner's current episode still requires rescue.</summary>
         public bool IsPartnerDowned { get; private set; }
         internal bool IsAwakening { get; private set; }
         internal bool IsPartnerAwakening => IsPartnerDowned && PartnerDownCount == 0;
+        /// <summary>Local down count for the active encounter, with zero reserved for awakening or reset.</summary>
         public int DownCount { get; private set; }
+        /// <summary>Rescue damage still needed to revive the local hero.</summary>
         public int RemainingHits { get; private set; }
+        /// <summary>Initial rescue damage requirement for the local episode.</summary>
         public int MaxHitsForCurrentDown { get; private set; }
+        /// <summary>Partner's reported down count, zero during the first awakening.</summary>
         public int PartnerDownCount { get; private set; }
+        /// <summary>Rescue damage still required according to the partner's last progress report.</summary>
         public int PartnerRemainingHits { get; private set; }
         internal uint PartnerDownEpisode { get; private set; }
         internal string PartnerDownScene { get; private set; }
         internal uint LocalDownEpisode => _episode;
         internal bool IsRemoteReviveProtected => Time.unscaledTime < _remoteProtectedUntil;
 
+        /// <summary>Reports the partner ID, downed state, down count and remaining rescue damage.</summary>
         public event Action<ushort, bool, int, int> OnPartnerDownStateChanged;
+        /// <summary>Signals a party defeat before the return or native death sequence begins.</summary>
         public event Action OnPartyWipeTriggered;
 
         private IHybridTransport _transport;
@@ -76,6 +86,7 @@ namespace EasyHKMP.HybridCoop.Revive
         private int _downedResendLeft;
         private int _downedRejectCount;
 
+        /// <summary>Connects the rescue packet handler and installs the hero death and control hooks.</summary>
         public void Initialize(IHybridTransport transport, HybridPacketRouter router)
         {
             _transport = transport;
@@ -509,6 +520,7 @@ namespace EasyHKMP.HybridCoop.Revive
             finally { _allowVanillaDeath = false; }
         }
 
+        /// <summary>Stops pending rescue animations and clears transient downed and protection states.</summary>
         public void ForceClearDownedState()
         {
             StopShellBounce();

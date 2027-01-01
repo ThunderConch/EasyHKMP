@@ -1,4 +1,5 @@
 // Part of Easy HKMP (2026-12), licensed under LGPL-2.1 like HKMP. See FORK_CHANGES.md.
+using UnityCompat = Hkmp.Util.UnityCompat;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -432,7 +433,7 @@ internal class SkinPicker {
         }
 
         var position = HeroController.instance.transform.position;
-        var isEnemyNear = Object.FindObjectsOfType<HealthManager>().Any(enemy => {
+        var isEnemyNear = UnityCompat.FindAll<HealthManager>().Any(enemy => {
             var distance = enemy.transform.position - position;
             return enemy.hp > 0 && !enemy.isDead &&
                    Mathf.Abs(distance.x) < EnemyDistance.x && Mathf.Abs(distance.y) < EnemyDistance.y;

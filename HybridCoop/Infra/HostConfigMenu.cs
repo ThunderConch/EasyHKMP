@@ -7,18 +7,28 @@ using UnityEngine;
 
 namespace EasyHKMP.HybridCoop.Infra
 {
+    /// <summary>Stores shared encounter rules alongside this player's personal key bindings.</summary>
     [Serializable]
     public class HostConfigSettings
     {
+        /// <summary>Scales co-op boss health from 1 to 3 times the base value.</summary>
         public float BossHpMultiplier = 1.5f;        // 1.0x ~ 3.0x
+        /// <summary>Scales Soul earned during boss fights from 0.5 to 1.5 times normal.</summary>
         public float BossSoulGainMultiplier = 1.0f;  // 0.5x ~ 1.5x
+        /// <summary>Permits travel to benches the travelling player has yet to visit.</summary>
         public bool AllowUnvisitedBenchWarp = false; // 미방문 벤치 워프 허용 (기본 꺼짐: 시퀀스 브레이크 방지)
+        /// <summary>Allows a partner in the same ordinary room to rescue a fallen player.</summary>
         public bool AllowFieldRevive = false;        // 일반 필드 빈사 구출 허용 (기본 꺼짐: 켜면 같은 방 1칸 부활)
+        /// <summary>Selects whether both players share ordinary enemies on entering a room.</summary>
         public bool ShareFieldEnemies = true;        // 일반 필드 잡몹 공유 (기본 켜짐: 다음 방 진입부터 적용)
+        /// <summary>Key to hold when requesting a warp to the partner.</summary>
         public KeyCode WarpKey = KeyCode.V;          // 1.2초 홀드 파트너 워프
+        /// <summary>Keyboard binding for accepting an invitation or approving an NPC choice.</summary>
         public KeyCode AcceptKey = KeyCode.Y;        // 합류 / NPC 투표 수락
+        /// <summary>Keyboard binding for declining an invitation or rejecting an NPC choice.</summary>
         public KeyCode DeclineKey = KeyCode.N;       // 합류 / NPC 투표 거절
 
+        /// <summary>Replaces invalid NaN multipliers with defaults and bounds both multipliers.</summary>
         public void Clamp()
         {
             if (float.IsNaN(BossHpMultiplier)) BossHpMultiplier = 1.5f;

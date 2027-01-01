@@ -1,4 +1,5 @@
 // Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
+using UnityCompat = Hkmp.Util.UnityCompat;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -736,7 +737,7 @@ internal class EntityManager {
         var ownObjects = new Dictionary<Transform, bool>();
 
         // Find all EnemyDeathEffects components
-        var objectsToCheck = Object.FindObjectsOfType<EnemyDeathEffects>()
+        var objectsToCheck = UnityCompat.FindAll<EnemyDeathEffects>()
             // Filter out EnemyDeathEffects components not in the current scene
             .Where(e => e.gameObject.scene == scene && !IsOwn(e.gameObject))
             // Project each death effect to their GameObject and the corpse of the pre-instantiated EnemyDeathEffects
@@ -760,7 +761,7 @@ internal class EntityManager {
             })
             // Concatenate all GameObjects for PlayMakerFSM components in the current scene, and check whether it is the
             // FSM for a Colosseum Cage, in which case we pre-instantiate the enemy inside and concatenate it as well
-            .Concat(Object.FindObjectsOfType<PlayMakerFSM>(true)
+            .Concat(UnityCompat.FindAll<PlayMakerFSM>(true)
                 .Where(fsm => fsm.gameObject.scene == scene && !IsOwn(fsm.gameObject))
                 .SelectMany(fsm => {
                     if (!fsm.name.StartsWith("Colosseum Cage Small") &&
@@ -797,17 +798,17 @@ internal class EntityManager {
             // Project each GameObject into its children including itself
             .SelectMany(obj => obj == null ? Array.Empty<GameObject>() : obj.GetChildren().Prepend(obj))
             // Concatenate all GameObjects for Climber components (Tiktiks)
-            .Concat(Object.FindObjectsOfType<Climber>(true).Select(climber => climber.gameObject))
+            .Concat(UnityCompat.FindAll<Climber>(true).Select(climber => climber.gameObject))
             // Concatenate all GameObjects for Walker components (Amblooms)
-            .Concat(Object.FindObjectsOfType<Walker>(true).Select(walker => walker.gameObject))
+            .Concat(UnityCompat.FindAll<Walker>(true).Select(walker => walker.gameObject))
             // Concatenate all GameObjects for BigCentipede components (Garpedes)
-            .Concat(Object.FindObjectsOfType<BigCentipede>(true).Select(centipede => centipede.gameObject))
+            .Concat(UnityCompat.FindAll<BigCentipede>(true).Select(centipede => centipede.gameObject))
             // Concatenate all GameObjects for CameraLockArea components
-            .Concat(Object.FindObjectsOfType<CameraLockArea>(true).Select(cameraLockArea => cameraLockArea.gameObject))
+            .Concat(UnityCompat.FindAll<CameraLockArea>(true).Select(cameraLockArea => cameraLockArea.gameObject))
             // Concatenate all GameObjects for FlipPlatform components
-            .Concat(Object.FindObjectsOfType<FlipPlatform>(true).Select(flipPlatform => flipPlatform.gameObject))
+            .Concat(UnityCompat.FindAll<FlipPlatform>(true).Select(flipPlatform => flipPlatform.gameObject))
             // Concatenate all GameObjects for DreamPlatform components
-            .Concat(Object.FindObjectsOfType<DreamPlatform>(true).Select(dreamPlatform => dreamPlatform.gameObject))
+            .Concat(UnityCompat.FindAll<DreamPlatform>(true).Select(dreamPlatform => dreamPlatform.gameObject))
             // Filter out GameObjects not in the current scene
             .Where(obj => obj.scene == scene && !IsOwn(obj))
             .Distinct();

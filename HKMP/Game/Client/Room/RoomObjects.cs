@@ -1,4 +1,5 @@
 // Part of Easy HKMP (2026-12), licensed under LGPL-2.1 like HKMP. See FORK_CHANGES.md.
+using UnityCompat = Hkmp.Util.UnityCompat;
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -275,7 +276,7 @@ internal class RoomObjects {
     private List<T> Add<T>(Scene scene, Func<T, bool> filter = null) where T : Component {
         var added = new List<T>();
 
-        foreach (var component in Object.FindObjectsOfType<T>(true)) {
+        foreach (var component in UnityCompat.FindAll<T>(true)) {
             if (component.gameObject.scene != scene || _keys.ContainsKey(component) ||
                 filter != null && !filter.Invoke(component)) {
                 continue;

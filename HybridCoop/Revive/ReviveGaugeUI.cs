@@ -120,11 +120,13 @@ namespace EasyHKMP.HybridCoop.Revive
             FallenMask.Sync(ref _remote, null, false);
         }
 
+        /// <summary>Sets the partner transform used to position rescue effects.</summary>
         public void SetRemotePartner(Transform partnerTransform)
         {
             _remotePartnerTransform = partnerTransform;
         }
 
+        /// <summary>Captures the initial rescue requirement on entry and tracks remaining damage until recovery.</summary>
         public void UpdatePartnerGauge(bool downed, int downCount, int remainingHits)
         {
             if (downed && !_partnerDowned)

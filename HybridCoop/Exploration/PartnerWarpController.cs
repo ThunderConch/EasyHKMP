@@ -1,3 +1,4 @@
+using UnityCompat = Hkmp.Util.UnityCompat;
 using CoopText = Hkmp.Ui.CoopText;
 using System;
 using System.IO;
@@ -10,11 +11,26 @@ using UnitySceneManager = UnityEngine.SceneManagement.SceneManager;
 
 namespace EasyHKMP.HybridCoop.Exploration
 {
+    /// <summary>Wire tags for the two bench checks, partner tracking and Shade recovery.</summary>
     public enum WarpPacketType : byte
     {
-        SafetyQuery, SafetyResponse, ConfirmQuery, ConfirmResponse, PartnerPosition, PartnerShade, PartnerShadeCleared
+        /// <summary>Asks whether the destination player is still seated before channeling starts.</summary>
+        SafetyQuery,
+        /// <summary>Returns the initial bench check for the matching warp request.</summary>
+        SafetyResponse,
+        /// <summary>Rechecks the same bench session after channeling completes.</summary>
+        ConfirmQuery,
+        /// <summary>Reports whether the destination is still valid for the final warp.</summary>
+        ConfirmResponse,
+        /// <summary>Publishes the hero position, ground state and current bench session.</summary>
+        PartnerPosition,
+        /// <summary>Publishes the current Shade location or indicates that no Shade remains.</summary>
+        PartnerShade,
+        /// <summary>Notifies the owner that their partner defeated the proxy Shade.</summary>
+        PartnerShadeCleared
     }
 
+    /// <summary>Coordinates bench warps, partner position reports and remote Shade recovery.</summary>
     public class PartnerWarpController : MonoBehaviour
     {
         private const float ChannelDuration = 1.2f;
@@ -44,6 +60,7 @@ namespace EasyHKMP.HybridCoop.Exploration
         private ProxyShade _proxyShade;
         private string _pendingShadeClear;
 
+        /// <summary>Binds the warp channel, hero interruption hooks and scene entry handling to this session.</summary>
         public void Initialize(IHybridTransport transport, HybridPacketRouter router, HostConfigSettings config)
         {
             _transport = transport;
@@ -339,7 +356,7 @@ namespace EasyHKMP.HybridCoop.Exploration
                 _bench = null;
                 if (Time.unscaledTime < _nextSearch) return;
                 _nextSearch = Time.unscaledTime + 0.25f;
-                foreach (var candidate in FindObjectsOfType<PlayMakerFSM>())
+                foreach (var candidate in UnityCompat.FindAll<PlayMakerFSM>())
                     if (Matches(candidate)) { _bench = candidate; break; }
             }
             if (!_bench || _bench.ActiveStateName is "Get Off" or "Get Up" or "Get Right" or "Get Left" or "Regain Control")

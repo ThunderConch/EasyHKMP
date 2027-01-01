@@ -1,4 +1,5 @@
 // Part of Easy HKMP (2026-12), licensed under LGPL-2.1 like HKMP. See FORK_CHANGES.md.
+using UnityCompat = Hkmp.Util.UnityCompat;
 using System;
 using System.Collections;
 using System.Linq;
@@ -161,7 +162,7 @@ internal class HostWorldManager {
 
         // Without ground below it, the game would put the player at the origin of the scene. Use the closest safe spot then
         if (!Physics2D.Raycast(position, Vector2.down, MaxGroundDistance, TerrainMask).collider) {
-            var marker = Object.FindObjectsOfType<HazardRespawnMarker>()
+            var marker = UnityCompat.FindAll<HazardRespawnMarker>()
                 .OrderBy(m => ((Vector2) m.transform.position - position).sqrMagnitude)
                 .FirstOrDefault();
 

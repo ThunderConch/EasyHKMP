@@ -1,3 +1,4 @@
+using UnityCompat = Hkmp.Util.UnityCompat;
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -17,39 +18,67 @@ using UnitySceneManager = UnityEngine.SceneManagement.SceneManager;
 
 namespace EasyHKMP.HybridCoop.Infra
 {
+    /// <summary>Personal inventory, respawn and resume state for one player within a co-op slot.</summary>
     public sealed class PlayerIndividualSaveData
     {
+        /// <summary>Player lookup key, falling back to the local profile key when no Steam ID is available.</summary>
         public string SteamId;
+        /// <summary>Benches personally visited by this player that can serve as warp destinations.</summary>
         public List<BenchVisit> Benches = new();
+        /// <summary>Geo carried by this player when the profile was captured.</summary>
         public int Geo;
+        /// <summary>Scene used for normal respawns after death.</summary>
         public string RespawnScene;
+        /// <summary>Name of the respawn marker in the saved respawn scene.</summary>
         public string RespawnMarker;
+        /// <summary>Game respawn mode, or null to keep the value loaded from the game save.</summary>
         public int? RespawnType;
+        /// <summary>Facing direction on respawn, with null preserving the game save setting.</summary>
         public bool? RespawnFacingRight;
+        /// <summary>Charm IDs equipped by this player at capture time.</summary>
         public List<int> EquippedCharms = new List<int>();
+        /// <summary>Scene to consider for resuming play at the last saved position.</summary>
         public string LastScene;
+        /// <summary>Horizontal world coordinate of the candidate resume point.</summary>
         public float LastX;
+        /// <summary>Vertical world coordinate of the candidate resume point.</summary>
         public float LastY;
+        /// <summary>Base mask capacity before temporary health modifiers.</summary>
         public int? MaxHealthBase;
+        /// <summary>Mask shard count saved separately from completed masks.</summary>
         public int? HeartPieces;
+        /// <summary>Vessel fragment count saved separately from reserve Soul capacity.</summary>
         public int? VesselFragments;
+        /// <summary>Maximum reserve capacity in Soul units.</summary>
         public int? MPReserveMax;
+        /// <summary>Number of charm notches available for equipping charms.</summary>
         public int? CharmSlots;
+        /// <summary>Unspent Simple Keys held by this player.</summary>
         public int? SimpleKeys;
     }
 
+    /// <summary>Co-op metadata for one game slot, combining shared progress with per-player records.</summary>
     public sealed class HybridCoopSaveFile
     {
+        /// <summary>Game save slot associated with this co-op metadata.</summary>
         public int SlotId;
+        /// <summary>Acquired boolean progress flags to replay when loading the slot.</summary>
         public List<string> SharedBoolFlags = new List<string>();
+        /// <summary>Collected scene and object IDs used to prevent duplicate pickup rewards.</summary>
         public List<string> CollectedUniquePickups = new List<string>();
+        /// <summary>Recorded levels of shared progression upgrades.</summary>
         public Dictionary<string, int> SharedIntFlags = new Dictionary<string, int>();
+        /// <summary>Persistent scene activations to restore for both players.</summary>
         public List<string> SharedSceneFlags = new List<string>();
+        /// <summary>Recorded outcomes of co-op NPC votes.</summary>
         public List<string> NpcDecisions = new List<string>();
+        /// <summary>Personal profiles selected by player ID when restoring this slot.</summary>
         public List<PlayerIndividualSaveData> Players = new List<PlayerIndividualSaveData>();
+        /// <summary>Snapshot of the host configuration saved with this slot.</summary>
         public HostConfigSettings HostConfig;
     }
 
+    /// <summary>Routes co-op profile files and restores shared progress and personal state across sessions.</summary>
     public class CoopSaveManager
     {
         private const string ProfileFolderName = "HybridCoop";
@@ -74,6 +103,7 @@ namespace EasyHKMP.HybridCoop.Infra
         internal bool UsesDedicatedProfiles => _selectingDedicatedProfile || _playingDedicatedProfile;
         internal static string ProfilesDirectory => Path.Combine(Application.persistentDataPath, ProfileFolderName);
 
+        /// <summary>Binds player identity and item synchronization for subsequent profile operations.</summary>
         public CoopSaveManager(IHybridTransport transport, ItemFlagSyncManager itemSync)
         {
             _transport = transport;
@@ -81,6 +111,7 @@ namespace EasyHKMP.HybridCoop.Infra
             _adapter = transport as EasyHKMPTransportAdapter;
         }
 
+        /// <summary>Installs profile path, save, load, respawn and session event hooks.</summary>
         public void RegisterHooks()
         {
             var modSettingsPath = typeof(GameManager).GetMethod("ModdedSavePath", BindingFlags.Static | BindingFlags.NonPublic)
@@ -243,7 +274,7 @@ namespace EasyHKMP.HybridCoop.Infra
             {
                 float nearestDistance = float.PositiveInfinity;
                 Transform nearest = null;
-                foreach (var marker in UnityEngine.Object.FindObjectsOfType<HazardRespawnMarker>())
+                foreach (var marker in UnityCompat.FindAll<HazardRespawnMarker>())
                 {
                     float distance = ((Vector2)marker.transform.position - position).sqrMagnitude;
                     if (distance >= nearestDistance) continue;
@@ -502,6 +533,7 @@ namespace EasyHKMP.HybridCoop.Infra
             }
         }
 
+        /// <summary>Releases the mod settings path detour and unsubscribes profile and room hooks.</summary>
         public void Dispose()
         {
             _modSettingsPathHook?.Dispose();

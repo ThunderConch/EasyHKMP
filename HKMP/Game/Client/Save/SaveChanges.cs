@@ -1,4 +1,5 @@
 // Modified 2026-12 for Easy HKMP. See FORK_CHANGES.md.
+using UnityCompat = Hkmp.Util.UnityCompat;
 using System.Collections;
 using System.Linq;
 using Hkmp.Util;
@@ -112,7 +113,7 @@ internal class SaveChanges {
         
         // The cage and the locks of the pantheon doors only look at the player data when the room is loaded
         if (name == "bossDoorCageUnlocked") {
-            foreach (var cage in Object.FindObjectsOfType<BossDoorCage>()) {
+            foreach (var cage in UnityCompat.FindAll<BossDoorCage>()) {
                 if (cage.playerData == name && PlayerData.instance.GetBoolInternal(name)) {
                     OpenPantheonCage(cage);
                 }
@@ -122,7 +123,7 @@ internal class SaveChanges {
         }
 
         if (name.StartsWith("bossDoorStateTier")) {
-            foreach (var door in Object.FindObjectsOfType<BossSequenceDoor>()) {
+            foreach (var door in UnityCompat.FindAll<BossSequenceDoor>()) {
                 if (door.playerDataString == name) {
                     UpdatePantheonDoor(door);
                 }
@@ -140,7 +141,7 @@ internal class SaveChanges {
 
             var found = 0;
             
-            var fsms = Object.FindObjectsOfType<PlayMakerFSM>(true);
+            var fsms = UnityCompat.FindAll<PlayMakerFSM>(true);
             foreach (var fsm in fsms) {
                 if (fsm.Fsm.Name.Equals("playerdata_activation")) {
                     if (fsm.name.Equals("break_wall_left")) {
@@ -183,7 +184,7 @@ internal class SaveChanges {
 
             var found = 0;
 
-            var fsms = Object.FindObjectsOfType<PlayMakerFSM>(true);
+            var fsms = UnityCompat.FindAll<PlayMakerFSM>(true);
             foreach (var fsm in fsms) {
                 if (fsm.name.Equals("dung_defender_wall")) {
                     wall = fsm.gameObject;

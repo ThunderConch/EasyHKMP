@@ -12,16 +12,24 @@ using UnitySceneManager = UnityEngine.SceneManagement.SceneManager;
 
 namespace EasyHKMP.HybridCoop.BossInstance
 {
+    /// <summary>Wire tags for coordinating a shared boss encounter.</summary>
     public enum BossInstanceEvent : byte
     {
+        /// <summary>Offers an encounter with a destination scene and entry gate.</summary>
         SummonRequest,
+        /// <summary>Agrees to join the offered encounter.</summary>
         SummonAccept,
+        /// <summary>Refuses an incoming offer before entry.</summary>
         SummonDecline,
+        /// <summary>Signals that the sender is ready in the destination scene.</summary>
         SceneReadyAck,
+        /// <summary>Allows the guest to resume the encounter after the host receives readiness.</summary>
         StartBossAI,
+        /// <summary>Abandons the identified summon, including an interrupted transition.</summary>
         Cancel
     }
 
+    /// <summary>Coordinates invitations, arena entry and the readiness pause shared by both players.</summary>
     public class BossSummonManager : MonoBehaviour
     {
         private const float SummonTimeoutSeconds = 15f;
@@ -113,6 +121,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
             }
         }
 
+        /// <summary>Connects the summon handler to the session, prompt and downed-state controller.</summary>
         public void Initialize(IHybridTransport transport, HybridPacketRouter router,
             BossSummonUI ui, DownedController downed)
         {
@@ -281,6 +290,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
             IsBossDestination(scene) && !string.IsNullOrEmpty(gate) && gate.Length <= 80 &&
             Application.CanStreamedLevelBeLoaded(scene);
 
+        /// <summary>Offers the destination to the partner when connected and able to transition.</summary>
         public void SendBossSummonRequest(string bossSceneName, string entryGateName, bool startedInRoom = false)
         {
             if (!_transport.IsConnected || _summon != null || !CanTransition() ||
@@ -318,6 +328,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
             }
         }
 
+        /// <summary>Clears local summon state, hides its prompt and releases any readiness pause.</summary>
         public void CancelPendingRequest(string reason)
         {
             if (_summon == null && !_previousTimeScale.HasValue)

@@ -11,15 +11,22 @@ using UnitySceneManager = UnityEngine.SceneManagement.SceneManager;
 
 namespace EasyHKMP.HybridCoop.Infra
 {
+    /// <summary>Identifies the message exchanged for a shared NPC story choice.</summary>
     public enum NpcVoteEvent : byte
     {
+        /// <summary>Requests the partner's consent to a particular branch.</summary>
         Propose,
+        /// <summary>Grants permission for the proposer to proceed with the requested choice.</summary>
         Accept,
+        /// <summary>Refuses the proposed choice before it takes effect.</summary>
         Decline,
+        /// <summary>Withdraws a pending vote or the permission previously granted for it.</summary>
         Cancel,
+        /// <summary>Reports that the proposer has set the approved story flag.</summary>
         Commit
     }
 
+    /// <summary>Gates irreversible story choices on partner consent and synchronizes committed flags.</summary>
     public class NpcVoteManager : MonoBehaviour
     {
         private const float VoteTimeoutSeconds = 30f;
@@ -59,6 +66,7 @@ namespace EasyHKMP.HybridCoop.Infra
 
         internal IReadOnlyCollection<string> Decisions => _decisions;
 
+        /// <summary>Registers the vote receiver and hooks story events, flag writes and scene changes.</summary>
         public void Initialize(IHybridTransport transport, HybridPacketRouter router,
             NpcVoteToastUI ui, HostConfigSettings config)
         {
@@ -138,6 +146,7 @@ namespace EasyHKMP.HybridCoop.Infra
             return value;
         }
 
+        /// <summary>Commits immediately offline, otherwise requests consent or cancels a conflicting choice.</summary>
         public void RequestBranchAgreement(string branchId, string displayText, Action onCommit, Action onCancel)
         {
             if (!_transport.IsConnected)
@@ -164,6 +173,7 @@ namespace EasyHKMP.HybridCoop.Infra
             Send(NpcVoteEvent.Propose, _outgoing);
         }
 
+        /// <summary>Dismisses both sides' pending choices and clears outstanding permissions locally.</summary>
         public void CancelPendingVote(string reason)
         {
             ClearOutgoing(false);

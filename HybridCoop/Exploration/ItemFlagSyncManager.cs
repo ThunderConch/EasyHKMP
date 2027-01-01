@@ -1,3 +1,4 @@
+using UnityCompat = Hkmp.Util.UnityCompat;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -13,13 +14,32 @@ using UnitySceneManager = UnityEngine.SceneManagement.SceneManager;
 
 namespace EasyHKMP.HybridCoop.Exploration
 {
+    /// <summary>Wire tags that determine how to interpret each shared progress key and integer value.</summary>
     public enum SyncPayloadKind : byte
     {
-        PlayerBool, PlayerInt, ScenePersistentBool, UniquePickupId,
-        ShopPurchaseRequest, ShopPurchaseConfirm, ShopPurchaseReject, ShopPurchaseCommit, ShopPurchaseAbort,
+        /// <summary>Replicates an acquired player flag.</summary>
+        PlayerBool,
+        /// <summary>Replicates the reached level of an integer upgrade.</summary>
+        PlayerInt,
+        /// <summary>Identifies an activated persistent object by scene and object ID.</summary>
+        ScenePersistentBool,
+        /// <summary>Associates a one-time scene pickup with its counted reward type.</summary>
+        UniquePickupId,
+        /// <summary>Requests a host reservation for a shared stock item.</summary>
+        ShopPurchaseRequest,
+        /// <summary>Confirms the reservation for a specific checkout request.</summary>
+        ShopPurchaseConfirm,
+        /// <summary>Denies checkout for the specified reservation request.</summary>
+        ShopPurchaseReject,
+        /// <summary>Reports a successful local checkout to the host.</summary>
+        ShopPurchaseCommit,
+        /// <summary>Releases the matching reservation after a cancelled checkout.</summary>
+        ShopPurchaseAbort,
+        /// <summary>Announces that the shared stock item has been sold.</summary>
         ShopPurchaseCompleted
     }
 
+    /// <summary>Replicates shared player and scene progress while keeping one-time pickup grants idempotent.</summary>
     public class ItemFlagSyncManager
     {
         private const int MaxKeyLength = 380;
@@ -49,14 +69,19 @@ namespace EasyHKMP.HybridCoop.Exploration
         private readonly SaveChanges _saveChanges = new();
         private float _nextBatch;
 
+        /// <summary>Scene and object IDs of counted pickups that must not grant another reward.</summary>
         public readonly HashSet<string> CollectedUniquePickups = new(StringComparer.Ordinal);
+        /// <summary>Player flags recorded as acquired for later progress snapshots.</summary>
         public readonly HashSet<string> SharedBoolFlags = new(StringComparer.Ordinal);
+        /// <summary>Activated persistent scene objects, keyed by scene name and object ID.</summary>
         public readonly HashSet<string> SharedSceneFlags = new(StringComparer.Ordinal);
+        /// <summary>Highest recorded level for each shared integer upgrade.</summary>
         public readonly Dictionary<string, int> SharedIntFlags = new(StringComparer.Ordinal);
 
         internal event Action<SyncPayloadKind, string, ushort, int> OnShopPurchasePacket;
         internal Func<string, bool> IsLocalShopPurchase;
 
+        /// <summary>Registers the item channel and starts observing local progress and disconnect events.</summary>
         public ItemFlagSyncManager(IHybridTransport transport, HybridPacketRouter router)
         {
             _transport = transport;
@@ -154,6 +179,7 @@ namespace EasyHKMP.HybridCoop.Exploration
                 SendFlag(SyncPayloadKind.ScenePersistentBool, encoded, 1);
         }
 
+        /// <summary>Checks whether a player boolean belongs to the set of shared progress flags.</summary>
         public static bool IsSyncedBoolKey(string name)
         {
             if (string.IsNullOrEmpty(name))
@@ -217,6 +243,7 @@ namespace EasyHKMP.HybridCoop.Exploration
             && SharedItemTable.CanHold(key.Id, CountedPickups[reward], 1)
             && SaveDataMapping.Instance.PersistentBoolIndices.TryGetValue(key, out _);
 
+        /// <summary>Sends one reliable item message, skipping empty keys and keys longer than 380 characters.</summary>
         public void SendFlag(SyncPayloadKind kind, string key, int intValue)
         {
             if (string.IsNullOrEmpty(key) || key.Length > MaxKeyLength)
@@ -301,6 +328,7 @@ namespace EasyHKMP.HybridCoop.Exploration
             _pendingChanges.Enqueue((kind, key, value));
         }
 
+        /// <summary>Applies queued progress in receive order when the game can safely accept changes.</summary>
         public void FlushPendingProgress()
         {
             if (_pendingChanges.Count == 0 || !CanApplyProgress)
@@ -312,6 +340,7 @@ namespace EasyHKMP.HybridCoop.Exploration
             }
         }
 
+        /// <summary>Replays saved progress into the current profile without echoing the changes to the partner.</summary>
         public void RestoreProgress(IEnumerable<string> flags, IEnumerable<string> pickups,
             IDictionary<string, int> ints = null, IEnumerable<string> scenes = null)
         {
@@ -348,6 +377,7 @@ namespace EasyHKMP.HybridCoop.Exploration
             });
         }
 
+        /// <summary>Rebuilds the outgoing batch queue from the current flags, upgrades and known pickup rewards.</summary>
         public void ResendProgress()
         {
             _snapshotToSend.Clear();
@@ -376,6 +406,7 @@ namespace EasyHKMP.HybridCoop.Exploration
             }
         }
 
+        /// <summary>Clears tracked progress and both incoming and outgoing queues for the current slot.</summary>
         public void ResetProgress()
         {
             SharedBoolFlags.Clear();
@@ -485,7 +516,7 @@ namespace EasyHKMP.HybridCoop.Exploration
                 return;
 
             var activePickup = FsmExecutionStack.ExecutingFsm?.FsmComponent;
-            foreach (var item in UnityEngine.Object.FindObjectsOfType<PersistentBoolItem>())
+            foreach (var item in UnityCompat.FindAll<PersistentBoolItem>())
             {
                 if (!PersistentItemKey.Of(item).GetCurrent().Equals(key))
                     continue;
@@ -545,6 +576,7 @@ namespace EasyHKMP.HybridCoop.Exploration
             }
         }
 
+        /// <summary>Stops observing player data, scene changes, Geo deductions and partner disconnects.</summary>
         public void Dispose()
         {
             ModHooks.SetPlayerBoolHook -= OnSetPlayerBool;

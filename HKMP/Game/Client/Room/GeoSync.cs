@@ -1,4 +1,5 @@
 // Part of Easy HKMP (2026-12), licensed under LGPL-2.1 like HKMP. See FORK_CHANGES.md.
+using UnityCompat = Hkmp.Util.UnityCompat;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -307,7 +308,7 @@ internal class GeoSync {
     private static Piece ToPiece(GeoControl geo) => new() {
         Size = geo.type,
         Position = geo.transform.position,
-        Velocity = geo.GetComponent<Rigidbody2D>().velocity
+        Velocity = UnityCompat.Velocity(geo.GetComponent<Rigidbody2D>())
     };
 
     private static Vector2 GetCenter(List<Piece> pieces) => new(
@@ -373,7 +374,7 @@ internal class GeoSync {
         _isCreating = true;
         try {
             var gameObject = prefab.Spawn(piece.Position);
-            gameObject.GetComponent<Rigidbody2D>().velocity = piece.Velocity;
+            UnityCompat.SetVelocity(gameObject.GetComponent<Rigidbody2D>(), piece.Velocity);
 
             return gameObject.GetComponent<GeoControl>();
         } finally {
@@ -396,7 +397,7 @@ internal class GeoSync {
 
         foreach (var id in _moving.Keys.ToList()) {
             var geo = _pieces[id];
-            if (geo.GetComponent<Rigidbody2D>().velocity.magnitude > 0.1f || (bool) AttractedField.GetValue(geo)) {
+            if (UnityCompat.Velocity(geo.GetComponent<Rigidbody2D>()).magnitude > 0.1f || (bool) AttractedField.GetValue(geo)) {
                 _moving[id] = -1;
             } else if (_moving[id] < 0) {
                 _moving[id] = Time.time;
@@ -574,7 +575,7 @@ internal class GeoSync {
             var position = new Vector3(values[i + 1], values[i + 2], geo.transform.position.z);
             if (Vector3.Distance(position, geo.transform.position) > 0.1f) {
                 geo.transform.position = position;
-                geo.GetComponent<Rigidbody2D>().velocity = Vector2.zero;
+                UnityCompat.SetVelocity(geo.GetComponent<Rigidbody2D>(), Vector2.zero);
             }
         }
     }
