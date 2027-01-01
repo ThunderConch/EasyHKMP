@@ -12,8 +12,6 @@ namespace EasyHKMP.HybridCoop.Revive
     {
         private const int TerrainMask = 1 << 8;
         private const int MaxDownMultiplier = 6;
-        private const int SoulPerAcceptedHit = 4;
-        private const int SoulCap = 20;
         private const float DownedSpeed = 0.2f;
         private const float ReviveProtection = 2f;
         private const string AwakeningScene = "Tutorial_01";
@@ -56,6 +54,7 @@ namespace EasyHKMP.HybridCoop.Revive
         private int _fieldDownCount;
         private EncounterType _downedEncounter;
         private int _soulGranted;
+        private readonly RescueCredit _rescueCredit = new();
         private float _protectedUntil;
         private float _remoteProtectedUntil;
         private float _nextSafetySample;
@@ -222,7 +221,31 @@ namespace EasyHKMP.HybridCoop.Revive
             orig(self, other);
         }
 
+        // P2-5: A boss roar takes control away like a cutscene does, but the fight goes on. The roar lock lets go as soon
+        // as the hit lands (HERO DAMAGED), which is before Die runs, so the hold must be noted before the hit is processed.
+        private bool _hitDuringRoarLock;
+
+        private static bool IsHeldByRoar(HeroController hero)
+        {
+            if (!hero.controlReqlinquished) return false;
+            foreach (var fsm in hero.GetComponents<PlayMakerFSM>())
+            {
+                if (fsm.FsmName != "Roar Lock") continue;
+                return fsm.ActiveStateName is "Lock Start" or "Flip" or "Set Push Direction" or "Check On Ground"
+                    or "Lock Grounded" or "Lock Air";
+            }
+            return false;
+        }
+
         private void OnHeroTakeDamage(On.HeroController.orig_TakeDamage orig, HeroController self,
+            GameObject source, GlobalEnums.CollisionSide side, int amount, int hazardType)
+        {
+            _hitDuringRoarLock = !IsProtected && IsHeldByRoar(self);
+            try { ApplyHeroDamage(orig, self, source, side, amount, hazardType); }
+            finally { _hitDuringRoarLock = false; }
+        }
+
+        private void ApplyHeroDamage(On.HeroController.orig_TakeDamage orig, HeroController self,
             GameObject source, GlobalEnums.CollisionSide side, int amount, int hazardType)
         {
             if (!IsProtected)
@@ -253,7 +276,8 @@ namespace EasyHKMP.HybridCoop.Revive
         {
             if (_allowVanillaDeath) return orig(self);
             if (IsProtected) return EmptyCoroutine();
-            if (self.controlReqlinquished || GameManager.UnsafeInstance?.IsInSceneTransition == true) return orig(self);
+            if ((self.controlReqlinquished && !_hitDuringRoarLock) ||
+                GameManager.UnsafeInstance?.IsInSceneTransition == true) return orig(self);
             if (_encounterEnded || !HasPartnerInScene()) return orig(self);
 
             EncounterType encounter = BossArenaDetector.DetectCurrentEncounter();
@@ -278,6 +302,7 @@ namespace EasyHKMP.HybridCoop.Revive
 
             IsDowned = true;
             _episode++;
+            _rescueCredit.Reset();
             _downedScene = UnitySceneManager.GetActiveScene().name;
             _downedEncounter = encounter;
             if (encounter == EncounterType.NormalBoss && BossArenaDetector.IsOrdinaryBossScene(_downedScene))
@@ -294,6 +319,12 @@ namespace EasyHKMP.HybridCoop.Revive
             RemainingHits = MaxHitsForCurrentDown = encounter == EncounterType.Field
                 ? HpForDown(masks, 1)
                 : HpForDown(masks, DownCount);
+            if (_hitDuringRoarLock)
+            {
+                // The interrupted roar lock no longer gives control back by itself.
+                self.RegainControl();
+                self.StartAnimationControl();
+            }
             self.CancelSuperDash();
             if (!self.cState.onGround) RecoverFromHazard(self);
             _downedAcked = false;
@@ -432,6 +463,12 @@ namespace EasyHKMP.HybridCoop.Revive
                         return;
                     }
 
+                    // A retransmission must still release the sender's pending hit, without double damage.
+                    if (!_rescueCredit.Record(packet.HitSeq))
+                    {
+                        SendLocalState(ReviveEventType.DownedProgress, packet.HitSeq);
+                        return;
+                    }
                     int damage = IsAwakening ? 1 : Math.Max(1, (int)packet.RemainingHits);
                     int next = Math.Max(0, RemainingHits - damage);
                     HybridCoopManager.Instance?.ReviveUI?.Rattle(false, next == 0);
@@ -468,7 +505,8 @@ namespace EasyHKMP.HybridCoop.Revive
                     if (damageDealt > 0 && !IsDowned && HeroController.instance)
                     {
                         HybridCoopManager.Instance?.ReviveUI?.Rattle(true, packet.EventType == ReviveEventType.Revived);
-                        int grant = Math.Min(SoulPerAcceptedHit, SoulCap - _soulGranted);
+                        // A newer progress or final reply may overtake earlier rewards.
+                        int grant = RescueCredit.UnpaidSoul(packet.AcceptedHits, _soulGranted);
                         if (grant > 0)
                         {
                             _soulGranted += grant;
@@ -521,7 +559,8 @@ namespace EasyHKMP.HybridCoop.Revive
                 Scene = _downedScene,
                 DownCount = (byte)DownCount,
                 RemainingHits = (ushort)Math.Min(Math.Max(0, RemainingHits), ushort.MaxValue),
-                HitSeq = hitSeq
+                HitSeq = hitSeq,
+                AcceptedHits = _rescueCredit.AcceptedHits
             });
         }
 
@@ -941,6 +980,7 @@ namespace EasyHKMP.HybridCoop.Revive
             IsAwakening = true;
             IsDowned = true;
             _episode++;
+            _rescueCredit.Reset();
             _downedScene = AwakeningScene;
             DownCount = 0;
             RemainingHits = MaxHitsForCurrentDown = 1;

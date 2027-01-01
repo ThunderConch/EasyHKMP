@@ -63,7 +63,7 @@ namespace EasyHKMP.HybridCoop.Infra
             }
 
             var manager = Core.HybridCoopManager.Instance;
-            if (manager?.BossSummonUI?.IsVisible == true)
+            if (Core.CoopInput.IsVoteInputBlocked)
             {
                 _gamepadAcceptHold.Block();
                 return;
@@ -98,7 +98,7 @@ namespace EasyHKMP.HybridCoop.Infra
         {
             if (!_visible)
             {
-                if (!string.IsNullOrEmpty(_outcomeText) && Time.unscaledTime < _outcomeUntil)
+                if (!Core.CoopInput.IsSummonPromptActive && !string.IsNullOrEmpty(_outcomeText) && Time.unscaledTime < _outcomeUntil)
                 {
                     float age = 2.4f - (_outcomeUntil - Time.unscaledTime);
                     Hkmp.Ui.CoopHud.Whisper(_outcomeText, age);
@@ -114,7 +114,7 @@ namespace EasyHKMP.HybridCoop.Infra
             var cfg = Core.HybridCoopManager.Instance?.Config;
             KeyCode acc = cfg?.AcceptKey ?? KeyCode.Y;
             KeyCode dec = cfg?.DeclineKey ?? KeyCode.N;
-            if (Core.HybridCoopManager.Instance?.BossSummonUI?.IsVisible != true)
+            if (!Core.CoopInput.IsVoteInputBlocked)
             {
                 if (_gamepadAcceptHold.Seconds > 0.02f)
                 {

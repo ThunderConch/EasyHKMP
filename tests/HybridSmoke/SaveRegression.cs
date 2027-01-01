@@ -26,7 +26,9 @@ internal static class SaveRegression {
                 if (ok) throw new InvalidOperationException("Locked metadata cannot be saved.");
                 failures++;
             }
-            string Read() => File.ReadAllText(path);
+            string Read() => CoopSlotMetadataStore.ReadOptionalText(path);
+            check(CoopSlotMetadataStore.ReadOptionalText(path + ".absent") == null,
+                "N17: an absent metadata file is different from a locked file");
             using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None)) {
                 check(!CoopSlotMetadataStore.TryCaptureForSave(Read, Complete, _ => errors++, out string rejected)
                         && rejected == null && failures == 1 && errors == 1,
@@ -64,6 +66,34 @@ internal static class SaveRegression {
                     && history.Contains(entry.Key),
                 "N19: retain shared history without a local regrant for " + entry.Key);
         }
+        var recovered = new HashSet<string>();
+        var dat = new HashSet<string> {
+            "hasDash", "hasDoubleJump", "gotCharm_2", "gaveSlykey", "gaveFragileHeart", "gotCharm_40",
+            "gotQueenFragment", "gotKingFragment", "gotCharm_36", "equippedCharm_2", "simpleKeys", "geo"
+        };
+        var known = dat.Concat(new[] { "hasSlykey", "gotCharm_23", "hasWalljump" });
+        CoopProgressPolicy.MergeDedicatedAcquisitions(recovered, shared, known, given, dat.Contains, 4, true, 3);
+        check(recovered.SetEquals(new[] { "hasDash", "hasDoubleJump", "gotCharm_2", "hasSlykey",
+              "gotCharm_23", "gotQueenFragment", "gotKingFragment" }) && shared["royalCharmState"] == 4,
+            "N20: a newer DAT recovers permanent abilities, donated items and fragments only");
+        CoopProgressPolicy.MergeDedicatedAcquisitions(recovered, shared, known, given, dat.Contains, 0, true, 5);
+        check(recovered.Contains("gotCharm_40") && shared["royalCharmState"] == 4,
+            "N20: preserve Carefree Melody after banishment and never downgrade Void Heart");
+
+        var book = new ShopReservationBook();
+        const string item = "slyNotch1";
+        check(book.TryReserve(item, 0, 1, 0f, out _) && book.TryReserve(item, 0, 1, 1f, out _),
+            "N21: player zero may repeat the same reservation");
+        check(!book.TryReserve(item, 1, 1, 7.99f, out var early) && early.Request == 0 &&
+              !book.TryReserve(item, 1, 1, 8.1f, out var query) && query.Owner == 0 && query.Request == 1,
+            "N21: expired guest confirmation triggers a query, never a second charge");
+        check(!book.Release(item, 1, 1) && !book.Release(item, 0, 2) && book.Release(item, 0, 1) &&
+              !book.Release(item, 0, 1), "N21: late decision resolves only the original reservation once");
+        check(book.TryReserve(item, 1, 2, 9f, out _) && !book.Release(item, 0, 1),
+            "N21: prior cancellation cannot release a retry");
+        book.Clear();
+        check(book.TryReserve(item, 0, 3, 10f, out _), "N21: disconnect releases pending reservations");
+
         var partner = new HashSet<string>();
         check(history.All(key => CoopProgressPolicy.RecordAcquisition(partner, key, given, _ => false))
                 && partner.SetEquals(history), "N19: a partner who did not give items away still receives all four");

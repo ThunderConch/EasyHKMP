@@ -63,6 +63,16 @@ public static class CoopBenchMergePolicy {
 }
 
 public static class CoopSlotMetadataStore {
+    // Retry one transient I/O error without sleeping on the Unity thread. A missing
+    // profile directory, a persistent lock and denied access must still stop saving.
+    public static string ReadOptionalText(string path) {
+        for (int attempt = 0; ; attempt++) {
+            try { return File.ReadAllText(path); }
+            catch (FileNotFoundException) { return null; }
+            catch (IOException) when (attempt == 0) { }
+        }
+    }
+
     // An orphan left by an older build is not proof that the player meant to delete it.
     // Keep the displaced file available for recovery, outside the active slot name.
     public static bool TryPrepareFreshProfile(string metaPath) =>
@@ -143,11 +153,65 @@ public static class CoopProgressPolicy {
         }
     }
 
+    // Rebuild only durable acquisitions from a dedicated DAT. Inventory counters
+    // cannot identify unique pickups and must not be replayed as rewards.
+    internal static void MergeDedicatedAcquisitions(ISet<string> shared, IDictionary<string, int> levels,
+        IEnumerable<string> oneTime, IDictionary<string, string> givenAway, Func<string, bool> readBool,
+        int royalCharmState, bool banished, int grimmLevel) {
+        foreach (string flag in oneTime) {
+            if (flag == "gotCharm_40" && GrimmBanishPolicy.ShouldSkipCharm40Grant(banished, grimmLevel)) {
+                shared.Remove(flag);
+                continue;
+            }
+            // Charm 36 follows the two fragments and void-heart state, never a direct grant.
+            if (flag == "gotCharm_36") continue;
+            if (flag.StartsWith("gotCharm_", StringComparison.Ordinal) ||
+                flag is "gotQueenFragment" or "gotKingFragment" or "hasDash" or "hasWalljump" or
+                    "hasSuperDash" or "hasShadowDash" or "hasAcidArmour" or "hasDoubleJump" or
+                    "hasDreamNail" or "hasDreamGate" or "dreamNailUpgraded" or "hasCyclone" or
+                    "hasDashSlash" or "hasUpwardSlash" or "hasLantern" or "hasTramPass" or "hasKingsBrand" ||
+                givenAway.ContainsKey(flag)) {
+                if (readBool(flag) || (givenAway.TryGetValue(flag, out string donated) && readBool(donated)))
+                    shared.Add(flag);
+            }
+        }
+        if (royalCharmState == 4) levels["royalCharmState"] = 4;
+    }
+
     public static bool RecordAcquisition(ISet<string> shared, string flag,
         IDictionary<string, string> givenAway, Func<string, bool> readPlayerBool) {
         shared.Add(flag);
         return !GivenAwayItemPolicy.ShouldSkipRegrant(flag, givenAway, readPlayerBool);
     }
+}
+
+// A reservation can still represent a paid purchase after the guest's response
+// deadline. Ask the same buyer again instead of transferring the slot on timeout.
+internal sealed class ShopReservationBook {
+    private const float RetrySeconds = 8f;
+    private readonly Dictionary<string, (ushort Owner, int Request, float RetryAt)> _held =
+        new(StringComparer.Ordinal);
+
+    public bool TryReserve(string key, ushort owner, int request, float now,
+        out (ushort Owner, int Request) query) {
+        query = default;
+        if (!_held.TryGetValue(key, out var existing)) {
+            _held.Add(key, (owner, request, now + RetrySeconds));
+            return true;
+        }
+        if (existing.Owner == owner && existing.Request == request) return true;
+        if (now >= existing.RetryAt) {
+            query = (existing.Owner, existing.Request);
+            _held[key] = (existing.Owner, existing.Request, now + RetrySeconds);
+        }
+        return false;
+    }
+
+    public bool Release(string key, ushort owner, int request) =>
+        _held.TryGetValue(key, out var existing) && existing.Owner == owner &&
+        existing.Request == request && _held.Remove(key);
+
+    public void Clear() => _held.Clear();
 }
 
 public sealed class RescueHitTracker {

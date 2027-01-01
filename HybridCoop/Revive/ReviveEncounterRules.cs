@@ -12,6 +12,19 @@ namespace EasyHKMP.HybridCoop.Core
         Colosseum = 4
     }
 
+    // The downed player counts accepted hits. Replies expose the running total so the
+    // rescuer can credit multiple hits even if the final reply is the first to arrive.
+    internal sealed class RescueCredit
+    {
+        private readonly HashSet<uint> _accepted = new();
+        internal byte AcceptedHits => (byte)Math.Min(_accepted.Count, byte.MaxValue);
+        internal void Reset() => _accepted.Clear();
+        internal bool Record(uint sequence) => _accepted.Add(sequence);
+
+        internal static int UnpaidSoul(byte acceptedHits, int granted) =>
+            Math.Max(0, Math.Min(20, 4 * acceptedHits) - granted);
+    }
+
     internal static class ReviveEncounterRules
     {
         private static readonly HashSet<string> NonCombatGodhomeScenes = new(StringComparer.OrdinalIgnoreCase)
@@ -29,6 +42,13 @@ namespace EasyHKMP.HybridCoop.Core
         // The Hall of Gods and Pantheons load the same arenas. Only a running sequence shares down counts.
         internal static EncounterType? GodhomeEncounter(string sceneName, bool inSequence) =>
             IsGodhomeBossRoom(sceneName) ? (inSequence ? EncounterType.Pantheon : EncounterType.DreamBoss) : null;
+
+        internal static bool MatchesProxy(string scene, uint episode, string activeScene, uint activeEpisode) =>
+            episode != 0 && episode == activeEpisode && !string.IsNullOrEmpty(scene) && scene == activeScene;
+
+        internal static bool CanProxyAttack(bool active, int hp, string scene, uint episode,
+            string activeScene, uint activeEpisode) =>
+            active && hp > 0 && MatchesProxy(scene, episode, activeScene, activeEpisode);
 
         internal static bool CanHitShell(bool shellActive, bool hasPartnerShade, bool partnerDowned, bool localDowned) =>
             shellActive && !hasPartnerShade && partnerDowned && !localDowned;

@@ -530,6 +530,10 @@ Gameplay.Run(Check);
 
 SaveRegression.Run(Check);
 ShadeRegression.Run(Check);
+PromptRegression.Run(Check);
+ShadeRecoveryRegression.Run(Check);
+SummonRegression.Run(Check);
+UpdateChannelRegression.Run(Check);
 static void Check(bool condition, string name) {
     if (!condition) throw new Exception(name);
     Console.WriteLine("PASS: " + name);

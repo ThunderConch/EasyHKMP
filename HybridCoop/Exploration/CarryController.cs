@@ -163,7 +163,7 @@ internal sealed class CarryController : MonoBehaviour {
         !hero.cState.dead && !_coop.Downed.IsDowned;
 
     private bool CanMount(HeroController hero) {
-        if (CoopInput.IsExclusivePromptActive) return false;
+        if (CoopInput.IsCarryBlocked) return false;
         var partner = Partner;
         return hero.cState.onGround && !hero.controlReqlinquished && !hero.cState.hazardDeath &&
             !hero.cState.hazardRespawning && PlayerData.instance?.atBench == false &&
@@ -473,7 +473,7 @@ internal sealed class CarryController : MonoBehaviour {
     }
 
     private void OnGUI() {
-        if (_destination != null || CoopInput.IsExclusivePromptActive || !CanPlay(GameManager.instance, HeroController.SilentInstance)) return;
+        if (_destination != null || CoopInput.IsCarryBlocked || !CanPlay(GameManager.instance, HeroController.SilentInstance)) return;
         if (_state == State.Offered && !_learnedCarry) {
             Hkmp.Ui.CoopHud.DelayedWhisper(
                 CoopText.Pick("G / ↑+Map · Join", "G / ↑+지도 · 동행"),

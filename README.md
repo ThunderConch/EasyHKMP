@@ -14,6 +14,8 @@
 
 ---
 
+> **그림자 보존판** `hybrid20` / `shade-12`는 결투를 포함하지 않습니다. 두 사람 모두 같은 보존판 빌드를 사용하세요. 게임 안에서 업데이트할 때에는 보존판에 맞는 `EasyHKMP-shade.zip`이 있는 최신 릴리스만 안내합니다. 통합판 `EasyHKMP.zip`을 설치하면 기존 보존판 사용자와 접속할 수 없습니다.
+
 ## 주요 기능 (Highlights)
 
 | 기능 | 설명 |
@@ -35,7 +37,7 @@
 
 - **Windows**: `EasyHKMP-Installer.exe` 다운로드 후 더블클릭 실행 *(Windows 10/11 기본 내장 .NET 4.7.2 사용)*
   - 서명되지 않은 커뮤니티 모드이므로 Windows SmartScreen 파란 경고창이 뜨면 **`추가 정보(More info)` → `실행(Run anyway)`** 을 클릭하세요.
-- **macOS**: `EasyHKMP-Installer.command` 다운로드 후 **우클릭 → 열기(Open)** *(Gatekeeper 경고가 뜨면 `시스템 설정 > 개인정보 보호 및 보안`에서 열기 허용. 일부 최신 macOS 정책에서 `.command` 우클릭 실행이 막히면 터미널에서 `bash EasyHKMP-Installer.command`로 실행하거나 `EasyHKMP.zip`을 이용하세요)*
+- **macOS**: `EasyHKMP-Installer.command` 다운로드 후 **우클릭 → 열기(Open)** *(Gatekeeper 경고가 뜨면 `시스템 설정 > 개인정보 보호 및 보안`에서 열기 허용. 일부 최신 macOS 정책에서 `.command` 우클릭 실행이 막히면 터미널에서 `bash EasyHKMP-Installer.command`로 실행하거나 보존판 배포 파일 `EasyHKMP-shade.zip`을 이용하세요)*
 - **Linux / Steam Deck**: `EasyHKMP-Installer.sh` 다운로드 후 터미널에서 `chmod +x EasyHKMP-Installer.sh && ./EasyHKMP-Installer.sh` *(또는 파일 관리자에서 실행 권한 부여 후 더블클릭)*
 
 ### 1-Click 제거 / 순정 복원 (Uninstall & Vanilla Restore)

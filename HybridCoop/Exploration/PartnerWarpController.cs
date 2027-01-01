@@ -140,7 +140,7 @@ namespace EasyHKMP.HybridCoop.Exploration
             {
                 if (_proxyShade)
                 {
-                    Destroy(_proxyShade.gameObject);
+                    _proxyShade.Retire();
                     _proxyShade = null;
                 }
                 return;
@@ -148,7 +148,7 @@ namespace EasyHKMP.HybridCoop.Exploration
 
             if (_proxyShade && (_proxyShade.ShadeScene != currentScene || _proxyShade.ShadeId != map.PartnerShadeId))
             {
-                Destroy(_proxyShade.gameObject);
+                _proxyShade.Retire();
                 _proxyShade = null;
             }
 
@@ -160,8 +160,12 @@ namespace EasyHKMP.HybridCoop.Exploration
 
         private void OnPartnerShadeDefeated(string scene, uint shadeId)
         {
+            // A replacement can already be on the map before this frame's proxy sync.
+            var map = HybridCoopManager.Instance?.MapPins;
+            if (map == null || !ReviveEncounterRules.MatchesProxy(scene, shadeId,
+                map.PartnerShadeScene, map.PartnerShadeId)) return;
             _proxyShade = null;
-            HybridCoopManager.Instance?.MapPins?.ClearPartnerShade();
+            map.ClearPartnerShade();
             if (_transport.IsConnected && !string.IsNullOrEmpty(scene))
             {
                 Send(WarpPacketType.PartnerShadeCleared, writer =>
@@ -174,7 +178,10 @@ namespace EasyHKMP.HybridCoop.Exploration
 
         private void RecoverLocalShade(string clearedScene, uint clearedShadeId)
         {
-            if (string.IsNullOrEmpty(clearedScene)) return;
+            // Validate the last published episode BEFORE writing the deferred slot.
+            // A delayed clear must never evict a newer one during a scene transition.
+            if (!ReviveEncounterRules.MatchesProxy(clearedScene, clearedShadeId,
+                _shadeTracker.ActiveScene, _shadeTracker.CurrentShadeId)) return;
             var game = GameManager.UnsafeInstance;
             var data = PlayerData.instance;
             var hero = HeroController.SilentInstance;
@@ -716,7 +723,7 @@ namespace EasyHKMP.HybridCoop.Exploration
                 Cancel(null);
             if (_proxyShade)
             {
-                Destroy(_proxyShade.gameObject);
+                _proxyShade.Retire();
                 _proxyShade = null;
             }
             _pendingShadeClear = null;

@@ -32,9 +32,6 @@ internal static class Updater {
     private const string LatestReleaseUrl =
         "https://api.github.com/repos/ThunderConch/EasyHKMP/releases/latest";
 
-    private const string DownloadUrlStart = "https://github.com/ThunderConch/EasyHKMP/releases/download/";
-    private const string AssetName = "EasyHKMP.zip";
-
     /// <summary>
     /// The folder in the zip file with the files of the mod for this version of the game.
     /// </summary>
@@ -105,24 +102,23 @@ internal static class Updater {
 
         try {
             var release = JObject.Parse(request.downloadHandler.text);
-            var version = ((string) release["tag_name"])?.TrimStart('v');
-            var asset = release["assets"]?.FirstOrDefault(entry => (string) entry["name"] == AssetName);
-            var url = (string) asset?["browser_download_url"];
-            var digest = (string) asset?["digest"];
+            var tag = (string) release["tag_name"];
+            var version = tag?.TrimStart('v');
 
             if (!IsNewer(version, Version.String)) {
                 Logger.Info("This is the newest version");
                 yield break;
             }
 
-            if (url == null || !url.StartsWith(DownloadUrlStart, StringComparison.Ordinal) ||
-                digest == null || !Regex.IsMatch(digest, "^sha256:[0-9a-f]{64}$")) {
-                Logger.Warn($"Version {version} is available, but it cannot be installed from here");
+            var asset = release["assets"]?.FirstOrDefault(entry => ShadeUpdateChannel.Matches(
+                tag, (string) entry["name"], (string) entry["browser_download_url"], (string) entry["digest"]));
+            if (asset == null) {
+                Logger.Info($"Skipped release {version}: no matching {ShadeUpdateChannel.AssetName} for Shade.");
                 yield break;
             }
 
-            _downloadUrl = url;
-            _downloadHash = digest.Substring("sha256:".Length);
+            _downloadUrl = (string) asset["browser_download_url"];
+            _downloadHash = ((string) asset["digest"]).Substring("sha256:".Length);
             AvailableVersion = version;
             Logger.Info($"Version {version} is available");
         } catch (Exception e) {

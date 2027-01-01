@@ -75,6 +75,7 @@ API_STAGE="$ROOT/api-stage"
 mkdir -p "$API_STAGE"
 make_fake_dll "$API_STAGE/Assembly-CSharp.dll" "API-MODDED-V78" 1 "1.5.12620"
 make_valid_clr_dll "$API_STAGE/Mono.Cecil.dll" "API-CECIL"
+make_valid_clr_dll "$API_STAGE/TeamCherry.Localization.dll" "API-LOCALIZATION MonoMod"
 printf '<doc>api</doc>' > "$API_STAGE/ExtraApi.xml"
 printf 'dylib' > "$API_STAGE/libunityscenerepacker.dylib"
 API_ZIP="$ROOT/api.zip"
@@ -149,6 +150,7 @@ run_unix_suite() { # MODE(linux|mac)
         if [ "$mode" = linux ]; then touch "$g/hollow_knight.x86_64"; fi
         make_fake_dll "$m/Assembly-CSharp.dll" "VANILLA-12620" 0 "1.5.12620"
         make_valid_clr_dll "$m/Mono.Cecil.dll" "VANILLA-CECIL"
+        make_valid_clr_dll "$m/TeamCherry.Localization.dll" "VANILLA-LOCALIZATION"
         echo "$g"
     }
 
@@ -339,9 +341,12 @@ SH
     [ "$(sha256sum < "$m6/Mono.Cecil.dll" | cut -d ' ' -f 1)" = "$van6_sib" ] || { echo "FAIL [$mode] I-19 sibling DLL not restored!"; exit 1; }
     echo "PASS [$mode]: I-19 CRLF manifest uninstalls and restores both main + sibling cleanly (rc=0)"
 
-    # CASE 7: I-17 adopt-legacy control (same version 1.5.12620) restores vanilla cleanly (rc=0)
+    # CASE 7: I-17 / I-26 adopt-legacy (same version 1.5.12620). hybrid16/17 backed up only Assembly-CSharp.dll,
+    # so uninstall restores that one, reports remaining Modding API TeamCherry.Localization.dll (rc=2), and finishes (rc=0) after Steam repair.
     local g7 m7 van7
     g7=$(mk_game adoptlegacy); m7="$g7/$managed_rel"
+    cp "$m7/TeamCherry.Localization.dll" "$ROOT/c7-vanilla-localization-$mode.dll"
+    cp "$API_STAGE/Mono.Cecil.dll" "$API_STAGE/TeamCherry.Localization.dll" "$API_STAGE/ExtraApi.xml" "$m7/"
     van7=$(sha256sum < "$m7/Assembly-CSharp.dll" | cut -d ' ' -f 1)
     cp "$m7/Assembly-CSharp.dll" "$m7/Assembly-CSharp.dll.vanilla.bak"
     make_fake_dll "$m7/Assembly-CSharp.dll" "API-MODDED-V78" 1 "1.5.12620"
@@ -350,9 +355,67 @@ SH
     HOME="$home_dir" bash "$work_script" --install "$g7" > "$ROOT/out.log" 2>&1 || { echo "FAIL [$mode] case7 upgrade"; exit 1; }
     HOME="$home_dir" bash "$work_script" --uninstall "$g7" > "$ROOT/out.log" 2>&1
     rc=$?
-    [ "$rc" = 0 ] || { echo "FAIL [$mode] I-17 adopt-legacy expected rc=0 got $rc"; cat "$ROOT/out.log"; exit 1; }
+    [ "$rc" = 2 ] || { echo "FAIL [$mode] I-17/I-26 adopt-legacy expected rc=2 got $rc"; cat "$ROOT/out.log"; exit 1; }
+    grep -q 'Verify integrity of game files' "$ROOT/out.log" || { echo "FAIL [$mode] I-17/I-26 did not print Steam file check hint"; cat "$ROOT/out.log"; exit 1; }
     [ "$(sha256sum < "$m7/Assembly-CSharp.dll" | cut -d ' ' -f 1)" = "$van7" ] || { echo "FAIL [$mode] I-17 adopt-legacy vanilla not restored!"; exit 1; }
-    echo "PASS [$mode]: I-17 adopt-legacy same-version restores vanilla cleanly (rc=0)"
+    cp "$ROOT/c7-vanilla-localization-$mode.dll" "$m7/TeamCherry.Localization.dll"
+    mkdir -p "$m7/Mods/HKMP"; printf '{}' > "$m7/Mods/HKMP/whitelist.json"
+    HOME="$home_dir" bash "$work_script" --uninstall "$g7" > "$ROOT/out.log" 2>&1
+    rc=$?
+    [ "$rc" = 0 ] || { echo "FAIL [$mode] I-17/I-26 post-Steam-repair expected rc=0 got $rc"; cat "$ROOT/out.log"; exit 1; }
+    echo "PASS [$mode]: I-17/I-26 adopt-legacy restores main DLL, reports leftovers (rc=2), clean after Steam repair (rc=0)"
+
+    # CASE 8: reuse a package folder with a stale list and repair a third-party API.
+    local g8 m8 dest8 mf8 whitelist_sha
+    g8=$(mk_game external); m8="$g8/$managed_rel"
+    dest8="$m8/Mods/HKMP"; mf8="$m8/EasyHKMP-install-manifest.tsv"
+    mkdir -p "$dest8"
+    printf 'user-list' > "$dest8/whitelist.json"
+    printf 'stale-list' > "$patched_dir/files/HKMP-1.5.12620/whitelist.json"
+    HOME="$home_dir" bash "$work_script" --install "$g8" > "$ROOT/out.log" 2>&1 &&
+        [ "$(cat "$dest8/whitelist.json")" = user-list ] && ! grep -Fq 'whitelist.json' "$mf8" ||
+        { echo "FAIL [$mode] I-23 unexpected file copied or claimed"; cat "$ROOT/out.log"; exit 1; }
+    make_fake_dll "$m8/Assembly-CSharp.dll" "EXTERNAL-API" 1
+    cp "$m8/Assembly-CSharp.dll" "$ROOT/external-$mode.dll"
+    HOME="$home_dir" bash "$work_script" --install "$g8" > "$ROOT/out.log" 2>&1 &&
+        cmp -s "$ROOT/external-$mode.dll" "$m8/EasyHKMP-backups/Assembly-CSharp.dll.conflict" &&
+        cmp -s "$m8/Assembly-CSharp.dll" "$API_STAGE/Assembly-CSharp.dll" ||
+        { echo "FAIL [$mode] I-24 lost external API"; cat "$ROOT/out.log"; exit 1; }
+    # Older releases could claim a user file in the manifest. Even a matching row must not delete it.
+    whitelist_sha=$(sha256sum < "$dest8/whitelist.json" | cut -d ' ' -f 1)
+    printf 'MOD_FILE\tMods/HKMP/whitelist.json\t-\t%s\t-\n' "$whitelist_sha" >> "$mf8"
+    printf 'foreign' > "$dest8/Foreign.dll"
+    for attempt in 1 2; do
+        HOME="$home_dir" bash "$work_script" --uninstall "$g8" > "$ROOT/out.log" 2>&1
+        [ "$?" = 2 ] && [ "$(cat "$dest8/whitelist.json")" = user-list ] &&
+            [ "$(cat "$dest8/Foreign.dll")" = foreign ] && [ ! -e "$dest8/HKMP.dll" ] &&
+            cmp -s "$ROOT/external-$mode.dll" "$m8/EasyHKMP-backups/Assembly-CSharp.dll.conflict" ||
+            { echo "FAIL [$mode] I-23/I-24/I-25 incomplete removal $attempt"; cat "$ROOT/out.log"; exit 1; }
+    done
+    echo "PASS [$mode]: I-23/I-24/I-25 preserve settings, external main and unowned DLL on both removals"
+
+    # CASE 9: force only the final Lumafly manifest write to fail.
+    local reg="$patched_dir/register.sh" lhome="$ROOT/luma-$mode" ldir
+    ldir="$lhome/.config/HKModInstaller"
+    mkdir -p "$ldir"
+    printf '{"Mods":{"HKMP":{"Pinned":true}}}' > "$ldir/InstalledMods.json"
+    cp "$ldir/InstalledMods.json" "$ROOT/list-$mode.json"
+    printf '{"ManagedFolder":"."}' > "$ldir/HKInstallerSettings.json"
+    sed '/^main "\$@"/d' "$work_script" > "$reg"
+    cat >> "$reg" <<'SH'
+MANAGED=.
+LUMAFLY="$HOME/.config/HKModInstaller"
+BACKUP="$HOME/backup"
+lumafly_running() { return 1; }
+manifest_set() { return 1; }
+register_with_lumafly
+SH
+    HOME="$lhome" bash "$reg" > "$ROOT/out.log" 2>&1
+    [ "$?" = 1 ] && grep -q 'Could not safely register' "$ROOT/out.log" &&
+        cmp -s "$ldir/InstalledMods.json" "$ROOT/list-$mode.json" ||
+        { echo "FAIL [$mode] I-27 Lumafly write must be deferred"; cat "$ROOT/out.log"; exit 1; }
+    echo "PASS [$mode]: I-27 failed manifest update keeps Lumafly list intact"
+
 }
 
 if [ -n "${EASYHKMP_TEST_PACKAGE:-}" ]; then

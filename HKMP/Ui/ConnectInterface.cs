@@ -293,7 +293,7 @@ internal class ConnectInterface {
     /// </summary>
     /// <param name="version">The version of the update.</param>
     private void ShowUpdateButton(string version) {
-        _updateButton.SetText(CoopText.Pick($"Update to {version}", $"{version} 버전으로 업데이트"));
+        _updateButton.SetText(CoopText.Pick($"Shade update: {version}", $"그림자 보존판 업데이트 · {version}"));
         _updateGroup.SetActive(true);
         _pageBottoms[_homePage] -= LineSpacing * 2f + ButtonComponent.DefaultHeight;
 
@@ -525,7 +525,8 @@ internal class ConnectInterface {
                 _updateButton.SetText(CoopText.Pick("Close the game", "게임 종료"));
                 _updateButton.SetOnPress(Application.Quit);
             } else {
-                SetFeedbackText(ErrorColor, CoopText.Pick("The update did not work. You can download it yourself instead.", "업데이트 실패. 다운로드 페이지에서 직접 받으세요."), false);
+                SetFeedbackText(ErrorColor, CoopText.Pick("Update failed. Use only EasyHKMP-shade.zip for Shade.",
+                    "업데이트 실패. 보존판은 EasyHKMP-shade.zip만 사용하세요."), false);
                 _updateButton.SetText(CoopText.Pick("Open the download page", "다운로드 페이지 열기"));
                 _updateButton.SetOnPress(() => Application.OpenURL(Updater.DownloadPage));
             }

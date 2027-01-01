@@ -6,6 +6,7 @@ using System.Reflection;
 using EasyHKMP.HybridCoop.Core;
 using EasyHKMP.HybridCoop.Exploration;
 using GlobalEnums;
+using SharedItemTable = Hkmp.Game.SharedItemTable;
 using Hkmp.Util;
 using Modding;
 using MonoMod.RuntimeDetour;
@@ -558,14 +559,12 @@ namespace EasyHKMP.HybridCoop.Infra
 
         private static HybridCoopSaveFile ReadSnapshot(string path)
         {
+            string text = CoopSlotMetadataStore.ReadOptionalText(path);
+            if (text == null) return null;
             try
             {
-                return JsonConvert.DeserializeObject<HybridCoopSaveFile>(File.ReadAllText(path))
+                return JsonConvert.DeserializeObject<HybridCoopSaveFile>(text)
                     ?? throw new InvalidDataException("Empty co-op metadata.");
-            }
-            catch (FileNotFoundException)
-            {
-                return null;
             }
             catch (Exception ex) when (ex is JsonException or FormatException or InvalidDataException)
             {
@@ -606,7 +605,12 @@ namespace EasyHKMP.HybridCoop.Infra
                 _protectedSlot = slotId;
                 MetadataLoadFailed = false;
                 if (UsesDedicatedProfiles && _freshProfileSlot != slotId)
+                {
                     CoopProgressPolicy.MergeDedicatedSpells(_itemSync.SharedIntFlags, player.GetIntInternal);
+                    CoopProgressPolicy.MergeDedicatedAcquisitions(_itemSync.SharedBoolFlags, _itemSync.SharedIntFlags,
+                        SharedItemTable.OneTime, SharedItemTable.GivenAway, player.GetBoolInternal,
+                        player.royalCharmState, player.destroyedNightmareLantern, player.grimmChildLevel);
+                }
                 if (_snapshot == null || _freshProfileSlot == slotId)
                 {
                     HybridCoopManager.Instance?.NpcVote?.FlushPendingDecisions();

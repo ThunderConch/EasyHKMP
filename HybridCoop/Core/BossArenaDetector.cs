@@ -126,7 +126,8 @@ namespace EasyHKMP.HybridCoop.Core
             ["Fungus3_archive_02"] = d => !d.defeatedMegaJelly && !d.killedMegaJellyfish,
             ["Ruins1_23"] = d => !d.killedMageKnight,
             ["Ruins1_24"] = d => !d.mageLordDefeated,
-            ["Ruins1_31b"] = d => d.fireballLevel < 2,
+            // The battle is persisted under the adjacent room on exit, even if the spell was not collected.
+            ["Ruins1_31b"] = d => d.fireballLevel < 2 && !IsSavedAsDone("Battle Scene v2", "Ruins1_31"),
             ["Ruins2_03"] = d => !d.killedBlackKnight,
             ["Ruins2_11"] = d => !d.collectorDefeated,
             ["Waterways_05"] = d => !d.defeatedDungDefender,
@@ -144,6 +145,9 @@ namespace EasyHKMP.HybridCoop.Core
             ["Grimm_Main_Tent"] = d => d.troupeInTown && d.grimmChildLevel >= 2 && !d.killedGrimm,
             ["Room_Final_Boss_Core"] = d => !d.killedHollowKnight
         };
+
+        private static bool IsSavedAsDone(string id, string sceneName) =>
+            SceneData.instance?.FindMyState(new PersistentBoolData { id = id, sceneName = sceneName })?.activated == true;
 
         private static bool HasBossInRoom(Scene room, bool liveOnly)
         {
