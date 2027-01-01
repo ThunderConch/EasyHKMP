@@ -56,7 +56,7 @@
 | **NPC 분기 투표 수락** | `Y` | `↑ + 빠른 지도(LB/L1)` `0.6초` 길게 *(업기 탭과 분리)* |
 | **감정 표현 휠** | `G` 길게(`0.22초+`) | 왼쪽 스틱 클릭 |
 | **합류·투표 거절** | `N` | `↓ + 빠른 지도(LB/L1)` |
-| **파트너 벤치 워프** | `V` (`1.2초` 홀드 · **영혼 33 소모**) | `↓ + 빠른 지도(LB/L1)` 홀드 (**영혼 33 소모**) |
+| **파트너 벤치 워프** | `V` (**이동 시작까지 길게 유지**, ~1.2초+안전 확인 · **영혼 33 소모**) | `↓ + 빠른 지도(LB/L1)` 이동 시작까지 유지 (**영혼 33 소모**) |
 | **결투 표지판 / 준비 벤치 / 스킨 거울** | `↑` | `↑` |
 | **결투 초대 수락** | `F` | `↑ + 빠른 지도(LB/L1)` |
 | **결투 준비실 Ready / 레버** | `F` 또는 **대못 공격** | **Ready 석상·레버 대못 공격 전용** |
@@ -72,7 +72,7 @@
   - [3-OS 1-Click 설치기 사양](docs/design/03-one-click-installer/installer-spec.md)
   - [결투의 시련 (Trial of Rivals) GDD](docs/design/04-trial-of-rivals/boss-brawl-gdd.md)
   - [기획 · 배포 의사결정 기록 (`D-01`~`D-22`)](docs/design/open-design-decisions.md)
-- **인게임 통합 QA 가이드 (`QA-01`~`QA-55`)**: [docs/qa/in-game-qa-guide.md](docs/qa/in-game-qa-guide.md) · [적대적 감사 수정 대조표](docs/qa/audit-325471d-resolution.md) · [로컬 2인 회귀 기록](docs/qa/local-duo-regression.md) · [결투 연출 & 2인 음향 검증](docs/qa/trial-feel.md)
+- **인게임 통합 QA 가이드 (`QA-01`~`QA-55`)**: [docs/qa/in-game-qa-guide.md](docs/qa/in-game-qa-guide.md) · [최종 재감사 48건 해결 대조표](docs/qa/audit-68e404e-resolution.md) · [이전 감사 해결 대조표](docs/qa/audit-325471d-resolution.md) · [로컬 2인 회귀 기록](docs/qa/local-duo-regression.md) · [결투 연출 & 2인 음향 검증](docs/qa/trial-feel.md)
 - **HKMP 명령어 · 서버 설정 · 커스텀 스킨 · 개발 빌드 가이드**: [docs/HKMP.md](docs/HKMP.md) · [FORK_CHANGES.md](FORK_CHANGES.md)
 - **개인정보 / 텔레메트리**: 이 포크(`ThunderConch/EasyHKMP`)는 플레이어 수 집계 텔레메트리를 비활성화했으며, 게임 시작 시 GitHub 최신 릴리스 버전 확인만 수행합니다(`설정 > HKMP`에서 끌 수 있습니다).
 - **1-Click 패키징 명령** *(사전 요구사항: .NET 9 SDK + Python 3 + Hollow Knight `1.5.12620` `Managed` 참조 경로; `HKMP.csproj`·`HKMPServer.csproj`·`OneClickInstaller` 모두 깨끗한 클론에서 최초 1회 실행으로 빌드/패키징 가능)*:

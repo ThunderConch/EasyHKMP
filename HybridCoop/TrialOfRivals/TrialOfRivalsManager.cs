@@ -38,6 +38,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
     public bool IsMatchActive { get; private set; }
     public bool IsLoadoutActive => _loadout.IsActive;
     internal bool IsPrepPhase { get; private set; }
+    internal bool HasIncomingOffer => _incomingOffer && Time.unscaledTime < _offerExpiresAt;
     internal bool IsLocalBoss => IsMatchActive && _bossOwner.HasValue && _transport != null &&
         _bossOwner.Value == _transport.LocalPlayerId;
     internal bool IsRoarLocked => IsMatchActive && Time.unscaledTime < _roarLockUntil;
@@ -77,10 +78,10 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
     private float _offerExpiresAt;
     private bool _localReady;
     private bool _remoteReady;
-    private bool _awaitingConfigSync;
-    private bool _awaitingMatchStartAck;
-    private uint _pendingMatchStartGen;
-    private float _matchStartAckDeadline;
+    private readonly TrialPrepHandshake _handshake = new();
+    private uint _lastAckedGuestToggleSeq;
+    private readonly System.Collections.Generic.HashSet<uint> _closedSessionIds = new();
+    private byte[] _deferredNextPrepConfigSync;
     private uint _remoteReadyPrepGen;
     private uint _remoteReadyRev;
     private bool _pendingRemoteReady;
@@ -117,9 +118,12 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
     private ushort? _bossOwner;
     private uint _transformGen;
     private uint _brokenTransformGen;
+    private uint _remoteBossLocallyPausedGen;
     private uint _localJarHitSeq;
     private readonly System.Collections.Generic.HashSet<uint> _endedTransformGens = new();
     private readonly System.Collections.Generic.HashSet<uint> _expiredKnockbackGens = new();
+    private readonly System.Collections.Generic.HashSet<int> _endedJarIds = new();
+    private readonly System.Collections.Generic.Dictionary<int, byte> _pendingJarMinHits = new();
     private float _bossEndsAt;
     private float _roarStartedAt = -10f;
     private float _roarLockUntil;
@@ -205,7 +209,14 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
     }
 
     private bool IsInVanillaColosseumArena() =>
-        UnitySceneManager.GetActiveScene().name == ArenaScene && !IsPrepPhase && !IsMatchActive && !_loadout.IsActive;
+        BossArenaDetector.IsColosseumScene(UnitySceneManager.GetActiveScene().name) &&
+        !IsPrepPhase && !IsMatchActive && !_loadout.IsActive;
+
+    private void RememberClosedSession(uint sessionId) {
+        if (sessionId == 0u) return;
+        if (_closedSessionIds.Count > 128) _closedSessionIds.Clear();
+        _closedSessionIds.Add(sessionId);
+    }
 
     // Triggered by the 4th Soul Signpost in Room_Colosseum_01 or the Multiplayer menu shortcut.
     public void RequestEntry() {
@@ -276,8 +287,9 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         _warpingOutOfTrial = false;
         _isRematchPrep = false;
         _partnerArrivedInArena = false;
-        _awaitingConfigSync = false;
-        _awaitingMatchStartAck = false;
+        _handshake.Reset(_transport.IsHost);
+        _lastAckedGuestToggleSeq = 0u;
+        _deferredNextPrepConfigSync = null;
         _activeSessionId = sessionId != 0u ? sessionId : ++_nextInviteId;
         _prepGen = 0u;
 
@@ -405,8 +417,10 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
             // PR-01: ONLY Host advances _prepGen; Guest adopts Host's _prepGen via ConfigSync so both never diverge.
             if (_transport.IsHost) _prepGen++;
             _localReady = false;
-            _awaitingConfigSync = false;
-            _awaitingMatchStartAck = false;
+            _handshake.Reset(_transport.IsHost);
+            if (!_transport.IsHost && _isRematchPrep) {
+                // On rematch return, keep HasInitialConfig = false until Host's fresh ConfigSync for this prep round arrives.
+            }
             // Preserve partner's Ready if it arrived while we were still finishing the arena scene load.
             _remoteReady = _pendingRemoteReady && _pendingRemoteReadyGen == _prepGen && _pendingRemoteReadyRev == _config.Revision;
             _remoteReadyPrepGen = _remoteReady ? _prepGen : 0u;
@@ -438,6 +452,13 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                 ResolveSeriesPlayerTransform,
                 PlayColosseumCheerSfx);
 
+            // TC-01/TC-12: Apply any next-prep ConfigSync deferred while finishing the prior match.
+            if (!_transport.IsHost && _deferredNextPrepConfigSync != null) {
+                byte[] deferred = _deferredNextPrepConfigSync;
+                _deferredNextPrepConfigSync = null;
+                Receive(_transport.PartnerPlayerId, deferred);
+            }
+
             SendPacket(TrialEvent.PrepArrived, w => w.Write(_activeSessionId));
             if (_transport.IsHost) {
                 BroadcastConfigSync();
@@ -461,8 +482,15 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         ReturnToOriginScene();
     }
 
+    private void HostCancelPendingMatchStart() {
+        if (_transport != null && _transport.IsHost && _handshake.HostCancelProposal(out uint cancelledId)) {
+            SendPacket(TrialEvent.MatchStartCancel, w => w.Write(cancelledId));
+        }
+    }
+
     private void OnLocalCharmsChanged() {
         if (!IsPrepPhase) return;
+        HostCancelPendingMatchStart();
         // PR-02: Actual charm change invalidates BOTH players' Ready state so opponent sees new build before fight.
         ResetBothReady();
         SendReadyState(false);
@@ -470,7 +498,9 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
     }
 
     private void ResetLocalReady() {
-        if (!IsPrepPhase || !_localReady) return;
+        if (!IsPrepPhase) return;
+        HostCancelPendingMatchStart();
+        if (!_localReady) return;
         _localReady = false;
         _prepRoom?.SyncReady(_localReady, _remoteReady);
         SendReadyState(false);
@@ -486,6 +516,8 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
 
     private bool OpenPrepSkinPicker() {
         if (!IsPrepPhase || _transport is not EasyHKMPTransportAdapter adapter) return false;
+        if (!_transport.IsHost && _handshake.IsGuestAwaitingCommit) return false;
+        ResetLocalReady();
         return adapter.ClientManager.SkinPicker.OpenForTrialMirror();
     }
 
@@ -546,7 +578,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
     private void OnLocalConfigToggle(TrialConfigTarget target, byte arg) {
         if (!IsPrepPhase) return;
         if (_transport.IsHost) {
-            _awaitingMatchStartAck = false;
+            HostCancelPendingMatchStart();
             _config.ApplyToggle(target, arg, BrawlBossRegistry.RegisteredMask);
             if (target == TrialConfigTarget.WinsTarget) {
                 _series.SetTarget(_config.WinsTarget);
@@ -555,18 +587,20 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
             BroadcastConfigSync();
             _prepRoom?.SyncConfig(_config, _series, playClack: true);
         } else {
-            // PR-07: Immediately un-ready and block MatchStart approval until Host replies with updated ConfigSync.
-            _awaitingConfigSync = true;
+            // PR-07: Block config toggle before initial Host ConfigSync or while locked awaiting MatchStartCommit.
+            if (!_handshake.CanGuestToggleConfig) return;
+            uint toggleSeq = _handshake.GuestRecordToggle();
             ResetLocalReady();
             SendPacket(TrialEvent.ConfigToggleRequest, w => {
                 w.Write((byte)target);
                 w.Write(arg);
+                w.Write(toggleSeq);
             });
         }
     }
 
     private void ResetBothReady() {
-        _awaitingMatchStartAck = false;
+        HostCancelPendingMatchStart();
         if (!_localReady && !_remoteReady) return;
         _localReady = false;
         _remoteReady = false;
@@ -590,17 +624,36 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
             w.Write(_activeSessionId);
             w.Write(_prepGen);
             w.Write(_series.ScoreSeq);
+            w.Write(_lastAckedGuestToggleSeq);
+            w.Write(_series.LastScoredMatchGen);
+        });
+    }
+
+    private void SendAuthoritativeMatchEnd(uint matchGen, ushort winnerId) {
+        SendPacket(TrialEvent.MatchEnd, w => {
+            w.Write(matchGen);
+            w.Write(winnerId);
+            w.Write(_series.WinsTarget);
+            w.Write(_series.HostWins);
+            w.Write(_series.GuestWins);
+            w.Write(_series.HasLastWinner);
+            w.Write(_series.LastWinnerIsHost);
+            w.Write(_series.PendingAwardAnimation);
+            w.Write(_series.ScoreSeq);
+            w.Write(_series.LastScoredMatchGen);
         });
     }
 
     private void ToggleLocalReady() {
         if (!IsPrepPhase) return;
+        if (!_transport.IsHost && !_handshake.CanGuestReady) return;
         // Disallow staying Ready while seated on the prep bench or browsing the Skin Mirror.
         if ((_prepRoom != null && _prepRoom.IsSeatedOnBench) || IsPrepSkinPickerOpen()) {
             ResetLocalReady();
             return;
         }
         _localReady = !_localReady;
+        if (!_localReady) HostCancelPendingMatchStart();
         _prepRoom?.SyncReady(_localReady, _remoteReady);
         SendReadyState(_localReady);
     }
@@ -631,9 +684,12 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         _bossOwner = null;
         _transformGen = 0u;
         _brokenTransformGen = 0u;
+        _remoteBossLocallyPausedGen = 0u;
         _localJarHitSeq = 0u;
         _endedTransformGens.Clear();
         _expiredKnockbackGens.Clear();
+        _endedJarIds.Clear();
+        _pendingJarMinHits.Clear();
         _lowestObservedRemoteStocks = _stocks.MaxStocks;
         _localStockSeq = 0u;
         _remoteStockSeq = 0u;
@@ -834,7 +890,11 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
             } else if (_incomingOffer) {
                 var cfg = HybridCoopManager.Instance?.Config;
                 KeyCode acc = cfg != null ? cfg.AcceptKey : KeyCode.Y;
-                if ((!CoopInput.IsTextInputActive && Input.GetKeyDown(KeyCode.F)) || CoopInput.AcceptPressed(acc)) {
+                bool otherModalActive = HybridCoopManager.Instance?.NpcVoteUI?.IsVisible == true ||
+                    HybridCoopManager.Instance?.NpcVote?.HasActiveVote == true ||
+                    HybridCoopManager.Instance?.BossSummonUI?.IsVisible == true;
+                if ((!CoopInput.IsTextInputActive && Input.GetKeyDown(KeyCode.F)) ||
+                    (!otherModalActive && CoopInput.AcceptPressed(acc))) {
                     CoopInput.ConsumeAccept();
                     AcceptIncomingOffer();
                 }
@@ -855,27 +915,31 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
             if (!CoopInput.IsTextInputActive && Input.GetKeyDown(KeyCode.F)) {
                 ToggleLocalReady();
             }
-            // PR-01: Two-phase MatchStart handshake — Host sends MatchStart and waits for Guest's MatchStartAck
-            // before leaving Prep or resetting a completed series, so both sides stay on the exact same _prepGen.
+            // PR-01: 3-step MatchStart handshake (MatchStart -> MatchStartAck -> MatchStartCommit/Cancel)
+            // ensures neither peer enters combat if Host changes rules or un-readies mid-flight.
             if (_transport.IsHost) {
-                if (_awaitingMatchStartAck) {
-                    if (now >= _matchStartAckDeadline) {
-                        _awaitingMatchStartAck = false;
+                bool hostCanStart = _localReady && (_prepRoom == null || !_prepRoom.IsSeatedOnBench) && !IsPrepSkinPickerOpen();
+                if (_handshake.IsHostProposalPending) {
+                    if (!hostCanStart || !_remoteReady) {
+                        HostCancelPendingMatchStart();
+                    } else if (_handshake.HostCheckTimeout(now, out uint cancelledId)) {
+                        SendPacket(TrialEvent.MatchStartCancel, w => w.Write(cancelledId));
                         ResetBothReady();
                         BroadcastConfigSync();
                     }
-                } else if (_localReady && _remoteReady && _partnerArrivedInArena &&
+                } else if (hostCanStart && _remoteReady && _partnerArrivedInArena &&
                     _remoteReadyPrepGen == _prepGen && _remoteReadyRev == _config.Revision) {
-                    _pendingMatchStartGen = _matchGen + 1u;
-                    _awaitingMatchStartAck = true;
-                    _matchStartAckDeadline = now + 4.0f;
+                    uint proposalId = _handshake.HostBeginProposal(_matchGen + 1u, _prepGen, _config.Revision, now, 4.0f);
                     SendPacket(TrialEvent.MatchStart, w => {
-                        w.Write(_pendingMatchStartGen);
+                        w.Write(_handshake.PendingMatchGen);
                         w.Write(_prepGen);
                         w.Write(_config.Revision);
                         w.Write(_activeSessionId);
+                        w.Write(proposalId);
                     });
                 }
+            } else if (_handshake.GuestCheckCommitTimeout(now)) {
+                ResetLocalReady();
             }
             return;
         }
@@ -885,10 +949,9 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         float dt = Time.deltaTime;
 
         // Safety fallback if Guest does not receive Host's MatchEnd within 3s: notify Host with MatchAbort
-        // so both sides mutually void the match and return cleanly to the Prep Room (no fake defeat or phantom win).
+        // so Host authoritatively voids the round and syncs both scores back in the Prep Room (TC-01 / TC-12).
         if (_awaitingHostMatchEnd && !_finishingMatch && now >= _awaitingHostMatchEndUntil) {
             _awaitingHostMatchEnd = false;
-            _series.VoidMatch(_matchGen);
             if (_transport != null && _transport.IsConnected && UnitySceneManager.GetActiveScene().name == ArenaScene) {
                 SendPacket(TrialEvent.MatchAbort, w => w.Write(_matchGen));
                 ReturnToPrepForRematch();
@@ -943,9 +1006,10 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                 if (IsLocalBoss) {
                     EndLocalBossExpired();
                 } else {
-                    // B09: Immediately shut down remote boss hazards & projectiles at 15.0s expiry
-                    // even if BossExpire packet is delayed, preventing phantom post-expiry hits.
-                    _endedTransformGens.Add(_transformGen);
+                    // B09 & B10: Locally shut down remote boss hazards at 15.0s so phantom post-expiry hits
+                    // cannot land, WITHOUT adding to _endedTransformGens (reserved for authoritative BossExpire)
+                    // so a rightful late BossBreak arriving ~0.12s later still opens _remoteGroggyHurtbox!
+                    _remoteBossLocallyPausedGen = _transformGen;
                     EndBossLocalInternal(broken: false);
                 }
             }
@@ -1083,10 +1147,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
             if (_transport.IsHost) {
                 _lastFinishedMatchGen = _matchGen;
                 _series.RecordRoundWin(hostWon: false, _matchGen);
-                SendPacket(TrialEvent.MatchEnd, w => {
-                    w.Write(_matchGen);
-                    w.Write(_transport.PartnerPlayerId);
-                });
+                SendAuthoritativeMatchEnd(_matchGen, _transport.PartnerPlayerId);
                 _finishCoroutine = StartCoroutine(MatchFinishRoutine(localWon: false));
             } else {
                 _awaitingHostMatchEnd = true;
@@ -1143,10 +1204,11 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
             data.healthBlue = 0;
         }
         // TC-06: Distribute intervals across (totalSteps - 1) so mask 1 lights at 0.35s, and smoothly descend
-        // onto safe ground during the final beats so the final mask, completion chime, and touchdown align.
+        // onto the true raycasted arena floor during the final beats (even if stock was lost high mid-jump!).
         float stepWait = totalSteps > 1 ? RefillDuration / (totalSteps - 1) : RefillDuration;
-        float landY = SampleArenaFloorY(startPos.x, _arenaFloorY) + 1.42f;
-        Vector2 landPos = new(startPos.x, Max(startPos.y, landY));
+        float floorSample = SampleArenaFloorY(startPos.x, Min(startPos.y, _arenaFloorY));
+        float landY = floorSample + 1.42f;
+        Vector2 landPos = new(startPos.x, landY);
         int descentSteps = Min(3, Max(1, totalSteps - 1));
 
         for (int i = 1; i <= totalSteps; i++) {
@@ -1251,6 +1313,9 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         _roarLockUntil = 0f;
         _knockbackUntil = 0f;
         _roundStartBlueMasks = 0;
+        _remoteBossLocallyPausedGen = 0u;
+        _endedJarIds.Clear();
+        _pendingJarMinHits.Clear();
 
         if (_remoteGroggyHurtbox) {
             Destroy(_remoteGroggyHurtbox);
@@ -1474,11 +1539,14 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         if (chosen == BrawlBossKind.None) return;
 
         uint tGen = ++_transformGen;
+        _endedJarIds.Add(jarId);
+        _pendingJarMinHits.Remove(jarId);
         SendPacket(TrialEvent.BossTransform, w => {
             w.Write(_matchGen);
             w.Write(tGen);
             w.Write(hitterId);
             w.Write((byte)chosen);
+            w.Write(jarId);
         });
         StartBossTransform(hitterId, chosen, tGen);
     }
@@ -1487,6 +1555,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         EndBossLocalInternal(broken: false);
         _bossOwner = ownerId;
         _transformGen = transformGen;
+        _remoteBossLocallyPausedGen = 0u;
         _activeBoss = BrawlBossRegistry.Create(kind);
         _roarStartedAt = Time.unscaledTime;
         _roarLockUntil = _roarStartedAt + RoarLockSeconds;
@@ -1546,6 +1615,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                 hero.GetComponent<Renderer>(),
                 isLocal: true,
                 onLocalAction: (slot, pos, facing, actionId) => {
+                    float ownerRem = Max(0f, _bossEndsAt - Time.unscaledTime);
                     SendPacket(TrialEvent.BossAction, w => {
                         w.Write(_matchGen);
                         w.Write(_transformGen);
@@ -1554,17 +1624,22 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                         w.Write(pos.y);
                         w.Write(facing);
                         w.Write(actionId);
+                        w.Write(ownerRem);
                     });
                 },
                 onRemoteHitReceived: null,
                 onRemoteAttackHitLocal: null,
                 isRoarLocked: () => IsRoarLocked,
-                onLocalActionEnd: (slot, actionId) => {
+                onLocalActionEnd: (slot, actionId, landed, landPos, landFacing) => {
                     SendPacket(TrialEvent.BossActionEnd, w => {
                         w.Write(_matchGen);
                         w.Write(_transformGen);
                         w.Write((byte)slot);
                         w.Write(actionId);
+                        w.Write(landed);
+                        w.Write(landPos.x);
+                        w.Write(landPos.y);
+                        w.Write(landFacing);
                     });
                 },
                 onLocalApexOrbs: apex => {
@@ -1726,12 +1801,12 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         PlayMakerFSM.BroadcastEvent("CHARM EQUIP CHECK");
     }
 
-    private void SpawnRemoteGroggyHurtbox(ushort partnerId) {
+    private void SpawnRemoteGroggyHurtbox(ushort partnerId, float duration = GroggySeconds) {
         if (_remoteGroggyHurtbox) Destroy(_remoteGroggyHurtbox);
         Transform remote = FindRemotePlayerTransform(partnerId);
         if (!remote) return;
 
-        _remoteGroggyUntil = Time.unscaledTime + GroggySeconds;
+        _remoteGroggyUntil = Time.unscaledTime + Max(0.20f, duration);
         _remoteGroggyHurtbox = new GameObject("TrialOfRivals GroggyHurtbox");
         _remoteGroggyHurtbox.transform.SetParent(remote, false);
         _remoteGroggyHurtbox.transform.localPosition = Vector3.zero;
@@ -1746,9 +1821,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                 Destroy(_remoteGroggyHurtbox);
                 _remoteGroggyHurtbox = null;
             }
-            NativeFx.SpawnFocusBurst(remote.position, 1.15f, 1.0f);
-            NativeFx.PlaySfx(NativeFx.TryGetTakeHitClip(), 0.72f, 1.05f);
-            // +11 bonus Soul is granted ONLY upon GroggyBonusConfirm so expired groggy never awards free Soul.
+            // TC-02: Bonus impact VFX/SFX & +11 Soul fire strictly upon GroggyBonusConfirm from the groggy rival.
             SendPacket(TrialEvent.GroggyBonusHit, w => {
                 w.Write(_matchGen);
                 w.Write(_transformGen);
@@ -1782,6 +1855,11 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                 uint inviteId = ms.Position + 4 <= ms.Length ? r.ReadUInt32() : 0u;
                 // TE-02: Ignore new offers while warping/initializing/active so accepted invite ID cannot be overwritten.
                 if (IsMatchActive || IsPrepPhase || _pendingStartAfterWarp || _beginArenaCoroutine != null || _loadout.IsActive) break;
+                // TE-02: Expire stale outgoing offer BEFORE checking simultaneous-offer tie-breaker!
+                if (_outgoingOffer && Time.unscaledTime >= _offerExpiresAt) {
+                    _outgoingOffer = false;
+                    _outgoingInviteId = 0u;
+                }
                 // Simultaneous OfferEntry tie-breaker: Host keeps its offer; Guest yields & accepts Host's offer.
                 if (_outgoingOffer) {
                     if (_transport.IsHost) break;
@@ -1811,9 +1889,9 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
             case TrialEvent.AcceptEntry: {
                 int stocks = ms.Position < ms.Length ? r.ReadByte() : _offeredStocks;
                 uint inviteId = ms.Position + 4 <= ms.Length ? r.ReadUInt32() : 0u;
-                // TE-02: Check expiry directly on receipt (independent of Update() order) & matching invite ID!
+                // TE-02 & TE-03: Check expiry, matching invite ID, and closed-session set (out-of-order LeaveTrial).
                 bool validInvite = _outgoingOffer && Time.unscaledTime < _offerExpiresAt &&
-                    (inviteId == 0u || inviteId == _outgoingInviteId) &&
+                    (inviteId == 0u || (inviteId == _outgoingInviteId && !_closedSessionIds.Contains(inviteId))) &&
                     !IsMatchActive && !IsPrepPhase && !_pendingStartAfterWarp && _beginArenaCoroutine == null;
                 if (!validInvite) {
                     SendPacket(TrialEvent.DeclineEntry, w => w.Write(inviteId));
@@ -1828,6 +1906,12 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
 
             case TrialEvent.DeclineEntry: {
                 uint inviteId = ms.Position + 4 <= ms.Length ? r.ReadUInt32() : 0u;
+                RememberClosedSession(inviteId);
+                if (_outgoingOffer && (inviteId == 0u || inviteId == _outgoingInviteId)) {
+                    _outgoingOffer = false;
+                    _outgoingInviteId = 0u;
+                    _hud.PrepPrompt = null;
+                }
                 // TE-03: Accept DeclineEntry across ALL pre-match phases (warp, 2-frame settle, prep room).
                 if ((_pendingStartAfterWarp || _beginArenaCoroutine != null || IsPrepPhase || _loadout.IsActive) &&
                     !IsMatchActive && (inviteId == 0u || inviteId == _activeSessionId || inviteId == _incomingInviteId)) {
@@ -1838,9 +1922,14 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
 
             case TrialEvent.PrepArrived: {
                 uint sessionId = ms.Position + 4 <= ms.Length ? r.ReadUInt32() : _activeSessionId;
+                if (sessionId != 0u && _closedSessionIds.Contains(sessionId)) break;
                 if (IsPrepPhase && (sessionId == 0u || sessionId == _activeSessionId)) {
                     _partnerArrivedInArena = true;
-                    if (_transport.IsHost) BroadcastConfigSync();
+                    if (_transport.IsHost) {
+                        BroadcastConfigSync();
+                        // PR-08: Resend Host's current ReadyState when Guest arrives in rematch Prep Room.
+                        SendReadyState(_localReady);
+                    }
                 } else if (_pendingStartAfterWarp || _beginArenaCoroutine != null) {
                     _pendingPartnerArrivedSession = sessionId;
                 }
@@ -1861,7 +1950,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                     _remoteReady = ready;
                     _remoteReadyPrepGen = ready ? prepGen : 0u;
                     _remoteReadyRev = ready ? rev : 0u;
-                    if (!ready) _awaitingMatchStartAck = false;
+                    if (!ready) HostCancelPendingMatchStart();
                     _prepRoom?.SyncReady(_localReady, _remoteReady);
                 } else if (_pendingStartAfterWarp || _beginArenaCoroutine != null) {
                     // Buffer partner's Ready if it arrives before our arena prep room finishes initializing.
@@ -1886,7 +1975,9 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                 if (!_transport.IsHost || !IsPrepPhase || ms.Position + 2 > ms.Length) break;
                 var target = (TrialConfigTarget)r.ReadByte();
                 byte arg = r.ReadByte();
-                _awaitingMatchStartAck = false;
+                uint toggleSeq = ms.Position + 4 <= ms.Length ? r.ReadUInt32() : 0u;
+                if (toggleSeq > _lastAckedGuestToggleSeq) _lastAckedGuestToggleSeq = toggleSeq;
+                HostCancelPendingMatchStart();
                 _config.ApplyToggle(target, arg, BrawlBossRegistry.RegisteredMask);
                 if (target == TrialConfigTarget.WinsTarget) {
                     _series.SetTarget(_config.WinsTarget);
@@ -1913,8 +2004,16 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                 uint? sessionId = ms.Position + 4 <= ms.Length ? r.ReadUInt32() : (uint?)null;
                 uint? hostPrepGen = ms.Position + 4 <= ms.Length ? r.ReadUInt32() : (uint?)null;
                 uint? scoreSeq = ms.Position + 4 <= ms.Length ? r.ReadUInt32() : (uint?)null;
+                uint ackedToggleSeq = ms.Position + 4 <= ms.Length ? r.ReadUInt32() : 0u;
+                uint? lastScoredGen = ms.Position + 4 <= ms.Length ? r.ReadUInt32() : (uint?)null;
 
                 if (sessionId.HasValue && sessionId.Value != 0u && _activeSessionId != 0u && sessionId.Value != _activeSessionId) {
+                    break;
+                }
+                // TC-01 & TC-12: While Guest is still finishing the current match, defer next-round Prep ConfigSync
+                // until Guest enters the Prep Room so next prepGen/score never corrupt active-match abort or MatchEnd!
+                if ((IsMatchActive || _finishingMatch) && hostPrepGen.HasValue && hostPrepGen.Value > _prepGen) {
+                    _deferredNextPrepConfigSync = (byte[])payload.Clone();
                     break;
                 }
                 bool isNewSession = sessionId.HasValue && sessionId.Value > _config.SessionId;
@@ -1927,15 +2026,15 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                 bool prepGenChanged = hostPrepGen.HasValue && hostPrepGen.Value > 0u && hostPrepGen.Value != _prepGen;
                 if (hostPrepGen.HasValue && hostPrepGen.Value > 0u) _prepGen = hostPrepGen.Value;
                 _partnerArrivedInArena = true;
-                _awaitingConfigSync = false;
-                // TC-01: Monotonic ScoreSeq prevents delayed pre-void 2-win sync from overwriting newer 1-win sync.
+                _handshake.GuestOnConfigSync(ackedToggleSeq, configChanged);
+                // TC-01 & TC-12: Guest ONLY adopts Host's authoritative ScoreSeq & series snapshot.
                 _series.SyncFromHost(winsTarget, hostWins, guestWins, hasLastWinner, lastWinnerIsHost,
                     pendingAward: scoreChanged ? pendingAward : _series.PendingAwardAnimation,
-                    scoreSeq: scoreSeq, newSession: isNewSession);
+                    scoreSeq: scoreSeq, newSession: isNewSession, lastScoredMatchGen: lastScoredGen);
                 if (configChanged) {
                     ResetBothReady();
-                } else if (prepGenChanged && _localReady && IsPrepPhase) {
-                    // Guest raced ahead of Host's rematch ConfigSync with unchanged rules: re-stamp Ready on Host's _prepGen.
+                } else if (prepGenChanged && _localReady && IsPrepPhase && _handshake.CanGuestReady) {
+                    // PR-07: Only re-stamp Ready when no Guest toggle is still pending acknowledgment!
                     SendReadyState(true);
                 }
                 _prepRoom?.SyncConfig(_config, _series, playClack: configChanged);
@@ -1943,44 +2042,74 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
             }
 
             case TrialEvent.MatchStart: {
-                // PR-04: Only Host starts matches.
+                // PR-01 & PR-04: 3-step handshake — Guest sends MatchStartAck and STAYS in Prep until MatchStartCommit!
                 if (_transport.IsHost) break;
                 uint pktMatchGen = ms.Position + 4 <= ms.Length ? r.ReadUInt32() : _matchGen + 1u;
                 uint pktPrepGen = ms.Position + 4 <= ms.Length ? r.ReadUInt32() : _prepGen;
                 uint pktRev = ms.Position + 4 <= ms.Length ? r.ReadUInt32() : _config.Revision;
                 uint pktSession = ms.Position + 4 <= ms.Length ? r.ReadUInt32() : _activeSessionId;
-                // PR-01 & PR-07: Reject MatchStart if Guest just sat on bench, opened Skin Mirror, toggled a rule
-                // (awaiting ConfigSync), un-readied, or has stale session/prepGen/revision.
-                bool guestReadyToFight = IsPrepPhase && _localReady && !_awaitingConfigSync &&
+                uint proposalId = ms.Position + 4 <= ms.Length ? r.ReadUInt32() : pktMatchGen;
+                bool guestReadyAndFree = IsPrepPhase && _localReady &&
                     (_prepRoom == null || !_prepRoom.IsSeatedOnBench) && !IsPrepSkinPickerOpen() &&
-                    (pktSession == 0u || pktSession == _activeSessionId) &&
-                    pktPrepGen == _prepGen && pktRev == _config.Revision;
-                if (!guestReadyToFight) {
+                    (pktSession == 0u || pktSession == _activeSessionId);
+                if (!_handshake.GuestTryAckProposal(proposalId, pktMatchGen, pktPrepGen, pktRev,
+                    _prepGen, _config.Revision, guestReadyAndFree, Time.unscaledTime, 4.0f)) {
                     SendPacket(TrialEvent.MatchAbort, w => w.Write(pktMatchGen));
                     SendReadyState(false);
                     break;
                 }
-                _matchGen = pktMatchGen;
                 SendPacket(TrialEvent.MatchStartAck, w => {
                     w.Write(_activeSessionId);
                     w.Write(pktMatchGen);
                     w.Write(_prepGen);
+                    w.Write(proposalId);
                 });
-                BeginActiveCombat();
                 break;
             }
 
             case TrialEvent.MatchStartAck: {
-                // PR-01: Host enters combat ONLY after Guest confirms MatchStartAck on the same session & prepGen.
-                if (!_transport.IsHost || !_awaitingMatchStartAck || !IsPrepPhase || ms.Position + 12 > ms.Length) break;
+                // PR-01: Host re-verifies ALL guards (same proposalId, prepGen, rev, both still ready & free)
+                // and emits MatchStartCommit (or MatchStartCancel if Host changed rules/un-readied mid-flight!).
+                if (!_transport.IsHost || ms.Position + 12 > ms.Length) break;
                 uint ackSession = r.ReadUInt32();
                 uint ackMatchGen = r.ReadUInt32();
                 uint ackPrepGen = r.ReadUInt32();
-                if ((ackSession != 0u && ackSession != _activeSessionId) ||
-                    ackMatchGen != _pendingMatchStartGen || ackPrepGen != _prepGen) break;
-                _awaitingMatchStartAck = false;
-                _matchGen = ackMatchGen;
-                BeginActiveCombat();
+                uint ackProposalId = ms.Position + 4 <= ms.Length ? r.ReadUInt32() : ackMatchGen;
+                bool hostReadyAndFree = IsPrepPhase && _localReady &&
+                    (_prepRoom == null || !_prepRoom.IsSeatedOnBench) && !IsPrepSkinPickerOpen() &&
+                    (ackSession == 0u || ackSession == _activeSessionId);
+                if (_handshake.HostTryCommitOnAck(ackProposalId, ackMatchGen, ackPrepGen,
+                    _prepGen, _config.Revision, hostReadyAndFree, _remoteReady, out uint commitMatchGen)) {
+                    _matchGen = commitMatchGen;
+                    SendPacket(TrialEvent.MatchStartCommit, w => {
+                        w.Write(ackProposalId);
+                        w.Write(commitMatchGen);
+                        w.Write(_activeSessionId);
+                    });
+                    BeginActiveCombat();
+                } else {
+                    SendPacket(TrialEvent.MatchStartCancel, w => w.Write(ackProposalId));
+                }
+                break;
+            }
+
+            case TrialEvent.MatchStartCommit: {
+                if (_transport.IsHost || ms.Position + 12 > ms.Length) break;
+                uint proposalId = r.ReadUInt32();
+                uint commitMatchGen = r.ReadUInt32();
+                uint sessionId = r.ReadUInt32();
+                if (IsPrepPhase && (sessionId == 0u || sessionId == _activeSessionId) &&
+                    _handshake.GuestTryCommit(proposalId, commitMatchGen, out uint committedGen)) {
+                    _matchGen = committedGen;
+                    BeginActiveCombat();
+                }
+                break;
+            }
+
+            case TrialEvent.MatchStartCancel: {
+                if (_transport.IsHost || ms.Position + 4 > ms.Length) break;
+                uint proposalId = r.ReadUInt32();
+                _handshake.GuestCancelProposal(proposalId);
                 break;
             }
 
@@ -2027,10 +2156,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                 if (_transport.IsHost && stocks == 0 && IsMatchActive && !_inCountdown && !_finishingMatch) {
                     _lastFinishedMatchGen = _matchGen;
                     _series.RecordRoundWin(hostWon: true, _matchGen);
-                    SendPacket(TrialEvent.MatchEnd, w => {
-                        w.Write(_matchGen);
-                        w.Write(_transport.LocalPlayerId);
-                    });
+                    SendAuthoritativeMatchEnd(_matchGen, _transport.LocalPlayerId);
                     _finishCoroutine = StartCoroutine(MatchFinishRoutine(localWon: true));
                 }
                 break;
@@ -2044,8 +2170,14 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                 float spawnX = r.ReadSingle();
                 float floorY = r.ReadSingle();
                 var bossKind = (BrawlBossKind)r.ReadByte();
+                // TC-13: Never resurrect a jar whose shatter/despawn arrived ahead of JarSpawn!
+                if (_endedJarIds.Contains(jarId)) break;
                 _pendingJarBoss = bossKind;
                 SpawnJarVisual(jarId, spawnX, floorY, bossKind);
+                if (_activeJar && _pendingJarMinHits.TryGetValue(jarId, out byte bufferedRem)) {
+                    _pendingJarMinHits.Remove(jarId);
+                    _activeJar.ApplyHitsRemaining(bufferedRem);
+                }
                 break;
             }
 
@@ -2066,9 +2198,17 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                 if (gen != _matchGen) break;
                 int jarId = r.ReadInt32();
                 byte rem = r.ReadByte();
-                if (_activeJar && _activeJar.JarId == jarId) {
-                    if (rem == 255) DespawnActiveJar();
-                    else _activeJar.ApplyHitsRemaining(rem);
+                if (rem == 255) {
+                    _endedJarIds.Add(jarId);
+                    _pendingJarMinHits.Remove(jarId);
+                    if (_activeJar && _activeJar.JarId == jarId) DespawnActiveJar();
+                } else if (_activeJar && _activeJar.JarId == jarId) {
+                    _activeJar.ApplyHitsRemaining(rem);
+                } else if (!_endedJarIds.Contains(jarId)) {
+                    // TC-13: Buffer out-of-order JarState arriving ahead of JarSpawn.
+                    if (!_pendingJarMinHits.TryGetValue(jarId, out byte prevMin) || rem < prevMin) {
+                        _pendingJarMinHits[jarId] = rem;
+                    }
                 }
                 break;
             }
@@ -2080,6 +2220,11 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                 uint tGen = r.ReadUInt32();
                 ushort ownerId = r.ReadUInt16();
                 var kind = (BrawlBossKind)r.ReadByte();
+                int brokenJarId = ms.Position + 4 <= ms.Length ? r.ReadInt32() : 0;
+                if (brokenJarId != 0) {
+                    _endedJarIds.Add(brokenJarId);
+                    _pendingJarMinHits.Remove(brokenJarId);
+                }
                 if (_activeJar) {
                     _activeJar.Shatter(ownerId == _transport.LocalPlayerId
                         ? HeroController.SilentInstance?.transform : FindRemotePlayerTransform(ownerId));
@@ -2099,8 +2244,11 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                 float y = r.ReadSingle();
                 float facing = r.ReadSingle();
                 uint actionId = ms.Position + 4 <= ms.Length ? r.ReadUInt32() : 0u;
+                float ownerRemaining = ms.Position + 4 <= ms.Length ? Max(0f, r.ReadSingle()) : Max(0f, _bossEndsAt - Time.unscaledTime);
                 if (!IsLocalBoss && _activeBoss != null && _activeBoss.IsActive) {
-                    _activeBoss.PlayRemoteAction(slot, new Vector2(x, y), facing, actionId);
+                    // B09: Align remote expiry cutoff to the boss owner's authoritative remaining time.
+                    _bossEndsAt = Min(_bossEndsAt, Time.unscaledTime + ownerRemaining);
+                    _activeBoss.PlayRemoteAction(slot, new Vector2(x, y), facing, actionId, ownerRemaining);
                 }
                 break;
             }
@@ -2112,8 +2260,12 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                 if (gen != _matchGen || tGen != _transformGen) break;
                 var slot = (BossAttackSlot)r.ReadByte();
                 uint actionId = ms.Position + 4 <= ms.Length ? r.ReadUInt32() : 0u;
+                bool landed = ms.Position < ms.Length && r.ReadBoolean();
+                float lx = ms.Position + 4 <= ms.Length ? r.ReadSingle() : 0f;
+                float ly = ms.Position + 4 <= ms.Length ? r.ReadSingle() : 0f;
+                float lFacing = ms.Position + 4 <= ms.Length ? r.ReadSingle() : 1f;
                 if (!IsLocalBoss && _activeBoss != null && _activeBoss.IsActive) {
-                    _activeBoss.OnRemoteActionEnd(slot, actionId);
+                    _activeBoss.OnRemoteActionEnd(slot, actionId, landed, new Vector2(lx, ly), lFacing);
                 }
                 break;
             }
@@ -2217,7 +2369,12 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                     NativeFx.PlaySfx(NativeFx.TryGetFocusHealClip(), 0.75f, 1.15f);
                 }
                 if (!_endedTransformGens.Contains(tGen)) {
-                    SpawnRemoteGroggyHurtbox(sender);
+                    // B10: If local remote timer paused just before late BossBreak arrived, still open the
+                    // bonus hurtbox for the remaining groggy window.
+                    float groggyWindow = _remoteBossLocallyPausedGen == tGen
+                        ? Max(0.25f, GroggySeconds - Max(0f, Time.unscaledTime - _bossEndsAt))
+                        : GroggySeconds;
+                    SpawnRemoteGroggyHurtbox(sender, groggyWindow);
                 }
                 break;
             }
@@ -2228,6 +2385,12 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                 uint tGen = r.ReadUInt32();
                 if (gen != _matchGen || tGen != _transformGen) break;
                 _endedTransformGens.Add(tGen);
+                // TC-02: Immediately destroy any open remote groggy hurtbox when authoritative BossExpire arrives.
+                if (_remoteGroggyHurtbox) {
+                    Destroy(_remoteGroggyHurtbox);
+                    _remoteGroggyHurtbox = null;
+                }
+                _remoteGroggyUntil = 0f;
                 Transform remotePos = FindRemotePlayerTransform(sender);
                 EndBossLocalInternal(broken: false);
                 // B09: Ensure expiry burst & knockback execute at most once per transform generation.
@@ -2294,6 +2457,10 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                 uint tGen = r.ReadUInt32();
                 if (gen != _matchGen || tGen != _transformGen) break;
                 _groggyBonusAwarded = true;
+                // TC-02: Play bonus hit VFX/SFX strictly upon authoritative confirmation.
+                Transform remote = FindRemotePlayerTransform(sender);
+                if (remote) NativeFx.SpawnFocusBurst(remote.position, 1.15f, 1.0f);
+                NativeFx.PlaySfx(NativeFx.TryGetTakeHitClip(), 0.72f, 1.05f);
                 HeroController.SilentInstance?.AddMPCharge(11);
                 break;
             }
@@ -2301,19 +2468,20 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
             case TrialEvent.MatchAbort: {
                 if (sender != _transport.PartnerPlayerId) break;
                 uint gen = ms.Position + 4 <= ms.Length ? r.ReadUInt32() : _matchGen;
-                // PR-01: If Host was still waiting for MatchStartAck, stay in Prep on the EXACT SAME _prepGen!
-                if (_transport.IsHost && _awaitingMatchStartAck && gen == _pendingMatchStartGen) {
-                    _awaitingMatchStartAck = false;
+                // PR-01: If Host was still waiting for MatchStartAck, cancel proposal and stay on the EXACT SAME _prepGen!
+                if (_transport.IsHost && _handshake.IsHostProposalPending && gen == _handshake.PendingMatchGen) {
+                    HostCancelPendingMatchStart();
                     ResetBothReady();
                     BroadcastConfigSync();
                     break;
                 }
-                // TC-01: Accept MatchAbort across active match, finish/2-frame transition gap, AND Prep Room.
+                // TC-01: Host ALWAYS honors MatchAbort for any scored round in the current session (even if next round
+                // already opened!) so a 3s timeout void can never leave a phantom win on the scoreboard.
                 bool validActive = (IsMatchActive || _finishingMatch) && gen == _matchGen;
+                bool hostVoidedPrior = _transport.IsHost && _series.VoidMatch(gen);
                 bool validLateGap = (IsPrepPhase || _beginArenaCoroutine != null) && (gen == _matchGen || gen == _lastFinishedMatchGen);
-                if (!validActive && !validLateGap) break;
+                if (!validActive && !validLateGap && !hostVoidedPrior) break;
                 _awaitingHostMatchEnd = false;
-                _series.VoidMatch(gen);
                 if (_transport.IsHost) {
                     BroadcastConfigSync();
                 }
@@ -2330,7 +2498,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
             }
 
             case TrialEvent.MatchEnd: {
-                // TC-02: Only Host is authoritative for MatchEnd; verify sender, generation, and valid winnerId.
+                // TC-02 & TC-12: Only Host is authoritative for MatchEnd & series score; Guest NEVER locally increments!
                 if (_transport.IsHost || !IsMatchActive || _finishingMatch || sender != _transport.PartnerPlayerId ||
                     ms.Position + 6 > ms.Length) break;
                 uint gen = r.ReadUInt32();
@@ -2340,14 +2508,33 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                 _awaitingHostMatchEnd = false;
                 _lastFinishedMatchGen = gen;
                 bool localWon = winnerId == _transport.LocalPlayerId;
-                _series.RecordRoundWin(hostWon: !localWon, gen);
+                if (ms.Position + 14 <= ms.Length) {
+                    byte winsTarget = r.ReadByte();
+                    byte hostWins = r.ReadByte();
+                    byte guestWins = r.ReadByte();
+                    bool hasLastWinner = r.ReadBoolean();
+                    bool lastWinnerIsHost = r.ReadBoolean();
+                    bool pendingAward = r.ReadBoolean();
+                    uint scoreSeq = r.ReadUInt32();
+                    uint lastScoredGen = r.ReadUInt32();
+                    _series.SyncFromHost(winsTarget, hostWins, guestWins, hasLastWinner, lastWinnerIsHost,
+                        pendingAward, scoreSeq: scoreSeq, newSession: false, lastScoredMatchGen: lastScoredGen);
+                }
                 _finishCoroutine = StartCoroutine(MatchFinishRoutine(localWon));
                 break;
             }
 
             case TrialEvent.LeaveTrial: {
-                // TE-04: Never abort a vanilla Colosseum run or mismatched session on a stale LeaveTrial packet!
+                // TE-03 & TE-04: Remember closed session IDs (so out-of-order LeaveTrial -> AcceptEntry -> PrepArrived
+                // never strands requester) AND never abort a vanilla Colosseum run or mismatched session!
                 uint sessionId = ms.Position + 4 <= ms.Length ? r.ReadUInt32() : 0u;
+                RememberClosedSession(sessionId);
+                if (_outgoingOffer && sessionId != 0u && sessionId == _outgoingInviteId) {
+                    _outgoingOffer = false;
+                    _outgoingInviteId = 0u;
+                    _hud.PrepPrompt = null;
+                    break;
+                }
                 bool activeInTrial = IsMatchActive || IsPrepPhase || _pendingStartAfterWarp ||
                     _beginArenaCoroutine != null || _loadout.IsActive;
                 if (!activeInTrial) break;
@@ -2428,6 +2615,8 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
 
     private void OnPartnerDisconnected(ushort _) {
         // TE-04: If only an invite offer was pending outside the Trial, clear the offer without warping or touching vanilla Colosseum!
+        _closedSessionIds.Clear();
+        _deferredNextPrepConfigSync = null;
         if (!IsMatchActive && !IsPrepPhase && !_pendingStartAfterWarp && !_loadout.IsActive && _beginArenaCoroutine == null) {
             if (_incomingOffer || _outgoingOffer) {
                 _incomingOffer = false;

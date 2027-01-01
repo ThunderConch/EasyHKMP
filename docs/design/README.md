@@ -28,12 +28,12 @@
 | `03-one-click-installer/` | [installer-spec.md](03-one-click-installer/installer-spec.md) | `easy-hkmp` 통합 완료 | **Win · macOS · Linux/Steam Deck 원클릭 설치기 & 순정 복원** — 압축 해제 없이 파일 1개로 자동 설치·백업·완전 순정 복원(`--uninstall`) |
 | `04-trial-of-rivals/` | [boss-brawl-gdd.md](04-trial-of-rivals/boss-brawl-gdd.md) | `easy-hkmp` 통합 완료 *(동기화: `feat/trial-of-rivals`)* | **결투의 시련 (Trial of Rivals)** — 3↔5스톡 · 4타 수집가 유리병 · 15초 보스 변신(**호넷 · 거짓 기사 · 그림**) · 40% 리키 버킷 · 준비실 석판/레버 · 채워지는 선승제 기둥 · 스킨 거울 석상 |
 | *(결정 기록)* | [open-design-decisions.md](open-design-decisions.md) | `easy-hkmp` 확정 기록 | `D-01`~`D-22` 배포·버전·기획·오디오 의사결정 확정 이력 |
-| *(감사 추적)* | [../qa/audit-325471d-resolution.md](../qa/audit-325471d-resolution.md) | `easy-hkmp` 해결 대조표 | 4차·3차 적대적 감사 전 항목(58건 + 신규 P1/P2) 수정·검증 대조표 |
+| *(감사 추적)* | [../qa/audit-68e404e-resolution.md](../qa/audit-68e404e-resolution.md) | `easy-hkmp` 최종 해결 대조표 | 최종 외부 적대적 재감사(`68e404e`, 48건) 전량 수정·변이·3-OS 검증 대조표 ([이전 58건 대조표](../qa/audit-325471d-resolution.md)) |
 
 ---
 
 ## 구현 현황 요약
 
-- **통합 완료 (`easy-hkmp`, `3.0.0-easy24-hybrid19` / 프로토콜 `trial-12`)**: Steam P2P 연결, 전용 코옵 프로필(벤치 전용 병합 · 세대 검증 메타 저장), 결정론적 씬 로드 엔티티 ID 부여 + 서버 권위 방별 필드 잡몹 공유(기본 ON) · 공유 보스 4단계 어그로, 동행(Carry), 벤치 워프(영혼 33), 단일 보스 테이블 소환 사인, 그림자 부활(누적 타격 추적 · 0.45s 귀환 동기화) & 크로스씬 원격 그림자 처치, 2인 외형 구분(`Three Prongs`), 2인 오디오 믹스 헤드룸, **결투의 시련 Phase 1+2 풀패키지(호넷 · 거짓 기사 · 그림 3대 역할군, 호스트 권위 세션/`_prepGen`/2단계 `MatchStartAck`, 준비실 채워지는 선승제 영혼 구슬 기둥 `∞`/2선승/3선승, 스킨 교체 거울 석상, 수집가 유리병 균열 강화)**, **3-OS 1-Click 설치기 & 매니페스트 v2(`EasyHKMP-backups/`) 검증 순정 복원(`--uninstall`)**
-- **보존 브랜치 (`feat/shade-revive`, `3.0.0-easy24-hybrid17` / 프로토콜 `shade-9`)**: 결투의 시련 미포함 Co-op + 그림자 부활 전용 스냅샷 (공통 수정 전량 이식 완료)
+- **통합 완료 (`easy-hkmp`, `3.0.0-easy24-hybrid20` / 프로토콜 `trial-13`)**: Steam P2P 연결, 전용 코옵 프로필(깊은 클론 스냅샷 · 비동기 저장 벤치 재병합 · JSON 사전 격리 삭제), 결정론적 씬 로드 엔티티 ID 부여 + 서버 순번 검증 `ShareFieldEnemies`(기본 ON) · 공유 보스 4단계 어그로, 동행(Carry), 벤치 워프(영혼 33 · 확인 중 95% 대기), 단일 보스 테이블 소환 사인(문 좌표 기준 이탈·역순 취소·선입장 수락), 그림자 부활(1회성 유한 전멸 유예 · 페이즈 공백 유지 · 연속 빈사 재스폰 · 0.45s 귀환 동기화) & 크로스씬 원격 그림자 처치, 2인 외형 구분(`Three Prongs`), 2인 오디오 믹스 헤드룸, **결투의 시련 Phase 1+2 풀패키지(호넷 · 거짓 기사 · 그림 3대 역할군, 3단계 `MatchStartCommit`/`Cancel` 개전 핸드셰이크 · 게스트 초기/토글 대기 잠금 · 호스트 단독 `ScoreSeq` & 지연 `MatchAbort` 역산 · 선딜 잔여시간 동기화 · 본체 접촉 피해 동적 억제 · 준비실 채워지는 선승제 영혼 구슬 기둥 `∞`/2선승/3선승 · 스킨 거울 석상 · 수집가 유리병 균열 강화)**, **3-OS 1-Click 설치기(실행별 트랜잭션 롤백 · `checksums.tsv`+PE/CLR 검증 · 구판 백업 편입 거부 · 0바이트 `SIBLING` 보호 · 엄격 LF 매니페스트 · 업데이터 원자 롤백) & 순정 복원(`--uninstall`)**
+- **보존 브랜치 (`feat/shade-revive`, `3.0.0-easy24-hybrid18` / 프로토콜 `shade-10`)**: 결투의 시련 미포함 Co-op + 그림자 부활 전용 스냅샷 (공통 수정 전량 이식 완료)
 - **추후 확장 (`Phase 3+`)**: 2인 Steam 원격 QA 완료 후 `IBrawlBoss` 규격 기반 본편 추가 보스 확장

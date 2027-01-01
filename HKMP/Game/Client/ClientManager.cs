@@ -242,7 +242,6 @@ internal class ClientManager : IClientManager {
     private bool _trialSavedPvpEnabled;
     private bool _trialNamesHiddenActive;
     private bool _trialSavedDisplayNames;
-    private readonly Dictionary<int, bool> _trialSavedDamageHero = new();
 
     internal void SetTrialPvpOverride(bool enabled) {
         // Silently toggle local PvP without posting any ChatBox system messages.
@@ -254,7 +253,7 @@ internal class ClientManager : IClientManager {
         } else if (!enabled && _trialPvpOverrideActive) {
             _trialPvpOverrideActive = false;
             _serverSettings.IsPvpEnabled = _trialSavedPvpEnabled;
-            _trialSavedDamageHero.Clear();
+            _playerManager.ClearBossBodyDamageSuppression();
             _playerManager.OnServerSettingsUpdated(true, false);
         }
     }
@@ -273,18 +272,7 @@ internal class ClientManager : IClientManager {
     }
 
     internal void SetRemotePlayerPvpBodySuppressed(ushort playerId, bool suppressed) {
-        if (!_playerData.TryGetValue(playerId, out var data) || !data.PlayerObject) return;
-        foreach (var dmg in data.PlayerObject.GetComponentsInChildren<DamageHero>(true)) {
-            if (!dmg) continue;
-            int id = dmg.GetInstanceID();
-            if (suppressed) {
-                if (!_trialSavedDamageHero.ContainsKey(id)) _trialSavedDamageHero[id] = dmg.enabled;
-                dmg.enabled = false;
-            } else if (_trialSavedDamageHero.TryGetValue(id, out bool prev)) {
-                dmg.enabled = prev;
-                _trialSavedDamageHero.Remove(id);
-            }
-        }
+        _playerManager.SetBossBodyDamageSuppressed(playerId, suppressed);
     }
 
     internal bool TryGetFriendHealth(ushort id, out int current, out int max) {
@@ -754,7 +742,7 @@ internal class ClientManager : IClientManager {
 
     /// <inheritdoc />
     public void Disconnect() {
-        _trialSavedDamageHero.Clear();
+        _playerManager.ClearBossBodyDamageSuppression();
         if (_netClient.IsConnected) {
             // Send the server that we are disconnecting
             Logger.Info("Sending PlayerDisconnect packet");

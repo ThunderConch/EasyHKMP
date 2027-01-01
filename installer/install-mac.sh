@@ -219,7 +219,8 @@ ask_folder() {
     step 'I could not find Hollow Knight by myself'
     if ! { : < /dev/tty; } 2> /dev/null; then
         fail "Install Hollow Knight in Steam first. If you have it already, download EasyHKMP-Installer.command (or extract EasyHKMP.zip) from $RELEASE_PAGE and run:
-  bash EasyHKMP-Installer.command \"/path/to/Hollow Knight\""
+  Single-file: bash EasyHKMP-Installer.command \"/path/to/Hollow Knight\"
+  From ZIP:    bash install-mac.sh \"/path/to/Hollow Knight\""
     fi
     echo 'If you have the game, type or paste the path of its folder.'
     echo 'To find it in Steam: right-click Hollow Knight, then Manage > Browse local files.'
@@ -263,22 +264,24 @@ use_game() { # FOLDER OR APP
 # Whether Steam is done with installing or updating the game
 steam_ready() { [ -z "$MANIFEST" ] || [ "$(steam_value StateFlags "$MANIFEST")" = 4 ]; }
 
-# Prints the line of VERSIONS for the installed game, or nothing if the mod does not work with it. The game's main file
+# Prints the line of VERSIONS for the given game DLL, or nothing if the mod does not work with it. The game's main file
 # contains its version as text, with or without the Modding API. The text comes after its length, so that a longer version
 # with the same start does not count. Uses octal escape so bash 3.2 handles it.
-find_version() {
-    local entry game octal length
-    [ -f "$GAME_DLL" ] || return 0
+find_version_of() { # DLL_PATH
+    local target=$1 entry game octal length
+    [ -f "$target" ] || return 0
     for entry in "${VERSIONS[@]}"; do
         game=${entry%%|*}
         octal=$(printf '%03o' $((${#game} * 2 + 1)))
         length=$(printf "\\$octal")
-        if LC_ALL=C tr -d '\000' < "$GAME_DLL" | LC_ALL=C grep -aF -- "$length$game" > /dev/null; then
+        if LC_ALL=C tr -d '\000' < "$target" | LC_ALL=C grep -aF -- "$length$game" > /dev/null; then
             printf '%s\n' "$entry"
             return 0
         fi
     done
 }
+
+find_version() { find_version_of "$GAME_DLL"; }
 
 game_running() {
     pgrep -i -x 'hollow_knight' > /dev/null 2>&1 ||
@@ -386,7 +389,7 @@ lumafly() { # check|change|check_remove|remove FOLDER [EXPECTED_SIG]
             my $entry = $mods->{NotInModlinksMods}{HKMP};
             exit 2 if ref($entry) ne "HASH";
             exit 3 if !$entry->{ModlinksMod};
-            if ($expected_sig ne "" && $expected_sig ne "-" && entry_sig($entry) ne lc($expected_sig)) {
+            if ($expected_sig eq "" || $expected_sig eq "-" || entry_sig($entry) ne lc($expected_sig)) {
                 exit 3;
             }
             exit 0 if $action eq "check_remove";
@@ -441,7 +444,7 @@ unregister_from_lumafly() { # OWNED (0|1) EXPECTED_SIG
         if [ "$rc" = 1 ] || [ "$rc" = 2 ]; then
             continue
         elif [ "$rc" = 3 ]; then
-            hint 'Preserved Lumafly HKMP entry (modified outside EasyHKMP).'
+            hint 'Preserved Lumafly HKMP entry (modified outside EasyHKMP or legacy manifest lacks signature).'
             return 1
         elif [ "$rc" != 0 ]; then
             hint "Could not inspect Lumafly's list of mods."
@@ -473,14 +476,56 @@ unregister_from_lumafly() { # OWNED (0|1) EXPECTED_SIG
 }
 
 is_valid_pe_dll() { # PATH
-    local size b0 b1
+    local size b0 b1 l0 l1 l2 l3 pe p0 p1 p2 p3 m0 m1 clr_off c0 c1 c2 c3
     [ -f "$1" ] || return 1
     size=$(wc -c < "$1" 2> /dev/null | tr -d '[:space:]')
-    [ -n "$size" ] && [ "$size" -ge 64 ] || return 1
+    [ -n "$size" ] && [ "$size" -ge 4096 ] || return 1
     read -r b0 b1 <<EOF
 $(od -An -t u1 -N 2 "$1" 2> /dev/null)
 EOF
-    [ "$b0" = 77 ] && [ "$b1" = 90 ]
+    [ "$b0" = 77 ] && [ "$b1" = 90 ] || return 1
+    read -r l0 l1 l2 l3 <<EOF
+$(od -An -t u1 -j 60 -N 4 "$1" 2> /dev/null)
+EOF
+    [ -n "$l3" ] || return 1
+    pe=$((l0 + l1 * 256 + l2 * 65536 + l3 * 16777216))
+    [ "$pe" -ge 64 ] && [ $((pe + 256)) -lt "$size" ] || return 1
+    read -r p0 p1 p2 p3 <<EOF
+$(od -An -t u1 -j "$pe" -N 4 "$1" 2> /dev/null)
+EOF
+    [ "$p0" = 80 ] && [ "$p1" = 69 ] && [ "$p2" = 0 ] && [ "$p3" = 0 ] || return 1
+    read -r m0 m1 <<EOF
+$(od -An -t u1 -j $((pe + 24)) -N 2 "$1" 2> /dev/null)
+EOF
+    if [ "$m0" = 11 ] && [ "$m1" = 1 ]; then clr_off=$((pe + 24 + 208))
+    elif [ "$m0" = 11 ] && [ "$m1" = 2 ]; then clr_off=$((pe + 24 + 224))
+    else return 1; fi
+    read -r c0 c1 c2 c3 <<EOF
+$(od -An -t u1 -j "$clr_off" -N 4 "$1" 2> /dev/null)
+EOF
+    [ -n "$c3" ] && [ $((c0 + c1 + c2 + c3)) -gt 0 ]
+}
+
+verify_payload_checksums() { # FILES_ROOT FOLDER
+    local cfile="$1/checksums.tsv" folder=$2 req rel fsize fsha found exp_size exp_sha actual_size actual_sha
+    [ -f "$cfile" ] || return 0
+    for req in HKMP.dll BouncyCastle.Cryptography.dll; do
+        found=0 exp_size='' exp_sha=''
+        while IFS=$'\t' read -r rel fsize fsha; do
+            rel=${rel%$'\r'}; fsize=${fsize%$'\r'}; fsha=${fsha%$'\r'}
+            case $rel in '' | \#*) continue ;; esac
+            if [ "$rel" = "$folder/$req" ]; then
+                found=1 exp_size=$fsize exp_sha=$fsha
+                break
+            fi
+        done < "$cfile"
+        [ "$found" = 1 ] || fail "Mod checksum manifest is missing required entry '$folder/$req'. Re-download EasyHKMP."
+        actual_size=$(wc -c < "$1/$folder/$req" 2> /dev/null | tr -d '[:space:]')
+        actual_sha=$(sha256 "$1/$folder/$req" 2> /dev/null) || actual_sha=''
+        if [ "$actual_size" != "$exp_size" ] || [ "$actual_sha" != "$exp_sha" ]; then
+            fail "Required mod file '$req' failed checksum verification. Re-extract or re-download EasyHKMP."
+        fi
+    done
 }
 
 is_modded_dll() { # PATH
@@ -538,6 +583,7 @@ manifest_get() { # KIND RELPATH -> prints "BEFORE<TAB>AFTER<TAB>BACKUP_REL"
     mf=$(manifest_file)
     [ -f "$mf" ] || return 1
     while IFS=$'\t' read -r kind rel before after bak; do
+        kind=${kind%$'\r'}; rel=${rel%$'\r'}; before=${before%$'\r'}; after=${after%$'\r'}; bak=${bak%$'\r'}
         case $kind in '' | \#*) continue ;; esac
         if [ "$kind" = "$1" ] && [ "$rel" = "$2" ]; then
             bak=$(manifest_default_bak "$kind" "$rel" "$bak")
@@ -552,11 +598,13 @@ manifest_set() { # KIND RELPATH BEFORE AFTER [BACKUP_REL]
     local mf tmp kind rel before after bak new_bak
     mf=$(manifest_file)
     tmp="$mf$NEW"
+    [ ! -d "$tmp" ] || return 1
     new_bak=${5:--}
     {
         printf '# EasyHKMP ownership manifest v2 (KIND\tRELPATH\tBEFORE_SHA256\tAFTER_SHA256\tBACKUP_REL)\n'
         if [ -f "$mf" ]; then
             while IFS=$'\t' read -r kind rel before after bak; do
+                kind=${kind%$'\r'}; rel=${rel%$'\r'}; before=${before%$'\r'}; after=${after%$'\r'}; bak=${bak%$'\r'}
                 case $kind in '' | \#*) continue ;; esac
                 if [ "$kind" = "$1" ] && [ "$rel" = "$2" ]; then continue; fi
                 bak=$(manifest_default_bak "$kind" "$rel" "$bak")
@@ -572,9 +620,11 @@ manifest_clear_kind() { # KIND
     mf=$(manifest_file)
     [ -f "$mf" ] || return 0
     tmp="$mf$NEW"
+    [ ! -d "$tmp" ] || return 1
     {
         printf '# EasyHKMP ownership manifest v2 (KIND\tRELPATH\tBEFORE_SHA256\tAFTER_SHA256\tBACKUP_REL)\n'
         while IFS=$'\t' read -r kind rel before after bak; do
+            kind=${kind%$'\r'}; rel=${rel%$'\r'}; before=${before%$'\r'}; after=${after%$'\r'}; bak=${bak%$'\r'}
             case $kind in '' | \#*) continue ;; esac
             [ "$kind" = "$1" ] && continue
             bak=$(manifest_default_bak "$kind" "$rel" "$bak")
@@ -588,9 +638,11 @@ manifest_del() { # KIND RELPATH
     mf=$(manifest_file)
     [ -f "$mf" ] || return 0
     tmp="$mf$NEW"
+    [ ! -d "$tmp" ] || return 1
     {
         printf '# EasyHKMP ownership manifest v2 (KIND\tRELPATH\tBEFORE_SHA256\tAFTER_SHA256\tBACKUP_REL)\n'
         while IFS=$'\t' read -r kind rel before after bak; do
+            kind=${kind%$'\r'}; rel=${rel%$'\r'}; before=${before%$'\r'}; after=${after%$'\r'}; bak=${bak%$'\r'}
             case $kind in '' | \#*) continue ;; esac
             if [ "$kind" = "$1" ] && [ "$rel" = "$2" ]; then continue; fi
             bak=$(manifest_default_bak "$kind" "$rel" "$bak")
@@ -699,15 +751,100 @@ backup_saves() {
     echo "Saved in: $BACKUP"
 }
 
+# Per-run transactional rollback store (Bash 3.2 safe): snapshots EVERY pre-existing target file (including
+# already-modded Assembly-CSharp.dll, siblings, mod files, and the prior manifest) before modifying Managed/.
+tx_begin() {
+    local mf orig_sha
+    TX_DIR="$TEMP/tx-rollback"
+    TX_ACTIVE=1
+    TX_COMMITTED=0
+    TX_SNAP_IDX=0
+    TX_MANIFEST_EXISTED=0
+    TX_SNAP_DESTS=()
+    TX_SNAP_FILES=()
+    TX_ADDED_FILES=()
+    TX_NEW_BACKUPS=()
+    TX_ADDED_DIRS=()
+    mkdir -p -- "$TX_DIR/files" || fail 'Could not prepare rollback snapshot directory.'
+    mf=$(manifest_file)
+    if [ -f "$mf" ]; then
+        orig_sha=$(sha256 "$mf") || fail 'Could not hash existing EasyHKMP install manifest.'
+        cp -p -- "$mf" "$TX_DIR/manifest.orig" || fail 'Could not snapshot existing EasyHKMP install manifest.'
+        [ "$(sha256 "$TX_DIR/manifest.orig")" = "$orig_sha" ] || fail 'Failed to verify snapshot of EasyHKMP install manifest.'
+        TX_MANIFEST_EXISTED=1
+    fi
+}
+
+tx_record_target() { # DEST_PATH
+    local dest=$1 existing snap orig_sha i
+    [ "$TX_ACTIVE" = 1 ] || return 0
+    i=0
+    while [ "$i" -lt ${#TX_SNAP_DESTS[@]} ]; do
+        [ "${TX_SNAP_DESTS[$i]}" = "$dest" ] && return 0
+        i=$((i + 1))
+    done
+    i=0
+    while [ "$i" -lt ${#TX_ADDED_FILES[@]} ]; do
+        [ "${TX_ADDED_FILES[$i]}" = "$dest" ] && return 0
+        i=$((i + 1))
+    done
+    if [ -f "$dest" ]; then
+        TX_SNAP_IDX=$((TX_SNAP_IDX + 1))
+        snap="$TX_DIR/files/snap_$TX_SNAP_IDX.bin"
+        orig_sha=$(sha256 "$dest") || return 1
+        cp -p -- "$dest" "$snap" || return 1
+        [ "$(sha256 "$snap")" = "$orig_sha" ] || return 1
+        TX_SNAP_DESTS[${#TX_SNAP_DESTS[@]}]=$dest
+        TX_SNAP_FILES[${#TX_SNAP_FILES[@]}]=$snap
+    else
+        TX_ADDED_FILES[${#TX_ADDED_FILES[@]}]=$dest
+    fi
+}
+
+tx_rollback() {
+    local i f mf
+    [ "$TX_ACTIVE" = 1 ] && [ "$TX_COMMITTED" = 0 ] || return 0
+    TX_ACTIVE=0
+    i=0
+    while [ "$i" -lt ${#TX_SNAP_DESTS[@]} ]; do
+        [ -f "${TX_SNAP_FILES[$i]}" ] && cp -p -- "${TX_SNAP_FILES[$i]}" "${TX_SNAP_DESTS[$i]}" 2> /dev/null || true
+        i=$((i + 1))
+    done
+    if [ ${#TX_ADDED_FILES[@]} -gt 0 ]; then
+        for f in "${TX_ADDED_FILES[@]}"; do
+            [ -f "$f" ] && rm -f -- "$f" 2> /dev/null || true
+        done
+    fi
+    if [ ${#TX_NEW_BACKUPS[@]} -gt 0 ]; then
+        for f in "${TX_NEW_BACKUPS[@]}"; do
+            [ -f "$f" ] && rm -f -- "$f" 2> /dev/null || true
+        done
+    fi
+    mf=$(manifest_file)
+    if [ "$TX_MANIFEST_EXISTED" = 1 ]; then
+        [ -f "$TX_DIR/manifest.orig" ] && cp -p -- "$TX_DIR/manifest.orig" "$mf" 2> /dev/null || true
+    elif [ -f "$mf" ]; then
+        rm -f -- "$mf" 2> /dev/null || true
+    fi
+    i=${#TX_ADDED_DIRS[@]}
+    while [ "$i" -gt 0 ]; do
+        i=$((i - 1))
+        rmdir -- "${TX_ADDED_DIRS[$i]}" 2> /dev/null || true
+    done
+    [ -d "$MANAGED/EasyHKMP-backups" ] && rmdir -- "$MANAGED/EasyHKMP-backups" 2> /dev/null || true
+}
+
+tx_commit() {
+    TX_COMMITTED=1
+    TX_ACTIVE=0
+}
+
 install_api() { # RELEASE NAME HASH
-    local zip="$TEMP/api.zip" files="$TEMP/api" file base main_before='' main_bak_rel='' api_sha cur_sha prior prior_before prior_after prior_bak
-    local op action_op kind rel before after bak i f
-    local -a new pending_ops rb_dests rb_baks rb_added
+    local zip="$TEMP/api.zip" files="$TEMP/api" file base main_before='' main_bak_rel='' api_sha cur_sha prior prior_before prior_after prior_bak bak_existed
+    local op action_op kind rel before after bak
+    local -a new pending_ops
     new=()
     pending_ops=()
-    rb_dests=()
-    rb_baks=()
-    rb_added=()
     step 'Installing the Modding API'
     echo 'Downloading from github.com/hk-modding/api ...'
     download "$API_URL/$1/$2.zip" "$zip" || fail 'Could not download the Modding API. Check your internet connection and try again.'
@@ -716,15 +853,17 @@ install_api() { # RELEASE NAME HASH
     [ -f "$files/Assembly-CSharp.dll" ] || fail 'The download of the Modding API is not complete.'
     [ -f "$files/libunityscenerepacker.dylib" ] || fail 'The download of the Modding API is not for Mac.'
 
-    # Phase 1: create & verify ALL backups inside EasyHKMP-backups/ BEFORE touching any game DLL!
+    # Phase 1: snapshot EVERY target file (including already-modded Assembly-CSharp.dll) and create & verify
+    # ALL long-term vanilla backups inside EasyHKMP-backups/ BEFORE touching any file in Managed/.
+    tx_record_target "$GAME_DLL" || fail 'Could not snapshot Assembly-CSharp.dll before modifying game files.'
     if is_valid_vanilla_dll "$GAME_DLL"; then
         resolve_owned_backup_rel MAIN Assembly-CSharp.dll
         main_bak_rel=$RESOLVED_BAK_REL
+        bak_existed=0; [ -f "$MANAGED/$main_bak_rel" ] && bak_existed=1
         backup_owned_file "$GAME_DLL" "$MANAGED/$main_bak_rel" ||
             fail 'Could not safely back up Assembly-CSharp.dll before modifying game files.'
+        [ "$bak_existed" = 1 ] || TX_NEW_BACKUPS[${#TX_NEW_BACKUPS[@]}]="$MANAGED/$main_bak_rel"
         main_before=$BACKUP_SHA
-        rb_dests[${#rb_dests[@]}]=$GAME_DLL
-        rb_baks[${#rb_baks[@]}]="$MANAGED/$main_bak_rel"
     fi
 
     # The game's main file goes last, so that the game stays unmodded if something goes wrong before
@@ -734,12 +873,15 @@ install_api() { # RELEASE NAME HASH
             Assembly-CSharp.dll) ;;
             *.dll | *.xml | *.dylib)
                 base=${file##*/}
+                tx_record_target "$MANAGED/$base" || fail "Could not snapshot $base before modifying game files."
                 api_sha=$(sha256 "$file") || fail "Could not hash downloaded $base."
                 if [ ! -e "$MANAGED/$base" ]; then
-                    if ! manifest_get SIBLING "$base" > /dev/null 2>&1; then
+                    if prior=$(manifest_get SIBLING "$base" 2> /dev/null); then
+                        IFS=$'\t' read -r prior_before prior_after prior_bak <<< "$prior"
+                        pending_ops[${#pending_ops[@]}]="SET|SIBLING|$base|$prior_before|$api_sha|$prior_bak"
+                    else
                         pending_ops[${#pending_ops[@]}]="SET|API_ADDED|$base|-|$api_sha|-"
                     fi
-                    rb_added[${#rb_added[@]}]="$MANAGED/$base"
                 else
                     cur_sha=$(sha256 "$MANAGED/$base") || fail "Could not hash existing $base."
                     if prior=$(manifest_get SIBLING "$base" 2> /dev/null); then
@@ -748,19 +890,19 @@ install_api() { # RELEASE NAME HASH
                             pending_ops[${#pending_ops[@]}]="SET|SIBLING|$base|$prior_before|$api_sha|$prior_bak"
                         else
                             resolve_owned_backup_rel SIBLING "$base"
+                            bak_existed=0; [ -f "$MANAGED/$RESOLVED_BAK_REL" ] && bak_existed=1
                             backup_owned_file "$MANAGED/$base" "$MANAGED/$RESOLVED_BAK_REL" ||
                                 fail "Could not safely back up $base before modifying game files."
-                            rb_dests[${#rb_dests[@]}]="$MANAGED/$base"
-                            rb_baks[${#rb_baks[@]}]="$MANAGED/$RESOLVED_BAK_REL"
+                            [ "$bak_existed" = 1 ] || TX_NEW_BACKUPS[${#TX_NEW_BACKUPS[@]}]="$MANAGED/$RESOLVED_BAK_REL"
                             pending_ops[${#pending_ops[@]}]="DEL|API_ADDED|$base|-|-|-"
                             pending_ops[${#pending_ops[@]}]="SET|SIBLING|$base|$BACKUP_SHA|$api_sha|$RESOLVED_BAK_REL"
                         fi
                     elif [ "$cur_sha" != "$api_sha" ]; then
                         resolve_owned_backup_rel SIBLING "$base"
+                        bak_existed=0; [ -f "$MANAGED/$RESOLVED_BAK_REL" ] && bak_existed=1
                         backup_owned_file "$MANAGED/$base" "$MANAGED/$RESOLVED_BAK_REL" ||
                             fail "Could not safely back up $base before modifying game files."
-                        rb_dests[${#rb_dests[@]}]="$MANAGED/$base"
-                        rb_baks[${#rb_baks[@]}]="$MANAGED/$RESOLVED_BAK_REL"
+                        [ "$bak_existed" = 1 ] || TX_NEW_BACKUPS[${#TX_NEW_BACKUPS[@]}]="$MANAGED/$RESOLVED_BAK_REL"
                         pending_ops[${#pending_ops[@]}]="DEL|API_ADDED|$base|-|-|-"
                         pending_ops[${#pending_ops[@]}]="SET|SIBLING|$base|$BACKUP_SHA|$api_sha|$RESOLVED_BAK_REL"
                     fi
@@ -776,60 +918,24 @@ install_api() { # RELEASE NAME HASH
         pending_ops[${#pending_ops[@]}]="SET|MAIN|Assembly-CSharp.dll|$prior_before|$api_sha|$prior_bak"
     fi
 
-    # Phase 2: replace files and commit manifest; roll back ALL changed game files if either step fails
+    # Phase 2: replace files and commit API manifest rows (any failure invokes tx_rollback via finish())
     if [ ${#new[@]} -gt 0 ]; then
-        if ! replace_files "$MANAGED" "${new[@]}" "$files/Assembly-CSharp.dll"; then
-            i=0
-            while [ "$i" -lt ${#rb_dests[@]} ]; do
-                [ -f "${rb_baks[$i]}" ] && cp -p -- "${rb_baks[$i]}" "${rb_dests[$i]}" 2> /dev/null || true
-                i=$((i + 1))
-            done
-            if [ ${#rb_added[@]} -gt 0 ]; then
-                for f in "${rb_added[@]}"; do rm -f -- "$f" 2> /dev/null || true; done
-            fi
+        replace_files "$MANAGED" "${new[@]}" "$files/Assembly-CSharp.dll" ||
             fail 'Could not change the game folder. Is the disk full?'
-        fi
     else
-        if ! replace_files "$MANAGED" "$files/Assembly-CSharp.dll"; then
-            i=0
-            while [ "$i" -lt ${#rb_dests[@]} ]; do
-                [ -f "${rb_baks[$i]}" ] && cp -p -- "${rb_baks[$i]}" "${rb_dests[$i]}" 2> /dev/null || true
-                i=$((i + 1))
-            done
-            if [ ${#rb_added[@]} -gt 0 ]; then
-                for f in "${rb_added[@]}"; do rm -f -- "$f" 2> /dev/null || true; done
-            fi
+        replace_files "$MANAGED" "$files/Assembly-CSharp.dll" ||
             fail 'Could not change the game folder. Is the disk full?'
-        fi
     fi
 
     if [ ${#pending_ops[@]} -gt 0 ]; then
         for op in "${pending_ops[@]}"; do
             IFS='|' read -r action_op kind rel before after bak <<< "$op"
             if [ "$action_op" = DEL ]; then
-                manifest_del "$kind" "$rel" || {
-                    i=0
-                    while [ "$i" -lt ${#rb_dests[@]} ]; do
-                        [ -f "${rb_baks[$i]}" ] && cp -p -- "${rb_baks[$i]}" "${rb_dests[$i]}" 2> /dev/null || true
-                        i=$((i + 1))
-                    done
-                    if [ ${#rb_added[@]} -gt 0 ]; then
-                        for f in "${rb_added[@]}"; do rm -f -- "$f" 2> /dev/null || true; done
-                    fi
+                manifest_del "$kind" "$rel" ||
                     fail 'Could not write EasyHKMP install manifest; rolled back game files.'
-                }
             else
-                manifest_set "$kind" "$rel" "$before" "$after" "$bak" || {
-                    i=0
-                    while [ "$i" -lt ${#rb_dests[@]} ]; do
-                        [ -f "${rb_baks[$i]}" ] && cp -p -- "${rb_baks[$i]}" "${rb_dests[$i]}" 2> /dev/null || true
-                        i=$((i + 1))
-                    done
-                    if [ ${#rb_added[@]} -gt 0 ]; then
-                        for f in "${rb_added[@]}"; do rm -f -- "$f" 2> /dev/null || true; done
-                    fi
+                manifest_set "$kind" "$rel" "$before" "$after" "$bak" ||
                     fail 'Could not write EasyHKMP install manifest; rolled back game files.'
-                }
             fi
         done
     fi
@@ -861,14 +967,20 @@ install_mod() { # SOURCE
         mod_files[${#mod_files[@]}]=$file
     done
     [ ${#mod_files[@]} -gt 0 ] || fail 'The download of Easy HKMP is not complete. Try again.'
-    mkdir -p -- "$target" || {
-        can_write_dir "$MANAGED" || permission_fail
-        fail 'Could not change the game folder. Is the disk full?'
-    }
+    if [ ! -d "$target" ]; then
+        mkdir -p -- "$target" || {
+            can_write_dir "$MANAGED" || permission_fail
+            fail 'Could not change the game folder. Is the disk full?'
+        }
+        TX_ADDED_DIRS[${#TX_ADDED_DIRS[@]}]=$target
+    fi
+    for file in "${mod_files[@]}"; do
+        base=${file##*/}
+        tx_record_target "$target/$base" || fail "Could not snapshot $base before modifying mod folder."
+    done
     replace_files "$target" "${mod_files[@]}" || fail 'Could not change the game folder. Is the disk full?'
     manifest_clear_kind MOD_FILE || fail 'Could not update EasyHKMP install manifest.'
-    for file in "$1"/*; do
-        [ -f "$file" ] || continue
+    for file in "${mod_files[@]}"; do
         base=${file##*/}
         fsha=$(sha256 "$target/$base") || fail "Could not hash installed $base."
         manifest_set MOD_FILE "Mods/HKMP/$base" - "$fsha" - || fail 'Could not record mod file in EasyHKMP manifest.'
@@ -885,8 +997,9 @@ choose_game() { # MANIFESTS
     if ! { : < /dev/tty; } 2> /dev/null; then
         for manifest in "${@:2}"; do
             hint "There is another copy of the game: $(game_folder "$manifest")"
-            hint "To use the mod there, download EasyHKMP-Installer.command (or EasyHKMP.zip) from $RELEASE_PAGE and run:"
-            printf '  bash EasyHKMP-Installer.command %q\n' "$(game_folder "$manifest")"
+            hint "To use the mod there, download EasyHKMP-Installer.command (or extract EasyHKMP.zip) from $RELEASE_PAGE and run:"
+            printf '  Single-file: bash EasyHKMP-Installer.command %q\n' "$(game_folder "$manifest")"
+            printf '  From ZIP:    bash install-mac.sh %q\n' "$(game_folder "$manifest")"
         done
         return 0
     fi
@@ -909,6 +1022,7 @@ choose_game() { # MANIFESTS
 
 finish() {
     local code=$?
+    tx_rollback
     [ -z "$TEMP" ] || rm -rf -- "$TEMP"
     # Only there if something went wrong
     [ -z "$MANAGED" ] || rm -f -- "$MANAGED"/*"$NEW" "$MANAGED/EasyHKMP-backups"/*"$NEW" "$MANAGED/Mods/HKMP"/*"$NEW" 2> /dev/null
@@ -949,12 +1063,18 @@ uninstall_all() {
         fi
         restored=1
     elif [ -n "$main_before" ]; then
+        local cur_game_entry bak_game_entry bak_ver_ok=1
+        cur_game_entry=$(find_version_of "$GAME_DLL")
+        bak_game_entry=''; [ -f "$own_bak" ] && bak_game_entry=$(find_version_of "$own_bak")
+        if [ -n "$cur_game_entry" ] && [ -n "$bak_game_entry" ] && [ "${cur_game_entry%%|*}" != "${bak_game_entry%%|*}" ]; then
+            bak_ver_ok=0
+        fi
         if [ "$cur_main_sha" != "$main_after" ]; then
             partial=1
             keep_rows[${#keep_rows[@]}]="MAIN	Assembly-CSharp.dll	$main_before	$main_after	$main_bak_rel"
             hint '현재 Assembly-CSharp.dll이 EasyHKMP가 설치한 사본과 달라(다른 버전/도구로 교체됨) 덮어쓰지 않고 보존했습니다.'
             hint 'Current Assembly-CSharp.dll differs from the EasyHKMP-installed copy (replaced externally); preserved both current DLL and backup.'
-        elif [ -f "$own_bak" ] && is_valid_vanilla_dll "$own_bak" && [ "$(sha256 "$own_bak")" = "$main_before" ]; then
+        elif [ -f "$own_bak" ] && is_valid_vanilla_dll "$own_bak" && [ "$bak_ver_ok" = 1 ] && [ "$(sha256 "$own_bak")" = "$main_before" ]; then
             if cp -p -- "$own_bak" "$GAME_DLL$NEW" &&
                 [ "$(sha256 "$GAME_DLL$NEW")" = "$main_before" ] &&
                 mv -f -- "$GAME_DLL$NEW" "$GAME_DLL"; then
@@ -988,6 +1108,7 @@ uninstall_all() {
     # Process ONLY manifest-owned SIBLING and API_ADDED files (never touch unrelated *.vanilla.bak or user files)
     if [ -f "$mf" ]; then
         while IFS=$'\t' read -r kind rel before after bak; do
+            kind=${kind%$'\r'}; rel=${rel%$'\r'}; before=${before%$'\r'}; after=${after%$'\r'}; bak=${bak%$'\r'}
             case $kind in '' | \#*) continue ;; esac
             bak=$(manifest_default_bak "$kind" "$rel" "$bak")
             if [ "$kind" = SIBLING ] || [ "$kind" = API_ADDED ]; then
@@ -1053,11 +1174,9 @@ uninstall_all() {
                                 keep_rows[${#keep_rows[@]}]="$kind	$rel	$before	$after	$bak"
                             fi
                         else
-                            echo "Preserved updated $rel (differs from Modding API hash)."
-                            if [ "$bak_sha" = "$before" ] && ! rm_checked "$sib_bak"; then
-                                partial=1
-                                keep_rows[${#keep_rows[@]}]="$kind	$rel	$before	$after	$bak"
-                            fi
+                            partial=1
+                            keep_rows[${#keep_rows[@]}]="$kind	$rel	$before	$after	$bak"
+                            hint "Preserved changed/damaged $rel AND its verified EasyHKMP backup (hash differs from both before/after install)."
                         fi
                     fi
                 elif [ "$kind" = API_ADDED ]; then
@@ -1095,6 +1214,7 @@ uninstall_all() {
     step 'Removing Easy HKMP mod files'
     if [ -f "$mf" ]; then
         while IFS=$'\t' read -r kind rel before after bak; do
+            kind=${kind%$'\r'}; rel=${rel%$'\r'}; before=${before%$'\r'}; after=${after%$'\r'}; bak=${bak%$'\r'}
             case $kind in '' | \#*) continue ;; esac
             bak=$(manifest_default_bak "$kind" "$rel" "$bak")
             if [ "$kind" = MOD_FILE ]; then
@@ -1128,6 +1248,7 @@ uninstall_all() {
     if [ "$owned_mod_count" -gt 0 ]; then
         if [ -f "$hkmp_dir/EasyHKMP-updater-temp.txt" ]; then
             while IFS= read -r uline; do
+                uline=${uline%$'\r'}
                 case $uline in
                     .easyhkmp-upd-*)
                         case $uline in */* | *..*) continue ;; esac
@@ -1210,6 +1331,8 @@ main() {
     local -a manifests
     manifests=()
     MANIFEST='' TEMP='' MANAGED='' APP='' GAME=''
+    TX_ACTIVE=0 TX_COMMITTED=0 TX_DIR='' TX_SNAP_IDX=0 TX_MANIFEST_EXISTED=0
+    TX_SNAP_DESTS=() TX_SNAP_FILES=() TX_ADDED_FILES=() TX_NEW_BACKUPS=() TX_ADDED_DIRS=()
 
     if [ -n "$SCRIPT" ] && [ -f "$SCRIPT" ]; then
         here=$(resolve_dir "$(dirname -- "$SCRIPT")")
@@ -1340,6 +1463,7 @@ main() {
         fail 'Required mod file HKMP.dll is missing, empty, or invalid.'
     is_valid_pe_dll "$here/files/$folder/BouncyCastle.Cryptography.dll" ||
         fail 'Required mod dependency BouncyCastle.Cryptography.dll is missing, empty, or invalid.'
+    verify_payload_checksums "$here/files" "$folder"
 
     if game_running; then
         step 'Please close Hollow Knight. The installer then continues by itself.'
@@ -1357,23 +1481,37 @@ main() {
     done
 
     backup_saves
-    # Pre-manifest EasyHKMP upgrade migration: copy valid legacy Assembly-CSharp.dll.vanilla.bak into EasyHKMP-backups/
-    # without modifying or deleting the original file when upgrading an existing pre-manifest EasyHKMP install.
+    tx_begin
+    # Pre-manifest EasyHKMP upgrade migration: adopt Managed/Assembly-CSharp.dll.vanilla.bak ONLY if
+    # Mods/HKMP/HKMP.dll exists, current Assembly-CSharp.dll is modded, candidate is valid vanilla, AND its
+    # embedded game version strictly matches the installed game version.
     if ! manifest_get MAIN Assembly-CSharp.dll > /dev/null 2>&1 &&
        [ -f "$MANAGED/Mods/HKMP/HKMP.dll" ] &&
+       is_modded_dll "$GAME_DLL" &&
        ! is_valid_vanilla_dll "$GAME_DLL" &&
        is_valid_vanilla_dll "$GAME_DLL.vanilla.bak"; then
-        resolve_owned_backup_rel MAIN Assembly-CSharp.dll
-        if backup_owned_file "$GAME_DLL.vanilla.bak" "$MANAGED/$RESOLVED_BAK_REL"; then
-            local cur_modded_sha=''
-            cur_modded_sha=$(sha256 "$GAME_DLL" 2> /dev/null) || cur_modded_sha=''
-            if [ -n "$cur_modded_sha" ]; then
-                manifest_set MAIN Assembly-CSharp.dll "$BACKUP_SHA" "$cur_modded_sha" "$RESOLVED_BAK_REL" || true
+        local legacy_entry='' legacy_game='' adopt_existed=0
+        legacy_entry=$(find_version_of "$GAME_DLL.vanilla.bak")
+        legacy_game=${legacy_entry%%|*}
+        if [ -n "$legacy_game" ] && [ "$legacy_game" = "$game" ]; then
+            resolve_owned_backup_rel MAIN Assembly-CSharp.dll
+            [ -f "$MANAGED/$RESOLVED_BAK_REL" ] && adopt_existed=1
+            if backup_owned_file "$GAME_DLL.vanilla.bak" "$MANAGED/$RESOLVED_BAK_REL"; then
+                [ "$adopt_existed" = 1 ] || TX_NEW_BACKUPS[${#TX_NEW_BACKUPS[@]}]="$MANAGED/$RESOLVED_BAK_REL"
+                local cur_modded_sha=''
+                cur_modded_sha=$(sha256 "$GAME_DLL" 2> /dev/null) || cur_modded_sha=''
+                if [ -n "$cur_modded_sha" ]; then
+                    manifest_set MAIN Assembly-CSharp.dll "$BACKUP_SHA" "$cur_modded_sha" "$RESOLVED_BAK_REL" ||
+                        fail 'Could not write EasyHKMP install manifest; rolled back game files.'
+                fi
             fi
+        else
+            hint "Preserved legacy Assembly-CSharp.dll.vanilla.bak without adopting (version '${legacy_game:-unknown}' != '$game')."
         fi
     fi
     install_api "$release" "$name" "$mac_hash"
     install_mod "$here/files/$folder"
+    tx_commit
     move_other_hkmp "$MANAGED/Mods"
     register_with_lumafly
 

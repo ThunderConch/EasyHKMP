@@ -61,6 +61,7 @@ namespace EasyHKMP.HybridCoop.Infra
         private readonly EasyHKMPTransportAdapter _adapter;
         private bool _protectVanillaSave;
         private int _protectedSlot;
+        private int _freshProfileSlot;
         private HybridCoopSaveFile _snapshot;
         private PlayerIndividualSaveData _resumePosition;
         private PlayerIndividualSaveData _initialSpawn;
@@ -127,6 +128,17 @@ namespace EasyHKMP.HybridCoop.Infra
             _trialSaveEpoch++;
             Benches.Clear();
             _protectedSlot = slotId;
+            _freshProfileSlot = slotId;
+            // Quarantine/remove any stray pre-existing metadata for this slot before starting a fresh profile (N14).
+            string path = GetCoopSavePath(slotId, true);
+            if (CoopSlotMetadataStore.TryQuarantineBeforeClear(path, out string quarantined))
+            {
+                CoopSlotMetadataStore.CompleteClear(path, quarantined, true);
+            }
+            else
+            {
+                Logger.LogWarn($"[HybridCoop] Could not remove stale slot {slotId} metadata before new profile; ignoring disk metadata until first confirmed save.");
+            }
             _snapshot = new HybridCoopSaveFile { SlotId = slotId };
             _resumePosition = null;
             _initialSpawn = null;
@@ -152,16 +164,25 @@ namespace EasyHKMP.HybridCoop.Infra
                 return;
             }
 
+            // N14: Quarantine co-op metadata BEFORE invoking native ClearSaveFile. If JSON cannot be moved
+            // (e.g., locked/read-only), abort before deleting user{slot}.dat so a new profile can never inherit old metadata.
             string path = GetCoopSavePath(slotId, true);
+            if (!CoopSlotMetadataStore.TryQuarantineBeforeClear(path, out string quarantined))
+            {
+                Logger.LogError($"[HybridCoop] Could not quarantine slot {slotId} metadata before clear; aborted slot clear to prevent stale metadata leak.");
+                callback?.Invoke(false);
+                return;
+            }
+
             orig(game, slotId, cleared =>
             {
-                if (cleared)
+                bool ok = CoopSlotMetadataStore.CompleteClear(path, quarantined, cleared);
+                if (ok && _protectedSlot == slotId)
                 {
-                    try { File.Delete(path); }
-                    catch (IOException ex) { Logger.LogError($"[HybridCoop] Could not clear slot {slotId} metadata: {ex.Message}"); }
-                    catch (UnauthorizedAccessException ex) { Logger.LogError($"[HybridCoop] Could not clear slot {slotId} metadata: {ex.Message}"); }
+                    _snapshot = null;
+                    if (_freshProfileSlot == slotId) _freshProfileSlot = 0;
                 }
-                callback?.Invoke(cleared);
+                callback?.Invoke(ok);
             });
         }
 
@@ -340,6 +361,7 @@ namespace EasyHKMP.HybridCoop.Infra
             _protectVanillaSave = false;
             Benches.Clear();
             _protectedSlot = 0;
+            _freshProfileSlot = 0;
             _snapshot = null;
             _resumePosition = null;
             _initialSpawn = null;
@@ -387,8 +409,24 @@ namespace EasyHKMP.HybridCoop.Infra
                             capturedSave != null &&
                             HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive != true)
                         {
+                            // N16: Re-merge any benches discovered while the async .dat save was in flight.
+                            string localSteamId = _transport.LocalSteamId ?? "local";
+                            capturedSave.Players ??= new List<PlayerIndividualSaveData>();
+                            var localEntry = capturedSave.Players.Find(p => p.SteamId == localSteamId);
+                            if (localEntry == null)
+                            {
+                                localEntry = new PlayerIndividualSaveData { SteamId = localSteamId };
+                                capturedSave.Players.Add(localEntry);
+                            }
+                            localEntry.Benches ??= new List<BenchVisit>();
+                            CoopBenchMergePolicy.MergeMissingBenches(localEntry.Benches, Benches.Values, b => b.Key);
+
                             bool metaOk = SaveCapturedSnapshot(expectedSlot, true, capturedSave);
-                            if (metaOk) Logger.Log($"[HybridCoop] Saved dedicated co-op slot {expectedSlot}.");
+                            if (metaOk)
+                            {
+                                if (_freshProfileSlot == expectedSlot) _freshProfileSlot = 0;
+                                Logger.Log($"[HybridCoop] Saved dedicated co-op slot {expectedSlot}.");
+                            }
                             else ok = false;
                         }
                         else
@@ -429,15 +467,20 @@ namespace EasyHKMP.HybridCoop.Infra
             SaveBenchListOnly(_protectedSlot, UsesDedicatedProfiles);
         }
 
+        private static HybridCoopSaveFile CloneSnapshot(HybridCoopSaveFile src) =>
+            src == null ? null : JsonConvert.DeserializeObject<HybridCoopSaveFile>(JsonConvert.SerializeObject(src));
+
         private bool SaveBenchListOnly(int slotId, bool dedicated)
         {
             if (HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive == true ||
                 EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession) return false;
             if (slotId <= 0) return false;
             string path = GetCoopSavePath(slotId, dedicated);
-            var existing = ReadSnapshot(path) ?? (_protectedSlot == slotId && _snapshot != null
-                ? JsonConvert.DeserializeObject<HybridCoopSaveFile>(JsonConvert.SerializeObject(_snapshot))
-                : new HybridCoopSaveFile { SlotId = slotId });
+            // N13: Only ever base bench persistence on disk JSON (unless fresh profile) or an immutable clone of
+            // the previously committed _snapshot (NEVER an uncommitted BuildSnapshotModel draft).
+            HybridCoopSaveFile existing = (_freshProfileSlot != slotId ? ReadSnapshot(path) : null)
+                ?? (_protectedSlot == slotId && _snapshot != null ? CloneSnapshot(_snapshot) : null)
+                ?? new HybridCoopSaveFile { SlotId = slotId };
             string steamId = _transport.LocalSteamId ?? "local";
             existing.Players ??= new List<PlayerIndividualSaveData>();
             var individual = existing.Players.Find(p => p.SteamId == steamId);
@@ -465,21 +508,22 @@ namespace EasyHKMP.HybridCoop.Infra
             if (save == null || slotId <= 0) return false;
             if (HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive == true ||
                 EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession) return false;
+            string path = GetCoopSavePath(slotId, dedicated);
+            string writtenPath = path + ".tmp";
             try
             {
-                string path = GetCoopSavePath(slotId, dedicated);
-                string writtenPath = path + ".tmp";
                 File.WriteAllText(writtenPath, JsonConvert.SerializeObject(save, Formatting.Indented));
                 if (File.Exists(path))
                     File.Replace(writtenPath, path, null);
                 else
                     File.Move(writtenPath, path);
-                _snapshot = save;
+                _snapshot = CloneSnapshot(save);
                 _protectedSlot = slotId;
                 return true;
             }
             catch (Exception e)
             {
+                try { if (File.Exists(writtenPath)) File.Delete(writtenPath); } catch { }
                 Logger.LogError($"[HybridCoop] Could not write co-op slot {slotId}: {e.Message}");
                 return false;
             }
@@ -496,8 +540,11 @@ namespace EasyHKMP.HybridCoop.Infra
             if (slotId <= 0 || PlayerData.instance == null ||
                 HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive == true) return null;
             string path = GetCoopSavePath(slotId, dedicated);
-            var save = _protectedSlot == slotId && _snapshot != null ? _snapshot :
-                ReadSnapshot(path) ?? new HybridCoopSaveFile { SlotId = slotId };
+            // N13: Always construct a detached clone so uncommitted pickups/flags NEVER mutate _snapshot
+            // before native .dat SaveGame completes with saved == true.
+            var save = (_protectedSlot == slotId && _snapshot != null ? CloneSnapshot(_snapshot) : null)
+                ?? (_freshProfileSlot != slotId ? ReadSnapshot(path) : null)
+                ?? new HybridCoopSaveFile { SlotId = slotId };
             save.SharedBoolFlags = new List<string>(_itemSync.SharedBoolFlags);
             save.CollectedUniquePickups = new List<string>(_itemSync.CollectedUniquePickups);
             save.CollectedPickupRewards = new Dictionary<string, int>();
@@ -510,7 +557,11 @@ namespace EasyHKMP.HybridCoop.Infra
             if (coop?.NpcVote != null)
                 save.NpcDecisions = new List<string>(coop.NpcVote.Decisions);
             if (coop?.Config != null)
-                save.HostConfig = coop.Config;
+            {
+                var cfgCopy = new HostConfigSettings();
+                cfgCopy.CopyFrom(coop.Config);
+                save.HostConfig = cfgCopy;
+            }
 
             string steamId = _transport.LocalSteamId ?? "local";
             var player = PlayerData.instance;
@@ -586,8 +637,10 @@ namespace EasyHKMP.HybridCoop.Infra
                 // Always reset per-slot host rules to defaults first so settings never bleed from a prior slot (N12).
                 coop?.Config?.ResetRulesToDefaults();
 
-                _snapshot = ReadSnapshot(GetCoopSavePath(slotId, UsesDedicatedProfiles));
-                if (_snapshot == null)
+                _snapshot = _freshProfileSlot == slotId
+                    ? new HybridCoopSaveFile { SlotId = slotId }
+                    : ReadSnapshot(GetCoopSavePath(slotId, UsesDedicatedProfiles));
+                if (_snapshot == null || _freshProfileSlot == slotId)
                 {
                     coop?.NpcVote?.FlushPendingDecisions();
                     return;

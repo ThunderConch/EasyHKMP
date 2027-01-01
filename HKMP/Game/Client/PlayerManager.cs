@@ -93,6 +93,8 @@ internal class PlayerManager {
     /// </summary>
     private readonly Dictionary<ushort, GameObject> _activePlayers;
 
+    private readonly HashSet<ushort> _bossBodyDamageSuppressed = new();
+
     private readonly Func<bool> _isHybridRoom;
 
     public PlayerManager(
@@ -796,13 +798,44 @@ internal class PlayerManager {
     /// </summary>
     /// <param name="pvpOrBodyDamageChanged">Whether the PvP or body damage settings changed.</param>
     /// <param name="displayNamesChanged">Whether the display names setting changed.</param>
+    /// <summary>
+    /// B11: Suppress or restore a remote player's contact DamageHero while transformed into a Trial boss.
+    /// Recomputes live from current ServerSettings and teams on restore so mid-transform /set bodydamage changes apply cleanly.
+    /// </summary>
+    internal void SetBossBodyDamageSuppressed(ushort playerId, bool suppressed) {
+        if (suppressed) _bossBodyDamageSuppressed.Add(playerId);
+        else _bossBodyDamageSuppressed.Remove(playerId);
+
+        if (_playerData.TryGetValue(playerId, out var playerData) && playerData.IsInLocalScene) {
+            ToggleBodyDamage(playerData, ComputeBodyDamageEnabled(playerData));
+        }
+    }
+
+    internal void ClearBossBodyDamageSuppression() {
+        if (_bossBodyDamageSuppressed.Count == 0) return;
+        _bossBodyDamageSuppressed.Clear();
+        foreach (var playerData in _playerData.Values) {
+            if (playerData.IsInLocalScene) {
+                ToggleBodyDamage(playerData, ComputeBodyDamageEnabled(playerData));
+            }
+        }
+    }
+
+    private bool ComputeBodyDamageEnabled(ClientPlayerData playerData) {
+        if (!_serverSettings.IsPvpEnabled || !_serverSettings.IsBodyDamageEnabled) return false;
+        if (!_serverSettings.TeamsEnabled) return true;
+        return playerData.Team != LocalPlayerTeam ||
+               playerData.Team.Equals(Team.None) ||
+               LocalPlayerTeam.Equals(Team.None);
+    }
+
     public void OnServerSettingsUpdated(bool pvpOrBodyDamageChanged, bool displayNamesChanged) {
         if (pvpOrBodyDamageChanged) {
             // Loop over all player objects
             foreach (var playerData in _playerData.Values) {
                 if (playerData.IsInLocalScene) {
-                    // Enable the DamageHero component based on whether both PvP and body damage are enabled
-                    ToggleBodyDamage(playerData, _serverSettings.IsPvpEnabled && _serverSettings.IsBodyDamageEnabled);
+                    // Enable the DamageHero component based on live PvP, body damage, team rules, and boss suppression (B11)
+                    ToggleBodyDamage(playerData, ComputeBodyDamageEnabled(playerData));
                 }
             }
         }
@@ -866,14 +899,20 @@ internal class PlayerManager {
             return;
         }
 
+        // B11: Never re-enable contact DamageHero while this remote player is actively transformed into a Trial boss.
+        bool effectiveEnabled = enabled && !_bossBodyDamageSuppressed.Contains(playerData.Id);
+
         // We need to move the player object to the correct layer so it can interact with nail swings etc.
         // Also toggle the enabled state of the DamageHero component
-        if (enabled) {
+        if (effectiveEnabled) {
             playerObject.layer = 11;
-            playerObject.GetComponent<DamageHero>().enabled = true;
+            var primary = playerObject.GetComponent<DamageHero>();
+            if (primary) primary.enabled = true;
         } else {
             playerObject.layer = 9;
-            playerObject.GetComponent<DamageHero>().enabled = false;
+            foreach (var dmg in playerObject.GetComponentsInChildren<DamageHero>(true)) {
+                if (dmg) dmg.enabled = false;
+            }
         }
     }
 }

@@ -37,7 +37,7 @@ internal sealed class FalseKnightBrawlBoss : IBrawlBoss {
     private Action<int, uint, bool, float> _onRemoteHitReceived;
     private Action<int, Vector2> _onRemoteAttackHitLocal;
     private Func<bool> _isRoarLocked;
-    private Action<BossAttackSlot, uint> _onLocalActionEnd;
+    private Action<BossAttackSlot, uint, bool, Vector2, float> _onLocalActionEnd;
     private Action<Vector2, float, uint> _onLocalLandImpact;
 
     private GameObject _visualRoot;
@@ -65,6 +65,7 @@ internal sealed class FalseKnightBrawlBoss : IBrawlBoss {
     private float _actionDuration;
     private float _actionFacing = 1f;
     private bool _actionImpactFired;
+    private Vector2 _lastLandPos;
     private Vector3 _remotePrevPos;
     private float _remoteActionLockUntil;
     private uint _remoteLockActionId;
@@ -81,7 +82,7 @@ internal sealed class FalseKnightBrawlBoss : IBrawlBoss {
         Action<int, uint, bool, float> onRemoteHitReceived,
         Action<int, Vector2> onRemoteAttackHitLocal,
         Func<bool> isRoarLocked = null,
-        Action<BossAttackSlot, uint> onLocalActionEnd = null,
+        Action<BossAttackSlot, uint, bool, Vector2, float> onLocalActionEnd = null,
         Action<Vector2> onLocalApexOrbs = null,
         Action<Vector2, float, uint> onLocalLandImpact = null) {
         End(false);
@@ -178,20 +179,25 @@ internal sealed class FalseKnightBrawlBoss : IBrawlBoss {
             isFallbackSilhouette: _bossSprite == null, fallbackKind: BrawlBossKind.FalseKnight, remainingSeconds: remainingSeconds);
     }
 
-    public void OnRemoteActionEnd(BossAttackSlot slot, uint actionId) {
+    public void OnRemoteActionEnd(BossAttackSlot slot, uint actionId, bool landed = false, Vector2 landPos = default, float landFacing = 1f) {
         if (!IsActive || _isLocal) return;
         _remoteActionOrder.MarkEnded(actionId);
         BrawlBossCommon.SharedRemoteStrikeZone.EndAction(actionId, slot);
         if (actionId == 0 || actionId == _remoteLockActionId) {
             _remoteActionLockUntil = Min(_remoteActionLockUntil, Time.time);
         }
+        // B02: If BossActionEnd arrived ahead of BossLandImpact carrying the touchdown payload, trigger the shockwave once!
+        if (slot == BossAttackSlot.AirAttack && landed) {
+            OnRemoteLandImpact(landPos, landFacing, actionId);
+        }
     }
 
     public void OnRemoteApexOrbs(Vector2 apexPos) { }
 
     // B02: Synchronize False Knight's Leap Slam impact VFX & shockwave hitbox to exact touchdown position/time.
+    // Uses TryConsumeLandImpact(actionId) independently of MarkEnded so out-of-order BossActionEnd never drops the shockwave!
     public void OnRemoteLandImpact(Vector2 landPos, float facing, uint actionId) {
-        if (!IsActive || _isLocal || !_remoteActionOrder.TryStart(actionId)) return;
+        if (!IsActive || _isLocal || !_remoteActionOrder.TryConsumeLandImpact(actionId)) return;
         float f = facing >= 0f ? 1f : -1f;
         PlayAnim("Land", "Rage", "Idle");
         MaceSlamArcFx.Spawn(new Vector2(landPos.x + f * 0.8f, landPos.y + 0.3f), f, 0f, _refBody, PlaySlamSfx, shakeCamera: true);
@@ -199,10 +205,10 @@ internal sealed class FalseKnightBrawlBoss : IBrawlBoss {
         BrawlBossCommon.SharedRemoteStrikeZone.Spawn(
             followTarget: null, worldOrLocalPos: new Vector2(landPos.x, landPos.y + 0.2f), size: new Vector2(4.8f, 2.1f),
             duration: 0.18f, windupDelay: 0f,
-            onHitHero: p => _onRemoteAttackHitLocal?.Invoke(2, p), slot: BossAttackSlot.AirAttack, actionId: actionId);
+            onHitHero: p => _onRemoteAttackHitLocal?.Invoke(2, p), slot: BossAttackSlot.AirAttack, actionId: 0u);
     }
 
-    public void PlayRemoteAction(BossAttackSlot slot, Vector2 pos, float facing, uint actionId) {
+    public void PlayRemoteAction(BossAttackSlot slot, Vector2 pos, float facing, uint actionId, float ownerRemainingSeconds = 15f) {
         if (!IsActive || !_host || !_remoteActionOrder.TryStart(actionId)) return;
         _facing = facing >= 0f ? 1f : -1f;
         _remoteLockActionId = actionId;
@@ -210,51 +216,59 @@ internal sealed class FalseKnightBrawlBoss : IBrawlBoss {
 
         switch (slot) {
             case BossAttackSlot.GroundAttack:
-                _remoteActionLockUntil = Time.time + 0.56f;
+                _remoteActionLockUntil = Time.time + Min(0.56f, ownerRemainingSeconds);
                 PlayAnim("Attack Antic", "Attack", "Rage", "Idle");
-                MaceSlamArcFx.Spawn(pos + new Vector2(_facing * 1.9f, 0.2f), _facing, 0.24f, _refBody, PlaySlamSfx, shakeCamera: true);
-                BrawlBossCommon.SharedRemoteStrikeZone.Spawn(
-                    _host, new Vector2(_facing * 1.9f, 0.2f), new Vector2(3.6f, 2.6f),
-                    duration: 0.46f, windupDelay: 0.24f,
-                    onHitHero: p => _onRemoteAttackHitLocal?.Invoke(2, p), slot: BossAttackSlot.GroundAttack, actionId: actionId);
+                if (ownerRemainingSeconds > 0.24f) {
+                    MaceSlamArcFx.Spawn(pos + new Vector2(_facing * 1.9f, 0.2f), _facing, 0.24f, _refBody, PlaySlamSfx, shakeCamera: true);
+                    BrawlBossCommon.SharedRemoteStrikeZone.Spawn(
+                        _host, new Vector2(_facing * 1.9f, 0.2f), new Vector2(3.6f, 2.6f),
+                        duration: Min(0.46f, ownerRemainingSeconds), windupDelay: 0.24f,
+                        onHitHero: p => _onRemoteAttackHitLocal?.Invoke(2, p), slot: BossAttackSlot.GroundAttack, actionId: actionId);
+                }
                 break;
 
             case BossAttackSlot.AirAttack:
-                _remoteActionLockUntil = Time.time + 0.64f;
+                _remoteActionLockUntil = Time.time + Min(0.85f, ownerRemainingSeconds);
                 PlayAnim("Jump Attack Hit 1", "Jump Attack Up", "Fall", "Idle");
-                // Plunge body hitbox during descent; landing slam VFX/shockwave arrive via OnRemoteLandImpact (B02).
-                BrawlBossCommon.SharedRemoteStrikeZone.Spawn(
-                    _host, new Vector2(0f, -0.35f), new Vector2(2.6f, 2.2f),
-                    duration: 0.44f, windupDelay: 0.14f,
-                    onHitHero: p => _onRemoteAttackHitLocal?.Invoke(2, p), slot: BossAttackSlot.AirAttack, actionId: actionId);
+                // Plunge body hitbox during descent; landing slam VFX/shockwave arrive via OnRemoteLandImpact / BossActionEnd (B02).
+                if (ownerRemainingSeconds > 0.14f) {
+                    BrawlBossCommon.SharedRemoteStrikeZone.Spawn(
+                        _host, new Vector2(0f, -0.35f), new Vector2(2.6f, 2.2f),
+                        duration: Min(0.70f, ownerRemainingSeconds), windupDelay: 0.14f,
+                        onHitHero: p => _onRemoteAttackHitLocal?.Invoke(2, p), slot: BossAttackSlot.AirAttack, actionId: actionId);
+                }
                 break;
 
             case BossAttackSlot.GroundSpell:
-                _remoteActionLockUntil = Time.time + 0.48f;
+                _remoteActionLockUntil = Time.time + Min(0.48f, ownerRemainingSeconds);
                 PlayAnim("Attack Antic", "Rage", "Idle");
-                float waveY = BrawlBossCommon.SampleFloorY(pos.x, pos.y);
-                FalseKnightShockwaveProjectile.Spawn(
-                    new Vector2(pos.x + _facing * 1.4f, waveY), _facing, delay: 0.20f, _refBody,
-                    harmLocalHero: true,
-                    onLaunch: () => {
-                        if (!IsActive) return;
-                        PlayAnim("Attack", "Rage", "Idle");
-                        PlaySlamSfx();
-                        BrawlBossCommon.ShakeCamera("AverageShake");
-                    },
-                    onHitHero: p => _onRemoteAttackHitLocal?.Invoke(2, p));
+                if (ownerRemainingSeconds > 0.20f) {
+                    float waveY = BrawlBossCommon.SampleFloorY(pos.x, pos.y);
+                    FalseKnightShockwaveProjectile.Spawn(
+                        new Vector2(pos.x + _facing * 1.4f, waveY), _facing, delay: 0.20f, _refBody,
+                        harmLocalHero: true,
+                        onLaunch: () => {
+                            if (!IsActive) return;
+                            PlayAnim("Attack", "Rage", "Idle");
+                            PlaySlamSfx();
+                            BrawlBossCommon.ShakeCamera("AverageShake");
+                        },
+                        onHitHero: p => _onRemoteAttackHitLocal?.Invoke(2, p));
+                }
                 break;
 
             case BossAttackSlot.AirSpell:
-                _remoteActionLockUntil = Time.time + 0.42f;
+                _remoteActionLockUntil = Time.time + Min(0.42f, ownerRemainingSeconds);
                 PlayAnim("Rage", "Attack", "Idle");
                 PlaySlamSfx();
                 BrawlBossCommon.ShakeCamera("BigShake");
-                SpawnFallingRocksVolley(pos, _facing, harmLocalHero: true);
+                if (ownerRemainingSeconds > 0.10f) {
+                    SpawnFallingRocksVolley(pos, _facing, harmLocalHero: true);
+                }
                 break;
 
             case BossAttackSlot.Backstep:
-                _remoteActionLockUntil = Time.time + 0.24f;
+                _remoteActionLockUntil = Time.time + Min(0.24f, ownerRemainingSeconds);
                 PlayAnim("Run", "Jump", "Idle");
                 NativeFx.PlaySfx(NativeFx.TryGetImpactTapClip(), 0.42f, 0.72f);
                 break;
@@ -321,15 +335,16 @@ internal sealed class FalseKnightBrawlBoss : IBrawlBoss {
                         BrawlBossCommon.SetVelocity(body, new Vector2(0f, Min(0f, BrawlBossCommon.GetVelocity(body).y)));
                     } else {
                         BrawlBossCommon.SetVelocity(body, new Vector2(_actionFacing * 6.5f, -24.0f));
-                        if (hero.cState.onGround || _actionTimer >= 0.42f) {
+                        // B02: Only fire touchdown shockwave when genuinely grounded (never midair at a timer cutoff).
+                        if (hero.cState.onGround) {
                             _actionImpactFired = true;
                             PlayAnim("Land", "Rage", "Idle");
                             PlaySlamSfx();
                             BrawlBossCommon.ShakeCamera("BigShake");
-                            Vector2 landPos = new(_host.position.x, BrawlBossCommon.SampleFloorY(_host.position.x, _host.position.y));
-                            MaceSlamArcFx.Spawn(new Vector2(landPos.x + _actionFacing * 0.8f, landPos.y + 0.3f), _actionFacing, 0f, _refBody, null, shakeCamera: false);
-                            NativeFx.SpawnVoidBurst(new Vector3(landPos.x, landPos.y - 0.1f, 0f), 1.35f, 0.9f);
-                            _onLocalLandImpact?.Invoke(landPos, _actionFacing, _activeActionId);
+                            _lastLandPos = new Vector2(_host.position.x, BrawlBossCommon.SampleFloorY(_host.position.x, _host.position.y));
+                            MaceSlamArcFx.Spawn(new Vector2(_lastLandPos.x + _actionFacing * 0.8f, _lastLandPos.y + 0.3f), _actionFacing, 0f, _refBody, null, shakeCamera: false);
+                            NativeFx.SpawnVoidBurst(new Vector3(_lastLandPos.x, _lastLandPos.y - 0.1f, 0f), 1.35f, 0.9f);
+                            _onLocalLandImpact?.Invoke(_lastLandPos, _actionFacing, _activeActionId);
                             _actionTimer = Max(_actionTimer, _actionDuration - 0.16f);
                         }
                     }
@@ -353,10 +368,15 @@ internal sealed class FalseKnightBrawlBoss : IBrawlBoss {
             if (_actionTimer >= _actionDuration) {
                 var finished = _activeAction;
                 uint finishedId = _activeActionId;
+                bool landed = _actionImpactFired;
+                Vector2 landPos = _lastLandPos;
+                float landFacing = _actionFacing;
                 _activeAction = 0;
                 _activeActionId = 0u;
                 _actionImpactFired = false;
-                if (finished == BossAttackSlot.AirAttack) _onLocalActionEnd?.Invoke(finished, finishedId);
+                if (finished == BossAttackSlot.AirAttack) {
+                    _onLocalActionEnd?.Invoke(finished, finishedId, landed, landPos, landFacing);
+                }
                 UpdateLocomotionAnim(hero, body, 0f);
             }
             return;
@@ -411,9 +431,10 @@ internal sealed class FalseKnightBrawlBoss : IBrawlBoss {
                 _activeAction = BossAttackSlot.AirAttack;
                 _activeActionId = ++_nextActionId;
                 _actionTimer = 0f;
-                _actionDuration = 0.64f;
+                _actionDuration = 0.85f;
                 _actionFacing = _facing;
                 _actionImpactFired = false;
+                _lastLandPos = Vector2.zero;
                 PlayAnim("Jump Attack Up", "Jump Attack Hit 1", "Fall", "Idle");
                 _onLocalAction?.Invoke(BossAttackSlot.AirAttack, origin, _facing, _activeActionId);
                 return;

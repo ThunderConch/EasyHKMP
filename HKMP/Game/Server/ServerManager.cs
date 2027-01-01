@@ -527,6 +527,7 @@ internal abstract class ServerManager : IServerManager {
             DeregisterCommands();
             DeregisterPacketHandlers();
         }
+        ResetHybridSettingsSequence();
     }
 
     /// <summary>
@@ -974,6 +975,27 @@ internal abstract class ServerManager : IServerManager {
 
     internal bool HybridShareFieldEnemies { get; set; } = true;
     private readonly ConcurrentDictionary<string, bool> _sceneShareFieldEnemies = new();
+    private readonly object _hybridSettingsLock = new();
+    private uint _hybridSettingsSeq;
+
+    internal bool TryApplyHybridShareFieldEnemies(bool share, uint sequence) {
+        lock (_hybridSettingsLock) {
+            if (sequence != 0 && sequence <= _hybridSettingsSeq) {
+                return false;
+            }
+            if (sequence != 0) _hybridSettingsSeq = sequence;
+            HybridShareFieldEnemies = share;
+            return true;
+        }
+    }
+
+    internal void ResetHybridSettingsSequence() {
+        lock (_hybridSettingsLock) {
+            _hybridSettingsSeq = 0;
+            HybridShareFieldEnemies = true;
+            _sceneShareFieldEnemies.Clear();
+        }
+    }
 
     /// <summary>
     /// The clock for the times of <see cref="ServerEntityData.RecentActions"/>.
@@ -1830,6 +1852,7 @@ internal abstract class ServerManager : IServerManager {
         _skinRelay.Clear();
         // And the enemies of this session, otherwise the next session replays them in the same rooms
         _entityData.Clear();
+        ResetHybridSettingsSequence();
     }
 
     /// <summary>
