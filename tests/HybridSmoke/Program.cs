@@ -11,6 +11,27 @@ Check(DuoAppearance.Matches(1, "same", 8, "same"), "same package at two local ID
 Check(!DuoAppearance.Matches(1, "one", 1, "two"), "different files can share a local ID");
 Check(DuoAppearance.Matches(237, null, 237, "mask"), "pending same-ID selection is reserved");
 
+// These Unity entry points have doubles in this assembly. Check their wiring separately.
+static string RuntimeSource(string name) {
+    using var stream = typeof(Program).Assembly.GetManifestResourceStream(name);
+    using var reader = new System.IO.StreamReader(stream!);
+    return reader.ReadToEnd();
+}
+Check(RuntimeSource("EasyHKMPTransportAdapter.cs").Contains("const string ProtocolVersion = \"trial-16\";"),
+    "R7: client and server must use this release channel");
+string arenaSource = RuntimeSource("BossArenaDetector.cs");
+Check(arenaSource.Contains("return !HasLiveRegularBoss(scene, refresh: true);") &&
+      arenaSource.Contains("if (refresh || scene.handle != _cachedSceneHandle"),
+    "R7: victory bypasses cached boss scans even on the same frame");
+string managerSource = RuntimeSource("TrialOfRivalsManager.cs");
+Check(managerSource.Contains("if (IsSceneSettled() && CanStartTransition()) _entry.Arrive(now);") &&
+      managerSource.Contains("_returnCoroutine != null || !IsSceneSettled()") &&
+      managerSource.Contains("PlayerData.instance.atBench || _loadout.SaveLocked") &&
+      managerSource.Contains("_entry.AwaitingConfirmation && Time.unscaledTime < _entry.ExpiresAt"),
+    "R7: loading, bench and expired confirmation cannot bypass entry guards");
+Check(RuntimeSource("DownedController.cs").Contains("TrialOfRivals?.IsEnteringFromLobby == true) return;"),
+    "R7: lobby entry defers the King's Pass shell");
+
 UpdaterRecoveryRegression.Run(Check);
 
 var firstSeat = new BenchVisit { Scene = "White_Palace_01", Marker = "RestBench", X = 17, Y = 9 };
@@ -1000,15 +1021,16 @@ Gameplay.Run(Check);
         string mfPath = Path.Combine(updManaged, "EasyHKMP-install-manifest.tsv");
         File.WriteAllText(mfPath, "# header\r\nMOD_FILE\tMods/HKMP/HKMP.dll\t-\toldsha\t-\r\n");
 
-        // I-20: Obstruct manifest temp path with a directory -> ReplaceFiles MUST throw AND roll back HKMP.dll!
-        Directory.CreateDirectory(mfPath + ".upd.tmp");
+        // I-20: A manifest with two records for one file cannot be updated -> ReplaceFiles MUST throw AND roll back HKMP.dll!
+        string mfGood = File.ReadAllText(mfPath);
+        File.AppendAllText(mfPath, "MOD_FILE\tMods/HKMP/HKMP.dll\t-\tduplicate\t-\r\n");
         bool threwOnBlocked = false;
         try {
             Hkmp.Util.UpdaterFileSwap.ReplaceFiles(new Dictionary<string, byte[]> { ["HKMP.dll"] = newDll }, updMod);
         } catch {
             threwOnBlocked = true;
         }
-        Directory.Delete(mfPath + ".upd.tmp", true);
+        File.WriteAllText(mfPath, mfGood);
         Check(threwOnBlocked && File.ReadAllBytes(Path.Combine(updMod, "HKMP.dll")).SequenceEqual(oldDll),
             "I-20: UpdaterFileSwap.ReplaceFiles throws and rolls back HKMP.dll when manifest update fails");
 
@@ -1062,6 +1084,7 @@ Gameplay.Run(Check);
     EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.VerifyProductionCleanupMatchState(Check);
 }
 
+SourceContract.Run(Check);
 SaveRegression.Run(Check);
 ShadeRegression.Run(Check);
 EntryRegression.Run(Check);

@@ -974,6 +974,24 @@ internal readonly struct TrialStrikeTiming {
     }
 }
 
+// Hero vertical motion that the game would otherwise overwrite or cut short.
+internal static class TrialBossMotion {
+    private const float FalseKnightLeap = 19.8f;
+    // The standing hero's position is 1.39 above the floor. Ground shocks reach a little over it, so that
+    // standing still is hit and a small hop already clears them.
+    internal const float FloorShockTop = 1.95f;
+
+    internal static float LeapSpeed(float vy) => Math.Max(vy, FalseKnightLeap);
+
+    internal static bool KeepsRise(float vy, bool bossAttacking, bool knockedBack) =>
+        vy > 0f && (bossAttacking || knockedBack);
+
+    // The flame orbs belong to the top of the uppercut. Recovery starts after them, with an upper limit in case
+    // the rise never ends.
+    internal static float UppercutEnd(float end, float elapsed, float vy, bool orbsFired) =>
+        orbsFired || vy <= 0.1f || elapsed >= 1.2f ? end : Math.Max(end, elapsed + 0.08f);
+}
+
 // Relative positions at the ends of one frame. Clip the segment before testing
 // it so a target behind a wall or below the floor cannot be hit.
 internal static class TrialProjectileSweep {
@@ -997,7 +1015,7 @@ internal static class TrialProjectileSweep {
     internal static bool Wave(float x, float y, float endX, float endY, float limit) {
         float start = 0f;
         return Clip(x, endX - x, -0.95f, 0.95f, ref start, ref limit) &&
-               Clip(y, endY - y, -0.4f, 1.35f, ref start, ref limit);
+               Clip(y, endY - y, -0.4f, TrialBossMotion.FloorShockTop, ref start, ref limit);
     }
 
     internal static bool Box(float x, float y, float endX, float endY, float w, float h) {

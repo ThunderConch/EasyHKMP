@@ -35,7 +35,9 @@ public class HeroController : EngineObject {
         data.healthBlue = 0;
         OnCharmUpdate?.Invoke();
     }
+    public int HitsTaken;
     public void TakeHealth(int amount) {
+        HitsTaken += amount;
         var data = PlayerData.instance;
         if (data.healthBlue > 0) data.healthBlue -= amount;
         else data.health -= amount;

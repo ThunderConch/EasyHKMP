@@ -195,11 +195,8 @@ internal static class UpdaterFileSwap {
             outLines.Add($"MOD_FILE\tMods/HKMP/{kv.Key}\t-\t{kv.Value}\t-");
         }
 
-        var tmp = manifestFile + ".upd.tmp";
-        if (Directory.Exists(tmp) || File.Exists(tmp)) {
-            throw new IOException($"Manifest temporary path '{tmp}' is occupied.");
-        }
-
+        // A fixed name would stay occupied after the game is killed here and block every later update.
+        var tmp = manifestFile + ".upd." + Guid.NewGuid().ToString("N") + ".tmp";
         bool created = false;
         try {
             // Strict LF line endings so Unix uninstallers (including Proton) never encounter trailing CR.

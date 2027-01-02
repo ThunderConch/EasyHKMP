@@ -254,7 +254,7 @@ namespace EasyHKMP.HybridCoop.Core {
         public static bool BossDefeatedHere;
         public static bool HasUnbeatenRegularBoss(Scene s)=>!BossDefeatedHere;
         public static bool IsOrdinaryBossScene(string sceneName)=>sceneName=="Crossroads_10"||sceneName=="Fungus1_04";
-        public static bool IsRegularBossSceneUnbeaten(string sceneName)=>sceneName=="Crossroads_10"||sceneName=="Fungus1_04";
+        public static bool CanSummonInto(string sceneName)=>sceneName=="Crossroads_10"||sceneName=="Fungus1_04";
         public static bool IsDreamEncounter(string s)=>false;
         public static bool IsColosseumScene(string s)=>false;
     }

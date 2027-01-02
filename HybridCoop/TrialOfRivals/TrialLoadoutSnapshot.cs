@@ -12,6 +12,7 @@ internal sealed class TrialLoadoutSnapshot {
     private PlayerData _blueTarget;
     private int _blueSlot;
     private int _blueHealth;
+    private int _blueHudExtra; // Masks the HUD shows beyond the count handed to a save.
     private float _blueAt;
     private bool _captured;
     private bool _restoring;
@@ -297,6 +298,7 @@ internal sealed class TrialLoadoutSnapshot {
                     _blueTarget = data;
                     _blueSlot = _capturedProfileId;
                     _blueHealth = targetBlue;
+                    _blueHudExtra = 0;
                     _blueAt = Time.unscaledTime + 0.15f;
                 } else {
                     data.healthBlue = targetBlue;
@@ -350,6 +352,21 @@ internal sealed class TrialLoadoutSnapshot {
         return pendingBlue;
     }
 
+    // The room can close during a duel, and the game then saves in the same frame as the restore. By that time
+    // only the blue masks are still being redrawn. Their real count is known, so that save must not be refused.
+    internal bool BlocksSaving() {
+        if (_captured) return true;
+        if (_blueTarget == null) return false;
+        var data = PlayerData.instance;
+        var gm = GameManager.UnsafeInstance;
+        var target = TrialProfileIdentity.Check(_blueTarget, _blueSlot, data, gm ? gm.profileID : 0);
+        if (target == TrialRestoreTarget.Same) {
+            _blueHudExtra += data.healthBlue - _blueHealth;
+            data.healthBlue = _blueHealth;
+        }
+        return target == TrialRestoreTarget.Wait;
+    }
+
     // Keep saves and re-entry gated across PlayMaker's deferred Joni refresh.
     // A scene-loading timeout can restore data without touching an unstable HUD.
     internal void ReconcileBlue(float now, bool shuttingDown = false) {
@@ -372,7 +389,8 @@ internal sealed class TrialLoadoutSnapshot {
         }
         try {
             if (!settled) return;
-            int diff = _blueHealth - Mathf.Max(0, data.healthBlue);
+            data.healthBlue = Mathf.Max(0, data.healthBlue + _blueHudExtra);
+            int diff = _blueHealth - data.healthBlue;
             if (diff < 0) {
                 for (int i = 0; i < -diff; i++) hero.TakeHealth(1);
                 try { Modding.ReflectionHelper.SetField(hero, "joniBeam", false); } catch { }

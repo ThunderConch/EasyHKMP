@@ -12,6 +12,7 @@ internal sealed class TrialEntry {
     private bool _waitForHost;
     private bool _fromLobby;
     private bool _inputArmed;
+    private bool _seatHintGiven;
 
     internal uint InviteId { get; private set; }
     internal bool Incoming { get; private set; }
@@ -36,7 +37,10 @@ internal sealed class TrialEntry {
         // An early host offer may already be buffered when the reliable Start arrives.
         _waitForHost = !host && partnerWantsTrial;
         _launchUntil = now + LoadTimeout;
+        // The host has the same loading limit, so this is also the last moment their offer can still come.
+        _hostDueUntil = _waitForHost && InviteId == 0 ? _launchUntil : 0f;
         _launchLoading = true;
+        _seatHintGiven = false;
     }
 
     // Called while the local player can act. The entry time starts the first time this happens, never again.
@@ -51,11 +55,16 @@ internal sealed class TrialEntry {
         }
     }
 
+    // True once per lobby start for a player who is ready except for sitting on a bench.
+    internal bool TakeSeatHint(bool seated) {
+        if (!seated || _seatHintGiven || !_launchLoading || InviteId != 0) return false;
+        return _seatHintGiven = true;
+    }
+
     internal bool ExpireLaunch(float now) {
         if (_launchUntil == 0f || now < _launchUntil) return false;
         _launchUntil = 0f;
         // The host can still be in the opening. Their offer then needs a fresh yes.
-        if (_waitForHost && InviteId == 0) _hostDueUntil = now + LoadTimeout;
         _waitForHost = _launchLoading = false;
         return InviteId == 0; // A visible invite can still be accepted manually until its own deadline.
     }
@@ -113,7 +122,7 @@ internal sealed class TrialEntry {
         InviteId = 0;
         Incoming = AwaitingConfirmation = false;
         _launchUntil = _hostDueUntil = ExpiresAt = 0f;
-        _waitForHost = _fromLobby = _inputArmed = _launchLoading = _inviteLoading = false;
+        _waitForHost = _fromLobby = _inputArmed = _launchLoading = _inviteLoading = _seatHintGiven = false;
     }
 
     internal static bool MatchesSession(uint inviteId, uint sessionId) =>

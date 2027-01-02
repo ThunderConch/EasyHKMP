@@ -83,6 +83,20 @@ public static class CoopSlotMetadataStore {
         }
     }
 
+    // The DAT holds the knight's own progress, so a damaged JSON must not take the whole profile away.
+    // A file that cannot be read or moved may still be intact and keeps failing the load.
+    /// <summary>Parses optional metadata, or keeps unreadable content under another name and returns null.</summary>
+    public static T ReadOrSetAside<T>(string path, Func<string, T> parse, Action<string> onSetAside) where T : class {
+        string text = ReadOptionalText(path);
+        if (text == null) return null;
+        try { return parse(text); }
+        catch (Exception ex) when (ex is not IOException) {
+            if (!TryMoveAside(path, "damaged", out string kept)) throw;
+            onSetAside?.Invoke(kept);
+            return null;
+        }
+    }
+
     // An orphan left by an older build is not proof that the player meant to delete it.
     // Keep the displaced file available for recovery, outside the active slot name.
     /// <summary>Preserves orphaned metadata under a separate name before reusing the slot.</summary>

@@ -12,7 +12,6 @@ namespace EasyHKMP.HybridCoop.Core
     {
         private static int _cachedSceneHandle;
         private static float _nextScan;
-        private static int _scanFrame = -1;
         private static bool _liveRegularBoss;
 
         /// <summary>Checks whether the current encounter uses combat revival rules rather than field rules.</summary>
@@ -78,10 +77,9 @@ namespace EasyHKMP.HybridCoop.Core
         internal static bool HasLiveRegularBoss(Scene scene, bool refresh = false)
         {
             float now = Time.unscaledTime;
-            // Several callers ask for a fresh answer in one frame, and each scan walks every object in the room.
-            if ((refresh && Time.frameCount != _scanFrame) || scene.handle != _cachedSceneHandle || now >= _nextScan)
+            // A final hit or a phase spawn can change the live set after an earlier scan in this frame.
+            if (refresh || scene.handle != _cachedSceneHandle || now >= _nextScan)
             {
-                _scanFrame = Time.frameCount;
                 _cachedSceneHandle = scene.handle;
                 _nextScan = now + 0.35f;
                 _liveRegularBoss = HasBossInRoom(scene, true);
@@ -120,6 +118,20 @@ namespace EasyHKMP.HybridCoop.Core
             if (!RegularBossUnbeatenPredicates.TryGetValue(sceneName, out var isUnbeaten)) return false;
             var data = PlayerData.instance;
             return data != null && isUnbeaten(data);
+        }
+
+        /// <summary>Checks from outside a room whether its battle can still be fought with a partner.</summary>
+        internal static bool CanSummonInto(string sceneName)
+        {
+            if (string.IsNullOrEmpty(sceneName) || PlayerData.instance == null) return false;
+            return sceneName switch
+            {
+                // These journal flags are set by the first kill: one of six Watcher Knights, or the other Soul
+                // Warrior. The room itself saves whether its own battle has ended.
+                "Ruins2_03" => !IsSavedAsDone("Battle Control", sceneName),
+                "Ruins1_23" => !IsSavedAsDone("Battle Scene v2", sceneName),
+                _ => IsRegularBossSceneUnbeaten(sceneName)
+            };
         }
 
         private static readonly Dictionary<string, Func<PlayerData, bool>> RegularBossUnbeatenPredicates =

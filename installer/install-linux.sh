@@ -50,7 +50,8 @@ extract() { # ZIP FOLDER
 
 # Copies files into a folder of the game. They get their real names only after all of them are there, so that a full disk or a
 # closed window never leaves half a file. The last one also changes last.
-NEW=.easyhkmp-new
+# The name is new in every run. A run that was killed leaves its files behind, and they must not block the next one.
+NEW=.easyhkmp-new.$$.$RANDOM
 # A suffix alone does not prove ownership. Never reuse an interrupted run's staging file.
 STAGED=()
 reserve_stage() {
@@ -282,7 +283,7 @@ move_other_hkmp() { # MODS
 # way of keeping such a version, which it then only replaces when the player clicks Update, Reset or Reinstall on HKMP.
 lumafly() { # check|change|check_remove|remove [EXPECTED_SIG]
     python3 -I - "$1" "$LUMAFLY" "$MANAGED" "${BACKUP:-}" "${2:-}" "${3:-}" << 'PYTHON'
-import hashlib, json, os, shutil, sys
+import hashlib, json, os, sys, tempfile
 action, folder, managed, backup, expected_sig, stage = sys.argv[1:]
 path = os.path.join(folder, 'InstalledMods.json')
 def read(name):
@@ -293,20 +294,32 @@ def entry_sig(entry):
         return ''
     if sorted(entry.keys()) != ['Enabled', 'Installed', 'ModlinksMod', 'Pinned']:
         return ''
+    if any(type(v) is not bool for v in entry.values()):
+        return ''
     canon = f"Enabled={bool(entry['Enabled'])};Installed={bool(entry['Installed'])};ModlinksMod={bool(entry['ModlinksMod'])};Pinned={bool(entry['Pinned'])}"
     return hashlib.sha256(canon.encode('utf-8')).hexdigest()
 try:
     used = read(os.path.join(folder, 'HKInstallerSettings.json')).get('ManagedFolder')
-    mods = read(path)
+    with open(path, 'rb') as source:
+        before = source.read()
+    mods = json.loads(before.decode('utf-8-sig'))
+    if not isinstance(mods, dict):
+        sys.exit(4)
 except FileNotFoundError:
     sys.exit(1)
+except (OSError, ValueError, AttributeError):
+    sys.exit(4)
+if not isinstance(used, str):
+    sys.exit(4)
 if not used or os.path.realpath(used) != os.path.realpath(managed):
     sys.exit(1)
 if action in ('check_remove', 'remove'):
     custom = mods.get('NotInModlinksMods')
-    entry = custom.get('HKMP') if isinstance(custom, dict) else None
-    if not isinstance(entry, dict):
+    if custom is None or (isinstance(custom, dict) and 'HKMP' not in custom):
         sys.exit(2)
+    if not isinstance(custom, dict) or not isinstance(custom['HKMP'], dict):
+        sys.exit(3)
+    entry = custom['HKMP']
     if not entry.get('ModlinksMod'):
         sys.exit(3)
     if not expected_sig or expected_sig == '-' or entry_sig(entry) != expected_sig.lower():
@@ -314,16 +327,28 @@ if action in ('check_remove', 'remove'):
     if action == 'check_remove':
         sys.exit(0)
     custom.pop('HKMP', None)
-    with open(path + '.new', 'w', encoding='utf-8') as file:
-        json.dump(mods, file, indent=2, ensure_ascii=False)
-    os.replace(path + '.new', path)
+    fd, pending = tempfile.mkstemp(dir=folder, prefix='.EasyHKMP-')
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as file:
+            json.dump(mods, file, indent=2, ensure_ascii=False)
+        with open(path, 'rb') as source:
+            if source.read() != before:
+                sys.exit(3)
+        os.replace(pending, path)
+    finally:
+        if os.path.exists(pending):
+            os.unlink(pending)
     sys.exit(0)
 if 'HKMP' not in (mods.get('Mods') or {}):
     sys.exit(1)
 if action == 'check':
     sys.exit(0)
+custom = mods.get('NotInModlinksMods')
+if custom is not None and (not isinstance(custom, dict) or 'HKMP' in custom):
+    sys.exit(3)
 os.makedirs(backup, exist_ok=True)
-shutil.copy2(path, os.path.join(backup, 'Lumafly InstalledMods.json'))
+with open(os.path.join(backup, 'Lumafly InstalledMods.json'), 'xb') as saved:
+    saved.write(before)
 old = mods['Mods'].pop('HKMP')
 if not isinstance(mods.get('NotInModlinksMods'), dict):
     mods['NotInModlinksMods'] = {}
@@ -771,7 +796,7 @@ preserve_conflict() { # NAME
 }
 
 install_api() { # RELEASE NAME HASH
-    local zip="$TEMP/api.zip" files="$TEMP/api" file base main_before='' main_bak_rel='' api_sha cur_sha prior prior_before prior_after prior_bak
+    local zip="$TEMP/api.zip" files="$TEMP/api" file base main_before='' main_bak_rel='' api_sha cur_sha prior prior_before prior_after prior_bak fresh_game=0
     local -a new=() pending_ops=()
     local op action_op kind rel before after bak
     step 'Installing the Modding API'
@@ -787,6 +812,7 @@ install_api() { # RELEASE NAME HASH
     if is_valid_vanilla_dll "$GAME_DLL"; then
         if prior=$(manifest_get MAIN Assembly-CSharp.dll 2> /dev/null); then
             IFS=$'\t' read -r prior_before prior_after prior_bak <<< "$prior"
+            [ "$(sha256 "$GAME_DLL")" = "$prior_before" ] || fresh_game=1
             if valid_original_backup "$prior_bak" "$prior_before" && cmp -s "$GAME_DLL" "$MANAGED/$prior_bak"; then
                 main_bak_rel=$prior_bak
                 main_before=$prior_before
@@ -815,12 +841,22 @@ install_api() { # RELEASE NAME HASH
                 fi
                 if prior=$(manifest_get SIBLING "$base" 2> /dev/null); then
                     IFS=$'\t' read -r prior_before prior_after prior_bak <<< "$prior"
-                    if ! valid_original_backup "$prior_bak" "$prior_before"; then
-                        # Only the exact pre-install bytes can replace a missing/corrupt original.
-                        [ -n "$cur_sha" ] && [ "$cur_sha" = "$prior_before" ] ||
-                            fail "The original backup for $base is missing or damaged. Left the current file unchanged."
+                    if [ "$fresh_game" = 1 ] && [ "$cur_sha" != "$prior_before" ] && [ "$cur_sha" != "$api_sha" ] &&
+                        [ "$cur_sha" != "$prior_after" ] && is_valid_pe_dll "$MANAGED/$base"; then
+                        # Steam installed another build of the game. Its file is the original now. The old backup
+                        # belongs to a game version that is gone.
                         save_new_backup "$base" vanilla.bak
+                        prior_before=$BACKUP_SHA
                         prior_bak=$RESOLVED_BAK_REL
+                    elif ! valid_original_backup "$prior_bak" "$prior_before"; then
+                        # Only the exact pre-install bytes can replace a missing/corrupt original. A file that is
+                        # already the one to install needs no change, so a lost backup does not stop a mod update.
+                        if [ -n "$cur_sha" ] && [ "$cur_sha" = "$prior_before" ]; then
+                            save_new_backup "$base" vanilla.bak
+                            prior_bak=$RESOLVED_BAK_REL
+                        elif [ "$cur_sha" != "$api_sha" ]; then
+                            fail "The original backup for $base is missing or damaged. Left the current file unchanged. Use Verify integrity of game files in Steam, then try again."
+                        fi
                     elif [ "$cur_sha" != "$prior_before" ] && [ "$cur_sha" != "$api_sha" ] && [ "$cur_sha" != "$prior_after" ]; then
                         preserve_conflict "$base"
                     fi
@@ -997,7 +1033,7 @@ finish() {
 uninstall_all() {
     local restored=0 partial=0 hkmp_dir="$MANAGED/Mods/HKMP" disabled_dir="$MANAGED/Mods/Disabled" d f is_hkmp_dir found_disabled=0
     local mf own_bak main_row main_before='' main_after='' main_bak_rel='' cur_main_sha=''
-    local kind rel before after bak orig sib_bak cur_sha bak_sha other_mods=0 owned_mod_count=0 owned_lumafly=0 lumafly_sig='' leftover=0
+    local kind rel before after bak orig sib_bak cur_sha bak_sha other_mods=0 owned_mod_count=0 owned_lumafly=0 lumafly_sig='' leftover=0 fresh_game=0
     local -a keep_rows=()
     mf=$(manifest_file)
     FAIL_PREFIX='Uninstall failed'
@@ -1018,6 +1054,7 @@ uninstall_all() {
     step 'Restoring vanilla Assembly-CSharp.dll (Modding API removal)'
     if is_valid_vanilla_dll "$GAME_DLL"; then
         echo 'Assembly-CSharp.dll is already vanilla (skipped restore to preserve your current game version).'
+        [ -z "$main_before" ] || [ "$cur_main_sha" = "$main_before" ] || fresh_game=1
         if [ -n "$main_before" ] && [ -f "$own_bak" ] && [ "$(sha256 "$own_bak")" = "$main_before" ]; then
             if ! rm_checked "$own_bak"; then
                 partial=1
@@ -1129,6 +1166,13 @@ uninstall_all() {
                                 hint "Skipped restoring $rel (backup missing or hash mismatch; preserved current file)."
                             fi
                         elif [ "$cur_sha" = "$before" ]; then
+                            if [ "$bak_sha" = "$before" ] && ! rm_checked "$sib_bak"; then
+                                partial=1
+                                keep_rows+=("$kind	$rel	$before	$after	$bak")
+                            fi
+                        elif [ "$fresh_game" = 1 ] && is_valid_pe_dll "$orig"; then
+                            # Steam replaced this file together with the game. The backup is of the old version.
+                            echo "Kept $rel of your current game version."
                             if [ "$bak_sha" = "$before" ] && ! rm_checked "$sib_bak"; then
                                 partial=1
                                 keep_rows+=("$kind	$rel	$before	$after	$bak")

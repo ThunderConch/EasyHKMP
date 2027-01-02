@@ -103,6 +103,16 @@ internal static class EntryRegression {
             }
         }
 
+        var late = new TrialEntry();
+        late.BeginLobbyLaunch(false, true, 10f);
+        late.Arrive(308f);
+        check(late.ExpireLaunch(310f) && !late.EnteringFromLobby(310f),
+            "R7: exhausting the load budget does not start another five minutes of shell suppression");
+        late.BeginLobbyLaunch(false, true, 400f);
+        late.Arrive(401f);
+        check(late.ExpireLaunch(416f) && late.EnteringFromLobby(699f) && !late.EnteringFromLobby(700f),
+            "R7: a late host can still ask, but only inside the original lobby budget");
+
         var waiting = new TrialEntry();
         waiting.BeginLobbyLaunch(false, true, 0f);
         waiting.Arrive(20f);
@@ -119,6 +129,29 @@ internal static class EntryRegression {
         check(!waiting.ShouldAutoAccept(91f) && waiting.Pending(104.9f) && !waiting.Pending(105f) &&
               waiting.OwesDecline,
             "R6-01: a host who loads much longer needs a fresh yes, and an unanswered offer is declined");
+
+        var lateR7 = new TrialEntry();
+        lateR7.BeginLobbyLaunch(false, true, 0f);
+        lateR7.Arrive(20f);
+        lateR7.ExpireLaunch(35f);
+        check(lateR7.EnteringFromLobby(299f) && !lateR7.EnteringFromLobby(300f),
+            "R7-17: the shell is held back no longer than the host's own loading limit");
+        lateR7.Clear();
+        lateR7.Open(26, true, true, 400f);
+        lateR7.Arrive(405f);
+        lateR7.Arrive(415f);
+        check(lateR7.Pending(419.9f) && !lateR7.Pending(420f), "R6-01: arriving twice does not renew an invite");
+
+        var seated = new TrialEntry();
+        seated.BeginLobbyLaunch(false, true, 0f);
+        check(!seated.TakeSeatHint(false) && seated.TakeSeatHint(true) && !seated.TakeSeatHint(true),
+            "R7-18: a seated player is told once how to enter");
+        seated.BeginLobbyLaunch(false, true, 1f);
+        seated.Arrive(2f);
+        check(!seated.TakeSeatHint(true), "R7-18: no bench hint after the player has arrived");
+        seated.BeginLobbyLaunch(false, true, 3f);
+        seated.Open(27, true, true, 4f);
+        check(!seated.TakeSeatHint(true), "R7-18: a visible invite carries its own bench text");
 
         waiting.Clear();
         waiting.BeginLobbyLaunch(false, true, 200f);

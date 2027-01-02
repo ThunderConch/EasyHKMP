@@ -285,7 +285,7 @@ internal class PauseManager : IPauseManager {
     /// <summary>
     /// Unpauses the game immediately if it was paused.
     /// </summary>
-    private static void ImmediateUnpauseIfPaused() {
+    internal static void ImmediateUnpauseIfPaused() {
         if (UIManager.instance != null) {
             if (UIManager.instance.uiState.Equals(UIState.PAUSED)) {
                 var gm = global::GameManager.instance;
@@ -294,6 +294,8 @@ internal class PauseManager : IPauseManager {
                 gm.inputHandler.PreventPause();
                 gm.actorSnapshotUnpaused.TransitionTo(0f);
                 gm.isPaused = false;
+                // Local co-op really stops time in the pause menu. Online it is already 1.
+                TimeController.GenericTimeScale = 1f;
                 gm.ui.AudioGoToGameplay(0.2f);
                 gm.ui.SetState(UIState.PLAYING);
                 gm.SetState(GameState.PLAYING);

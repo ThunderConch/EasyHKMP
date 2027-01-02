@@ -353,6 +353,9 @@ function Get-LumaflyEntrySignature($Entry) {
     $props = @($Entry.PSObject.Properties | ForEach-Object { $_.Name } | Sort-Object)
     $expected = @('Enabled', 'Installed', 'ModlinksMod', 'Pinned')
     if (($props -join ',') -ne ($expected -join ',')) { return '' }
+    foreach ($name in $expected) {
+        if ($Entry.$name -isnot [bool]) { return '' }
+    }
     $canon = "Enabled=$([bool]$Entry.Enabled);Installed=$([bool]$Entry.Installed);ModlinksMod=$([bool]$Entry.ModlinksMod);Pinned=$([bool]$Entry.Pinned)"
     return Get-StringSha256 $canon
 }
@@ -421,10 +424,8 @@ function Backup-OwnedFile([string] $SrcPath, [string] $BakPath) {
     if ($bakParent -and -not (Test-Path -LiteralPath $bakParent)) {
         New-Item -ItemType Directory -Path $bakParent -Force -ErrorAction Stop | Out-Null
     }
-    $tmpBak = "$BakPath.tmp"
-    if (Test-Path -LiteralPath $tmpBak) {
-        throw "Backup temporary path '$tmpBak' already exists."
-    }
+    # A fixed name would stay behind when this window is closed, and block every later install.
+    $tmpBak = "$BakPath.$([guid]::NewGuid().ToString('N')).tmp"
     try {
         Copy-Item -LiteralPath $SrcPath -Destination $tmpBak -Force -ErrorAction Stop
         if (-not (Test-Path -LiteralPath $tmpBak -PathType Leaf) -or
@@ -465,6 +466,7 @@ function Unregister-FromLumafly([string] $Managed, $LumaflyRow) {
     try {
         $folder = (& $read $settings).ManagedFolder
         if (-not $folder -or (Get-NormalPath $folder) -ne (Get-NormalPath $Managed)) { return $true }
+        $originalHash = Get-Sha256 $list
         $mods = & $read $list
         if ($null -eq $mods.NotInModlinksMods -or $null -eq $mods.NotInModlinksMods.HKMP) { return $true }
         $curEntry = $mods.NotInModlinksMods.HKMP
@@ -490,6 +492,7 @@ function Unregister-FromLumafly([string] $Managed, $LumaflyRow) {
             Write-Step 'Please close Lumafly. This window then continues by itself.'
             while (& $isOpen) { Start-Sleep -Seconds 1 }
             Start-Sleep -Seconds 2
+            $originalHash = Get-Sha256 $list
             $mods = & $read $list
             if ($null -eq $mods.NotInModlinksMods -or $null -eq $mods.NotInModlinksMods.HKMP) { return $true }
             if ($expectedSig -and (Get-LumaflyEntrySignature $mods.NotInModlinksMods.HKMP) -ne $expectedSig) {
@@ -503,7 +506,9 @@ function Unregister-FromLumafly([string] $Managed, $LumaflyRow) {
         $pendingList = "$list.easyhkmp-$([guid]::NewGuid()).tmp"
         try {
             [IO.File]::WriteAllText($pendingList, ($mods | ConvertTo-Json -Depth 20), (New-Object Text.UTF8Encoding $false))
-            Move-Item -LiteralPath $pendingList -Destination $list -Force
+            if ((Get-Sha256 $list) -ne $originalHash) { return $false }
+            [IO.File]::Replace($pendingList, $list, "$pendingList.previous")
+            Remove-Item -LiteralPath "$pendingList.previous" -Force -ErrorAction SilentlyContinue
         } finally {
             if (Test-Path -LiteralPath $pendingList -PathType Leaf) { Remove-Item -LiteralPath $pendingList -Force -ErrorAction SilentlyContinue }
         }
@@ -573,6 +578,11 @@ function Register-WithLumafly([string] $Managed, [string] $Backup, [hashtable] $
         New-Item -ItemType Directory -Path $Backup -Force | Out-Null
         Copy-Item -LiteralPath $list -Destination (Join-Path $Backup 'Lumafly InstalledMods.json')
 
+        if ($null -ne $mods.NotInModlinksMods -and
+            ($mods.NotInModlinksMods -isnot [pscustomobject] -or $mods.NotInModlinksMods.PSObject.Properties['HKMP'])) {
+            Write-Host 'Preserved conflicting Lumafly registration. Check HKMP before updating other mods.' -ForegroundColor Yellow
+            return
+        }
         $pinned = [bool] $mods.Mods.HKMP.Pinned
         $mods.Mods.PSObject.Properties.Remove('HKMP')
         if ($null -eq $mods.NotInModlinksMods) {
@@ -897,6 +907,9 @@ function Install-Everything {
                 $mainBeforeSha = $null
                 $mainBakRel = $null
                 $mainBakFull = $null
+                $recordedMain = $manifestRows['MAIN|Assembly-CSharp.dll']
+                # Steam installed another build of the game, so its other files are the originals now too.
+                $freshGame = $wasVanillaBeforeApi -and $recordedMain -and (Get-Sha256 $gameDll) -ne $recordedMain.BeforeSha
                 if ($wasVanillaBeforeApi) {
                     $mainBakRel = New-BackupRelativePath $managed 'Assembly-CSharp.dll'
                     $mainBakFull = Join-Path $managed ($mainBakRel -replace '/', '\')
@@ -939,9 +952,19 @@ function Install-Everything {
                                 throw "Invalid backup path for $($apiFile.Name)."
                             }
                             $priorFull = Join-Path $managed ($prior.BackupRel -replace '/', '\')
-                            if (-not (Test-Path -LiteralPath $priorFull -PathType Leaf) -or
-                                (Get-Sha256 $priorFull).ToLowerInvariant() -ne $prior.BeforeSha) {
-                                throw "Cannot repair $($apiFile.Name): the original backup is missing or damaged. Preserved existing files."
+                            $hasBackup = (Test-Path -LiteralPath $priorFull -PathType Leaf) -and
+                                (Get-Sha256 $priorFull).ToLowerInvariant() -eq $prior.BeforeSha
+                            $curSib = if ($snap) { $snap.Sha } else { '' }
+                            $isNewOriginal = $freshGame -and $curSib -and $curSib -notin @($apiSha, $prior.BeforeSha, $prior.AfterSha) -and
+                                (Test-IsValidPeDll $snap.Snap)
+                            if ($isNewOriginal -or (-not $hasBackup -and $curSib -eq $prior.BeforeSha)) {
+                                $sibBakRel = New-BackupRelativePath $managed $apiFile.Name
+                                $sibBakFull = Join-Path $managed ($sibBakRel -replace '/', '\')
+                                $sibBakSha = Backup-OwnedFile $snap.Snap $sibBakFull
+                                $txNewBackups.Add($sibBakFull)
+                                $prior = [pscustomobject]@{ Kind = 'SIBLING'; RelPath = $apiFile.Name; BeforeSha = $sibBakSha; AfterSha = $prior.AfterSha; BackupRel = $sibBakRel }
+                            } elseif (-not $hasBackup -and $curSib -ne $apiSha) {
+                                throw "Cannot repair $($apiFile.Name): the original backup is missing or damaged. Preserved existing files. Use Verify integrity of game files in Steam, then try again."
                             }
                             $pendingRows.Remove($addKey)
                             $pendingRows[$sibKey] = [pscustomobject]@{ Kind = 'SIBLING'; RelPath = $apiFile.Name; BeforeSha = $prior.BeforeSha; AfterSha = $apiSha; BackupRel = $prior.BackupRel }
@@ -1068,13 +1091,12 @@ function Install-Everything {
         }
         Write-InstallManifest $managed $manifestRows
         $txCommitted = $true
-    } catch {
+    } finally {
+        # Ctrl+C skips catch blocks, but it still runs this one.
         if (-not $txCommitted) {
             $txKeep = $true
             if (& $txRollback) { $txKeep = $false }
         }
-        throw
-    } finally {
         if ($txKeep) {
             Write-Warning "Rollback incomplete. Kept recovery snapshots in $txDir and permanent backups in $managed\EasyHKMP-backups."
         } else {
@@ -1192,7 +1214,12 @@ function Uninstall-Everything {
                 Remove-Item -LiteralPath $restoreTmp -Force -ErrorAction SilentlyContinue
                 throw 'Failed to verify restored Assembly-CSharp.dll.'
             }
-            Move-Item -LiteralPath $restoreTmp -Destination $gameDll -Force
+            try {
+                Move-Item -LiteralPath $restoreTmp -Destination $gameDll -Force -ErrorAction Stop
+            } catch {
+                Remove-Item -LiteralPath $restoreTmp -Force -ErrorAction SilentlyContinue
+                throw "Could not replace Assembly-CSharp.dll. Close the game and try again. $($_.Exception.Message)"
+            }
             if (Remove-FileChecked $ownBakPath) { $remainingRows.Remove($mainKey) } else { $partial = $true }
             $restoredVanilla = $true
             Write-Host 'Restored verified vanilla Assembly-CSharp.dll from EasyHKMP backup.' -ForegroundColor Green
@@ -1212,6 +1239,7 @@ function Uninstall-Everything {
         Write-Host 'Run Steam > Hollow Knight > Properties > Installed Files > "Verify integrity of game files" to remove the Modding API completely.' -ForegroundColor Yellow
     }
 
+    $freshGame = $restoredVanilla -and $mainRow -and $curMainSha -ne $mainRow.BeforeSha -and $curMainSha -ne $mainRow.AfterSha
     # Restore ONLY manifest-owned SIBLING files and remove ONLY manifest-owned API_ADDED files whose current hash matches what we installed.
     if ($hasManifest -and $restoredVanilla) {
         foreach ($row in @($manifestRows.Values | Where-Object { $_.Kind -eq 'SIBLING' })) {
@@ -1280,6 +1308,10 @@ function Uninstall-Everything {
                 } else {
                     $remainingRows.Remove($sibKey)
                 }
+            } elseif ($freshGame -and (Test-IsValidPeDll $origPath)) {
+                # Steam replaced this file together with the game. The backup is of the old version.
+                Write-Host "Kept $name of your current game version."
+                if ($bakSha -ne $row.BeforeSha -or (Remove-FileChecked $sibBak)) { $remainingRows.Remove($sibKey) } else { $partial = $true }
             } else {
                 # Current file differs from BOTH pre-install and post-install hashes (externally changed or truncated/damaged):
                 # preserve BOTH current file AND verified backup AND manifest row so recovery is never lost!
