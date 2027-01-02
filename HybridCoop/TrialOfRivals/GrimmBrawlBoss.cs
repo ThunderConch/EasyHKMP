@@ -339,6 +339,7 @@ internal sealed class GrimmBrawlBoss : IBrawlBoss {
                     } else {
                         // Let gravity naturally bring vy from positive down to <= 0 for true apex emission.
                         float curVy = BrawlBossCommon.GetVelocity(body).y;
+                        _actionDuration = TrialBossMotion.UppercutEnd(_actionDuration, _actionTimer, curVy, _actionPhaseFired);
                         BrawlBossCommon.SetVelocity(body, new Vector2(_actionFacing * 3.0f, curVy));
                         bool hitCeiling = Physics2D.Raycast(_host.position, Vector2.up, 0.85f, BrawlBossCommon.TerrainMask).collider != null;
                         if (!_actionPhaseFired && _uppercutRose && (curVy <= 0.1f || hitCeiling)) {

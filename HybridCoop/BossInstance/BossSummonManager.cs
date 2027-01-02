@@ -212,7 +212,7 @@ namespace EasyHKMP.HybridCoop.BossInstance
                 if (!gate || !gate.isActiveAndEnabled || !IsBossDestination(gate.targetScene))
                     continue;
                 if (IsOrdinaryBossDestination(gate.targetScene) &&
-                    !BossArenaDetector.IsRegularBossSceneUnbeaten(gate.targetScene))
+                    !BossArenaDetector.CanSummonInto(gate.targetScene))
                     continue;
                 float candidateDistance = ((Vector2)(gate.transform.position - position)).sqrMagnitude;
                 if (candidateDistance >= distance)
@@ -462,6 +462,9 @@ namespace EasyHKMP.HybridCoop.BossInstance
                         if (alreadyDefeated)
                             ShowStatusWhisper(Hkmp.Ui.CoopText.Pick("Your partner already defeated this boss.",
                                 "동료가 이미 쓰러뜨린 보스라 소환이 끝났습니다."));
+                        else if (type == BossInstanceEvent.SummonDecline)
+                            ShowStatusWhisper(Hkmp.Ui.CoopText.Pick("Your partner declined the boss summon.",
+                                "동료가 보스 소환을 거절했습니다."));
                         break;
                     case BossInstanceEvent.GuestEnteredRoom when _transport.IsHost:
                         // This may even arrive before the guest's original SummonAccept.

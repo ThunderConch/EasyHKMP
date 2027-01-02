@@ -49,6 +49,7 @@ internal sealed class FalseKnightBrawlBoss : IBrawlBoss {
 
     private bool _hidHostRenderer;
     private bool _wasGrounded = true;
+    private bool _leaping;
     private float _facing = 1f;
     private float _hitFlash;
     private float _maceCd;
@@ -106,6 +107,7 @@ internal sealed class FalseKnightBrawlBoss : IBrawlBoss {
         _activeActionId = 0u;
         _currentAnim = null;
         _wasGrounded = true;
+        _leaping = false;
         _remotePrevPos = host.position;
         _remoteActionLockUntil = 0f;
         _remoteLockActionId = 0u;
@@ -205,7 +207,9 @@ internal sealed class FalseKnightBrawlBoss : IBrawlBoss {
         MaceSlamArcFx.Spawn(new Vector2(landPos.x + f * 0.8f, landPos.y + 0.3f), f, 0f, _refBody, PlaySlamSfx, shakeCamera: true);
         NativeFx.SpawnVoidBurst(new Vector3(landPos.x, landPos.y - 0.1f, 0f), 1.35f, 0.9f);
         BrawlBossCommon.SharedRemoteStrikeZone.Spawn(
-            followTarget: null, worldOrLocalPos: new Vector2(landPos.x, landPos.y + 0.2f), size: new Vector2(4.8f, 2.1f),
+            // landPos is the floor itself, not the host's centre.
+            followTarget: null, worldOrLocalPos: new Vector2(landPos.x, landPos.y + TrialBossMotion.FloorShockTop - 1.05f),
+            size: new Vector2(4.8f, 2.1f),
             duration: 0.18f, windupDelay: 0f,
             onHitHero: p => _onRemoteAttackHitLocal?.Invoke(2, p));
     }
@@ -402,10 +406,12 @@ internal sealed class FalseKnightBrawlBoss : IBrawlBoss {
         bool grounded = hero.cState.onGround;
         if (body) {
             float vy = BrawlBossCommon.GetVelocity(body).y;
-            float vx = moveX * WalkSpeed;
-            if ((grounded && input.jump.WasPressed) || (_wasGrounded && !grounded && vy > 2f)) {
-                vy = Max(vy, 19.8f); // Towering False Knight leap
-                vx = Abs(moveX) > 0.1f ? moveX * (WalkSpeed + 3.2f) : vx;
+            bool leaps = (grounded && input.jump.WasPressed) || (_wasGrounded && !grounded && vy > 2f);
+            if (leaps) _leaping = true;
+            else if (grounded) _leaping = false;
+            float vx = moveX * (_leaping ? WalkSpeed + 3.2f : WalkSpeed);
+            if (leaps) {
+                vy = TrialBossMotion.LeapSpeed(vy); // Towering False Knight leap, kept up by OnJump
                 PlayAnim("Jump Antic", "Jump", "Idle");
                 NativeFx.PlaySfx(NativeFx.TryGetWallJumpClip(), 0.52f, 0.66f);
             }

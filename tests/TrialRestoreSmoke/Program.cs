@@ -23,7 +23,9 @@ static bool Restored(PlayerData p) =>
     !p.GetBoolInternal("gotCharm_24") && !p.hasDash && !p.hasSpell;
 
 Case("round trip", (s, p) => {
+    Check(!s.SaveLocked && !s.BlocksSaving(), "saving is free before a duel");
     s.ApplyStandardizedLoadout();
+    Check(s.SaveLocked && s.BlocksSaving(), "saving is refused during the whole duel");
     Check(s.IsActive && p.nailDamage == 21 && p.charmSlots == 11 && p.maxHealth == 9 &&
         p.hasDash && p.hasSpell && p.charmCost_36 == 0, "actual loadout applied under save lock");
     p.equippedCharms = new List<int> { 24 };
@@ -32,6 +34,29 @@ Case("round trip", (s, p) => {
     s.Restore();
     Check(!s.IsActive && Restored(p), "ordinary restore preserves vitals, charms and soul");
 });
+Case("progress levels", (s, p) => {
+    (p.grimmChildLevel, p.fireballLevel, p.quakeLevel, p.screamLevel) = (2, 1, 0, 2);
+    s.ApplyStandardizedLoadout();
+    (p.grimmChildLevel, p.fireballLevel, p.quakeLevel, p.screamLevel) = (4, 2, 2, 1);
+    s.Restore();
+    Check((p.grimmChildLevel, p.fireballLevel, p.quakeLevel, p.screamLevel) == (2, 1, 0, 2),
+        "R7-19 Grimmchild and spell levels return to the player's own");
+});
+foreach (string mode in new[] { "same frame", "unknown slot", "other profile" }) {
+    Case("Joni closing " + mode, (s, p) => {
+        MonoBehaviourUtil.Instance = new();
+        p.Flags["equippedCharm_27"] = true;
+        p.equippedCharms.Add(27);
+        s.ApplyStandardizedLoadout();
+        s.Restore();
+        if (mode == "unknown slot") GameManager.UnsafeInstance.profileID = 0;
+        if (mode == "other profile") p = PlayerData.instance = new PlayerData { healthBlue = 8 };
+        bool blocked = s.BlocksSaving();
+        Check(s.SaveLocked && blocked == (mode == "unknown slot") &&
+              (mode == "unknown slot" || p.healthBlue == (mode == "same frame" ? 3 : 8)),
+            "R7-13 Joni save when the room closes mid-duel: " + mode);
+    });
+}
 Case("read failure", (s, p) => {
     p.ThrowOnRead = "gotCharm_12";
     bool injected = false;
@@ -114,6 +139,21 @@ const System.Reflection.BindingFlags privateInstance =
 var tick = typeof(TrialLoadoutSnapshot).GetMethod("ReconcileBlue", privateInstance);
 var gate = typeof(TrialLoadoutSnapshot).GetProperty("SaveLocked", privateInstance);
 bool Locked(TrialLoadoutSnapshot s) => (bool?)gate?.GetValue(s) ?? s.IsActive;
+Case("Joni save during HUD refresh", (s, p) => {
+    MonoBehaviourUtil.Instance = new();
+    p.Flags["equippedCharm_27"] = true;
+    p.equippedCharms.Add(27);
+    s.ApplyStandardizedLoadout();
+    s.Restore();
+    p.healthBlue = 6; // The HUD has drawn part of the full Joni set.
+    Check(!s.BlocksSaving() && p.healthBlue == 3, "R7-13 a save during the HUD refresh stores the real blue masks");
+    p.healthBlue += 2; // It draws the rest after the save.
+    s.BlocksSaving();
+    int before = HeroController.SilentInstance.HitsTaken;
+    tick?.Invoke(s, new object[] { .16f, false });
+    Check(HeroController.SilentInstance.HitsTaken - before == 5 && p.healthBlue == 3,
+        "R7-13 a save never leaves extra blue masks on the HUD");
+});
 foreach (string mode in new[] { "settled", "transition", "unknown slot", "no runner", "reloaded", "shutdown" }) {
     Case("Joni " + mode, (s, p) => {
         if (mode != "no runner") MonoBehaviourUtil.Instance = new();

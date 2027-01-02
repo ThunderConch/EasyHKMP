@@ -8,6 +8,7 @@ using Hkmp.Ui;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnitySceneManager = UnityEngine.SceneManagement.SceneManager;
+using PauseManager = Hkmp.Game.Client.PauseManager;
 using static UnityEngine.Mathf;
 
 namespace EasyHKMP.HybridCoop.TrialOfRivals;
@@ -37,8 +38,10 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
 
     /// <summary>Whether the round has begun, including its countdown and combat lockouts.</summary>
     public bool IsMatchActive { get; private set; }
-    /// <summary>Whether the temporary loadout or pending blue mask restoration blocks saving.</summary>
+    /// <summary>Whether the temporary loadout or pending blue mask restoration is still in effect.</summary>
     public bool IsLoadoutActive => _loadout.SaveLocked;
+    /// <summary>Whether saving now would store temporary Trial values.</summary>
+    public bool BlocksSaving => _loadout.BlocksSaving();
     internal bool IsPrepPhase { get; private set; }
     internal bool TrialSkinPickerLocked => _handshake.GuestInputLocked || IsMatchActive;
     internal bool HasPendingEntry => _entry.Pending(Time.unscaledTime) || _pendingStartAfterWarp ||
@@ -125,6 +128,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
     private float _roarStartedAt = -10f;
     private float _roarLockUntil;
     private float _knockbackUntil;
+    private bool _promptSeated;
     private bool _localInRoarAnim;
     private float _remoteArmorRatio = 1f;
     private int _remoteMasks = 9;
@@ -196,6 +200,8 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         On.HeroController.CanNailCharge += OnCanNailCharge;
         On.HeroController.CanDreamNail += OnCanDreamNail;
         On.HeroController.Move += OnMove;
+        On.HeroController.Jump += OnJump;
+        On.HeroController.JumpReleased += OnJumpReleased;
     }
 
     private bool CanStartTransition() {
@@ -271,6 +277,9 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
             CleanupMatchState();
     }
 
+    private static bool IsSeated => PlayerData.instance?.atBench == true &&
+        HeroController.SilentInstance && HeroController.SilentInstance.controlReqlinquished;
+
     private void AcceptIncomingOffer() {
         if (Summoning || !CanStartTransition() || IsInVanillaColosseumArena() ||
             !_entry.BeginAcceptance(Time.unscaledTime)) return;
@@ -285,6 +294,9 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
     private bool EnterArenaPrep(int maxStocks, uint sessionId) {
         if (Summoning || !CanStartTransition() || IsInVanillaColosseumArena()) return false;
         try {
+            // The world keeps running behind the pause menu, so a partner can accept while it is open. Entering
+            // another scene closes the menu but leaves GameManager.isPaused set, and the knight ignores all input.
+            PauseManager.ImmediateUnpauseIfPaused();
             return BeginEntry(maxStocks, sessionId);
         } catch (Exception ex) {
             // The caller must still close this exact invite and notify the peer.
@@ -382,6 +394,9 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         }
 
         DisableVanillaColosseumWaves();
+        // The result receipt expires in 12 seconds. A menu left open after the last hit must not hold up the next
+        // preparation round for that long, because both players would lose the series.
+        PauseManager.ImmediateUnpauseIfPaused();
         yield return WaitUntilSceneSettled();
         hero = HeroController.SilentInstance;
         if (!hero || !IsSceneSettled() || UnitySceneManager.GetActiveScene().name != ArenaScene ||
@@ -482,7 +497,18 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         _beginArenaCoroutine = null;
     }
 
-    private void LeaveTrialAndReturn() {
+    private static string ConnectionTooSlow => CoopText.Pick(
+        "The connection was too slow to start the duel — returning.",
+        "연결 응답이 늦어 결투를 중단하고 복귀합니다.");
+
+    private void LeaveTrialAndReturn() => LeaveTrialAndReturn(null);
+
+    // The reason is shown after the return, because the arena hides all prompts.
+    private void LeaveTrialAndReturn(string reason) {
+        if (reason != null) {
+            _postCleanupPrompt = reason;
+            _postCleanupPromptSeconds = 4f;
+        }
         if (_activeSessionId != 0) NotifyTrialExit(_activeSessionId);
         ReturnToOriginScene();
     }
@@ -803,9 +829,11 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         // Only a live, initialized countdown may attest readiness to the other player.
         while (true) {
             float now = Time.unscaledTime;
+            // Both players are released at the same moment. An open pause menu would miss it and void the duel.
+            PauseManager.ImmediateUnpauseIfPaused();
             if (clock.Expired(now) || _transport == null || !_transport.IsConnected) {
                 _countdownCoroutine = null;
-                LeaveTrialAndReturn();
+                LeaveTrialAndReturn(ConnectionTooSlow);
                 yield break;
             }
             if (now >= nextBeatAt && nextBeat < pitches.Length) {
@@ -940,6 +968,11 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         }
 
         if (IsSceneSettled() && CanStartTransition()) _entry.Arrive(now);
+        // A profile can wake up on a bench. Without a word, both players would wait for the whole loading limit.
+        else if (_entry.TakeSeatHint(IsSceneSettled() && IsSeated)) {
+            _hud.ShowTransientPrompt(CoopText.Pick("Stand up from the bench to enter the duel.",
+                "벤치에서 일어나면 결투에 입장할 수 있습니다."), 5f);
+        }
         bool waitingForHost = _entry.WaitingForHost;
         if (_entry.ExpireLaunch(now)) {
             _hud.ShowTransientPrompt(waitingForHost
@@ -972,6 +1005,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
             } else if (_entry.ShouldAutoAccept(now) && IsSceneSettled()) {
                 AcceptIncomingOffer();
             } else if (_entry.Incoming) {
+                if (_promptSeated != IsSeated) UpdatePrepPrompt();
                 var cfg = HybridCoopManager.Instance?.Config;
                 KeyCode acc = cfg != null ? cfg.AcceptKey : KeyCode.Y;
                 bool otherModalActive = HybridCoopManager.Instance?.NpcVoteUI?.IsVisible == true ||
@@ -1027,7 +1061,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                 }
             } else if (_handshake.GuestActivationExpired(now)) {
                 // The receipt is binding. Never silently release it into a second match.
-                LeaveTrialAndReturn();
+                LeaveTrialAndReturn(ConnectionTooSlow);
             } else {
                 uint id = _handshake.GuestLockedProposalId;
                 if (_handshake.GuestCheckCommitTimeout(now)) RejectStart(id);
@@ -1039,7 +1073,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         // or failing setup must not leave the save and movement locks in place.
         if (_inCountdown) {
             if (_handshake.Countdown.Expired(now) || _transport == null || !_transport.IsConnected)
-                LeaveTrialAndReturn();
+                LeaveTrialAndReturn(ConnectionTooSlow);
             return;
         }
         if (!IsMatchActive) return;
@@ -1137,8 +1171,12 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
     private void UpdatePrepPrompt() {
         // Zero text UI during arena prep phase; minimal prompt only for pre-entry invite consent.
         if (_entry.Incoming) {
+            // A seated knight cannot enter the arena, so the keys alone would seem broken.
+            _promptSeated = IsSeated;
             // 5-06: Mention both keyboard [F] and gamepad [↑+Map] accept inputs accurately.
-            _hud.PrepPrompt = CoopText.Pick(
+            _hud.PrepPrompt = _promptSeated ? CoopText.Pick(
+                "Trial of Rivals invite — Stand up, then press [F / ↑+Map] to accept",
+                "결투의 시련 초대 — 벤치에서 일어난 뒤 [F / ↑+지도] 키로 수락") : CoopText.Pick(
                 "Trial of Rivals invite — Press [F / ↑+Map] to accept",
                 "결투의 시련 초대 — [F / ↑+지도] 키로 수락");
         } else if (_entry.AwaitingConfirmation) {
@@ -1219,7 +1257,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
     // Incoming decisions can run before Update. Never let them clear an expired wait.
     private bool LeaveIfOutcomeExpired(float now) {
         if (!_series.OutcomeReceiptExpired(now)) return false;
-        LeaveTrialAndReturn();
+        LeaveTrialAndReturn(ConnectionTooSlow);
         return true;
     }
 
@@ -1603,6 +1641,27 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         orig(self, direction);
     }
 
+    // The game sets its own jump speed on every physics step of a held jump, so a single push at take-off is lost.
+    private void OnJump(On.HeroController.orig_Jump orig, HeroController self) {
+        orig(self);
+        if (!IsLocalBoss || _activeBoss?.Kind != BrawlBossKind.FalseKnight) return;
+        var body = self.GetComponent<Rigidbody2D>();
+        if (!body) return;
+        Vector2 velocity = BrawlBossCommon.GetVelocity(body);
+        float vy = TrialBossMotion.LeapSpeed(velocity.y);
+        if (vy > velocity.y) SetVelocity(body, new Vector2(velocity.x, vy));
+    }
+
+    // The game runs this on every frame without the jump key and stops any rise once the last jump was long enough.
+    private void OnJumpReleased(On.HeroController.orig_JumpReleased orig, HeroController self) {
+        var body = self.GetComponent<Rigidbody2D>();
+        float vy = body ? BrawlBossCommon.GetVelocity(body).y : 0f;
+        orig(self);
+        if (!body || !TrialBossMotion.KeepsRise(vy, IsLocalBoss && _activeBoss?.IsInAttackAction == true,
+                IsMatchActive && Time.unscaledTime < _knockbackUntil)) return;
+        SetVelocity(body, new Vector2(BrawlBossCommon.GetVelocity(body).x, vy));
+    }
+
     #endregion
 
     #region Boss Jar & Transform Lifecycle
@@ -1712,12 +1771,13 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                         ? _roundStartBlueMasks
                         : (isJoni ? Max(0, Max(1, data.joniHealthBlue) - 1) : 0)
                           + (data.equippedCharm_8 ? 2 : 0) + (data.equippedCharm_9 ? 4 : 0);
-                    if (!TrialBossTransition.FillMasks(whiteTarget, () => data.health, () => hero.AddHealth(1)) ||
-                        !TrialBossTransition.FillMasks(blueTarget, () => data.healthBlue,
-                            () => EventRegister.SendEvent("ADD BLUE HEALTH"))) {
-                        LeaveTrialAndReturn();
-                        return;
-                    }
+                    // The HUD can ignore a mask event while it is being rebuilt. The count is what matters for
+                    // the duel, so set it directly rather than throwing both players out of the match.
+                    if (!TrialBossTransition.FillMasks(whiteTarget, () => data.health, () => hero.AddHealth(1)))
+                        data.health = Max(data.health, whiteTarget);
+                    if (!TrialBossTransition.FillMasks(blueTarget, () => data.healthBlue,
+                            () => EventRegister.SendEvent("ADD BLUE HEALTH")))
+                        data.healthBlue = Max(data.healthBlue, blueTarget);
                     SyncLocalStockHud(force: true, shockwave: false);
                 }
             }
@@ -1727,8 +1787,9 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                 _restoringFromBoss = false;
             }
             hero.CancelSuperDash();
-            try { hero.spellControl?.SendEvent("FOCUS CANCEL"); } catch { }
         }
+        // The roar locks both players, so neither may keep healing through it.
+        try { hero.spellControl?.SendEvent("FOCUS CANCEL"); } catch { }
 
         if (!isLocal) {
             PlayLocalForcedAnimation(hero, "Roar Lock");
@@ -1990,7 +2051,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
                 uint inviteId = ms.Position + 4 <= ms.Length ? r.ReadUInt32() : 0u;
                 bool fromLobby = ms.Position < ms.Length && r.ReadBoolean();
                 if (inviteId == 0u || _closedSessionIds.Contains(inviteId)) break;
-                if (_entry.AwaitingConfirmation) {
+                if (_entry.AwaitingConfirmation && Time.unscaledTime < _entry.ExpiresAt) {
                     // A retransmit or a crossed offer cannot replace an accepted invitation.
                     if (_entry.InviteId != inviteId)
                         SendPacket(TrialEvent.DeclineEntry, w => w.Write(inviteId));
@@ -3007,6 +3068,8 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
         On.HeroController.CanNailCharge -= OnCanNailCharge;
         On.HeroController.CanDreamNail -= OnCanDreamNail;
         On.HeroController.Move -= OnMove;
+        On.HeroController.Jump -= OnJump;
+        On.HeroController.JumpReleased -= OnJumpReleased;
     }
 
     private sealed class GroggyHurtboxResponder : MonoBehaviour, IHitResponder {

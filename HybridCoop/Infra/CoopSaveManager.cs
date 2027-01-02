@@ -438,7 +438,7 @@ namespace EasyHKMP.HybridCoop.Infra
             int slotId, Action<bool> callback)
         {
             // Never persist temporary standardized Trial of Rivals loadout onto any save file.
-            if (HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive == true)
+            if (HybridCoopManager.Instance?.TrialOfRivals?.BlocksSaving == true)
             {
                 if (callback != null)
                     MonoBehaviourUtil.Instance.StartCoroutine(CompleteSave(callback, false));
@@ -487,7 +487,7 @@ namespace EasyHKMP.HybridCoop.Infra
                     {
                         bool current = UsesDedicatedProfiles && CoopSlotOperation.CanCommit(
                             slotId, _protectedSlot, epoch, _trialSaveEpoch, player, PlayerData.instance) &&
-                            HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive != true;
+                            HybridCoopManager.Instance?.TrialOfRivals?.BlocksSaving != true;
                         if (saved && current)
                         {
                             var local = captured.Players.Find(p => p.SteamId == owner);
@@ -573,7 +573,7 @@ namespace EasyHKMP.HybridCoop.Infra
 
         private bool SaveBenchListOnly(int slotId, bool dedicated)
         {
-            if (HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive == true ||
+            if (HybridCoopManager.Instance?.TrialOfRivals?.BlocksSaving == true ||
                 EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession) return false;
             if (slotId <= 0 || MetadataLoadFailed) return false;
             string path = GetCoopSavePath(slotId, dedicated);
@@ -599,7 +599,7 @@ namespace EasyHKMP.HybridCoop.Infra
 
         private bool SaveSnapshot(int slotId, bool dedicated)
         {
-            if (HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive == true ||
+            if (HybridCoopManager.Instance?.TrialOfRivals?.BlocksSaving == true ||
                 EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession) return false;
             if (slotId <= 0 || PlayerData.instance == null) return false;
             if (!CoopSlotMetadataStore.TryCaptureForSave(() => BuildSnapshotModel(slotId, dedicated),
@@ -610,7 +610,7 @@ namespace EasyHKMP.HybridCoop.Infra
         private bool SaveCapturedSnapshot(int slotId, bool dedicated, HybridCoopSaveFile save)
         {
             if (save == null || slotId <= 0) return false;
-            if (HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive == true ||
+            if (HybridCoopManager.Instance?.TrialOfRivals?.BlocksSaving == true ||
                 EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.IsTrialOnlySession) return false;
             string path = GetCoopSavePath(slotId, dedicated);
             try
@@ -636,7 +636,7 @@ namespace EasyHKMP.HybridCoop.Infra
         private HybridCoopSaveFile BuildSnapshotModel(int slotId, bool dedicated)
         {
             if (slotId <= 0 || PlayerData.instance == null ||
-                HybridCoopManager.Instance?.TrialOfRivals?.IsLoadoutActive == true) return null;
+                HybridCoopManager.Instance?.TrialOfRivals?.BlocksSaving == true) return null;
             if (MetadataLoadFailed)
                 throw new IOException("The profile was not loaded completely. Reload the profile before saving.");
             string path = GetCoopSavePath(slotId, dedicated);
@@ -713,8 +713,13 @@ namespace EasyHKMP.HybridCoop.Infra
         {
             if (dedicated)
                 CoopSaveJournal.Recover(path, DatPath(slotId), json => ParseSnapshot(json, slotId));
-            string text = CoopSlotMetadataStore.ReadOptionalText(path);
-            return text == null ? null : ParseSnapshot(text, slotId);
+            return CoopSlotMetadataStore.ReadOrSetAside(path, text => ParseSnapshot(text, slotId), kept =>
+            {
+                Logger.LogWarn($"[HybridCoop] Damaged co-op data of slot {slotId} was kept as {Path.GetFileName(kept)}");
+                Hkmp.Ui.UiManager.InternalChatBox?.AddMessage(Hkmp.Ui.CoopText.Pick(
+                    "The co-op data of this profile was damaged. It was kept as a backup and the game save is used.",
+                    "이 프로필의 코옵 기록이 손상되어 백업으로 보관하고, 게임 저장 기준으로 계속합니다."));
+            });
         }
 
         private void LoadSnapshot(int slotId)

@@ -161,7 +161,7 @@ try {
     # CASE 2: I-01 backup write failure aborts cleanly
     $c2 = New-GameCopy 'bakfail'
     $van2 = Get-Sha (Join-Path $c2.Managed 'Assembly-CSharp.dll')
-    New-Item -ItemType Directory -Path (Join-Path $c2.Managed 'EasyHKMP-backups\Assembly-CSharp.dll.vanilla.bak.tmp') -Force | Out-Null
+    [IO.File]::WriteAllText((Join-Path $c2.Managed 'EasyHKMP-backups'), 'a file, not a folder')
     $r = Run-Inst $c2
     if ($r.Code -eq 0) { throw "FAIL I-01: backup write failure returned rc=0!" }
     if ((Get-Sha (Join-Path $c2.Managed 'Assembly-CSharp.dll')) -ne $van2) { throw "FAIL I-01: game DLL changed on backup failure!" }
@@ -508,6 +508,89 @@ try {
         throw 'I-30 failed rollback lost a recovery source or returned success'
     }
     Write-Host 'PASS: Windows I-30 failed rollback preserves the original backup and matching snapshot'
+
+    # CASE 19: a temporary backup left by a closed window must not block later runs.
+    $c19 = New-GameCopy 'old-backup-temp'
+    $tmp19 = Join-Path $c19.Managed 'EasyHKMP-backups\Assembly-CSharp.dll.vanilla.bak.tmp'
+    New-Item -ItemType Directory -Path (Split-Path $tmp19) | Out-Null
+    [IO.File]::WriteAllText($tmp19, 'interrupted')
+    $r = Run-Inst $c19
+    if ($r.Code -ne 0 -or [IO.File]::ReadAllText($tmp19) -ne 'interrupted') { throw "R7-04 old temporary backup blocks installation: $($r.Out)" }
+    Write-Host 'PASS: Windows R7-04 interrupted backup does not block installation'
+
+    # CASE 20: Steam replaces the main file AND a sibling. Those are the originals from then on.
+    foreach ($again20 in 'reinstall', 'remove') {
+        $c20 = New-GameCopy "steam-$again20"
+        if ((Run-Inst $c20).Code -ne 0) { throw 'R7-05 initial install failed' }
+        $main20 = Join-Path $c20.Managed 'Assembly-CSharp.dll'
+        $sib20 = Join-Path $c20.Managed 'Mono.Cecil.dll'
+        New-FakeDll $main20 'VANILLA-NEXT-BUILD' $false
+        New-ValidClrDll $sib20 'VANILLA-CECIL-NEXT-BUILD'
+        $newMain20 = Get-Sha $main20; $newSib20 = Get-Sha $sib20
+        if ($again20 -eq 'reinstall') {
+            $r = Run-Inst $c20
+            if ($r.Code -ne 0 -or (Get-Sha $sib20) -ne $api11) { throw "R7-05 reinstall after a Steam update: $($r.Out)" }
+        }
+        $r = Run-Inst $c20 -Uninstall
+        if ($r.Code -ne 0 -or (Get-Sha $main20) -ne $newMain20 -or (Get-Sha $sib20) -ne $newSib20 -or
+            (Test-Path (Join-Path $c20.Managed 'EasyHKMP-install-manifest.tsv'))) {
+            throw "R7-05 $again20 after a Steam update: rc=$($r.Code) $($r.Out)"
+        }
+    }
+    Write-Host 'PASS: Windows R7-05 files of a Steam update survive reinstall and removal (rc=0)'
+
+    # CASE 21: a lost sibling backup does not stop an update that leaves that sibling as it is.
+    $c21 = New-GameCopy 'lost-backup'
+    if ((Run-Inst $c21).Code -ne 0) { throw 'R7-06 initial install failed' }
+    $sib21 = Join-Path $c21.Managed 'Mono.Cecil.dll'
+    $other21 = Join-Path $c21.Managed 'MonoMod.Utils.dll'
+    Remove-Item -LiteralPath (Join-Path $c21.Managed 'EasyHKMP-backups\Mono.Cecil.dll.vanilla.bak'), $other21
+    $r = Run-Inst $c21
+    if ($r.Code -ne 0 -or -not (Test-Path -LiteralPath $other21)) { throw "R7-06 lost backup blocks an update: $($r.Out)" }
+    Remove-Item -LiteralPath $other21
+    [IO.File]::WriteAllText($sib21, 'changed')
+    $r = Run-Inst $c21
+    if ($r.Code -ne 1 -or [IO.File]::ReadAllText($sib21) -ne 'changed') { throw 'R7-06 unknown sibling without backup was replaced' }
+    Write-Host 'PASS: Windows R7-06 lost sibling backup blocks only a real replacement'
+
+    # CASE 23: removal never overwrites a main file that another tool installed.
+    $c23 = New-GameCopy 'external-uninstall'
+    if ((Run-Inst $c23).Code -ne 0) { throw 'R7-20 initial install failed' }
+    $main23 = Join-Path $c23.Managed 'Assembly-CSharp.dll'
+    New-FakeDll $main23 'EXTERNAL-API-NEWER' $true
+    $ext23 = Get-Sha $main23
+    $r = Run-Inst $c23 -Uninstall
+    if ($r.Code -ne 2 -or (Get-Sha $main23) -ne $ext23 -or
+        -not (Test-Path (Join-Path $c23.Managed 'EasyHKMP-backups\Assembly-CSharp.dll.vanilla.bak')) -or
+        -not (Test-Path (Join-Path $c23.Managed 'EasyHKMP-install-manifest.tsv'))) {
+        throw "R7-20 removal replaced an external main file: rc=$($r.Code) $($r.Out)"
+    }
+    Write-Host 'PASS: Windows R7-20 removal keeps an external main file'
+
+    # CASE 22: Ctrl+C stops the pipeline: no catch block runs, only finally blocks do.
+    $c22 = New-GameCopy 'ctrl-c'
+    $before22 = @(Get-ChildItem $c22.Managed -Recurse -File | ForEach-Object { "$($_.FullName) $(Get-Sha $_.FullName)" })
+    $mark22 = Join-Path $root 'ctrl-c.mark'
+    $copy22 = 'Copy-Item -LiteralPath $apiFile.FullName -Destination $dest -Force -ErrorAction Stop'
+    if (-not $raw.Contains($copy22)) { throw 'R7-08 fixture: copy step not found' }
+    $script22 = Join-Path $work 'ctrl-c.ps1'
+    [IO.File]::WriteAllText($script22, $raw.Replace($copy22,
+        "$copy22; if (`$apiFile.Name -eq 'Assembly-CSharp.dll') { [IO.File]::WriteAllText('$mark22', 'x'); Start-Sleep 60 }"),
+        (New-Object Text.UTF8Encoding $true))
+    $ps22 = [PowerShell]::Create()
+    try {
+        [void]$ps22.AddCommand($script22).AddParameters(@{ SteamPath = (Join-Path $root 'nosteam'); StoreSavePath = (Join-Path $root 'nostore')
+            StoreDrives = (Join-Path $root 'nostore'); GamePath = $c22.Game; SavePath = $c22.Saves; BackupRoot = $c22.Backups
+            LumaflyPath = $c22.Lumafly; Install = $true })
+        $run22 = $ps22.BeginInvoke()
+        $end22 = (Get-Date).AddSeconds(50)
+        while (-not (Test-Path $mark22) -and -not $run22.IsCompleted -and (Get-Date) -lt $end22) { Start-Sleep -Milliseconds 50 }
+        if (-not (Test-Path $mark22)) { throw "R7-08 fixture did not reach the copy step: $($ps22.Streams.Error)" }
+        $ps22.Stop()
+    } finally { $ps22.Dispose() }
+    $after22 = @(Get-ChildItem $c22.Managed -Recurse -File | ForEach-Object { "$($_.FullName) $(Get-Sha $_.FullName)" })
+    if (Compare-Object $before22 $after22) { throw 'R7-08 Ctrl+C left a partly installed game' }
+    Write-Host 'PASS: Windows R7-08 Ctrl+C during the copy restores every file'
 
     Write-Host "`nALL WINDOWS INSTALLER TORTURE TESTS PASSED!" -ForegroundColor Green
 } finally {

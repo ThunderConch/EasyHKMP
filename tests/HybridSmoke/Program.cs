@@ -1000,15 +1000,16 @@ Gameplay.Run(Check);
         string mfPath = Path.Combine(updManaged, "EasyHKMP-install-manifest.tsv");
         File.WriteAllText(mfPath, "# header\r\nMOD_FILE\tMods/HKMP/HKMP.dll\t-\toldsha\t-\r\n");
 
-        // I-20: Obstruct manifest temp path with a directory -> ReplaceFiles MUST throw AND roll back HKMP.dll!
-        Directory.CreateDirectory(mfPath + ".upd.tmp");
+        // I-20: A manifest with two records for one file cannot be updated -> ReplaceFiles MUST throw AND roll back HKMP.dll!
+        string mfGood = File.ReadAllText(mfPath);
+        File.AppendAllText(mfPath, "MOD_FILE\tMods/HKMP/HKMP.dll\t-\tduplicate\t-\r\n");
         bool threwOnBlocked = false;
         try {
             Hkmp.Util.UpdaterFileSwap.ReplaceFiles(new Dictionary<string, byte[]> { ["HKMP.dll"] = newDll }, updMod);
         } catch {
             threwOnBlocked = true;
         }
-        Directory.Delete(mfPath + ".upd.tmp", true);
+        File.WriteAllText(mfPath, mfGood);
         Check(threwOnBlocked && File.ReadAllBytes(Path.Combine(updMod, "HKMP.dll")).SequenceEqual(oldDll),
             "I-20: UpdaterFileSwap.ReplaceFiles throws and rolls back HKMP.dll when manifest update fails");
 
@@ -1062,6 +1063,7 @@ Gameplay.Run(Check);
     EasyHKMP.HybridCoop.TrialOfRivals.TrialOfRivalsManager.VerifyProductionCleanupMatchState(Check);
 }
 
+SourceContract.Run(Check);
 SaveRegression.Run(Check);
 ShadeRegression.Run(Check);
 EntryRegression.Run(Check);

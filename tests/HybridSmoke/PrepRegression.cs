@@ -86,6 +86,15 @@ internal static class PrepRegression {
         check(h.Probe(id, 10) == 0 && h.Expired(12) && !h.CanFight(12) && !h.ReceivePulse(id, 1, 0, 12),
             "PR-01: no usable RTT within the twelve-second window prevents a start");
         CheckCountdownLink(check);
+        var unscheduled = new TrialCountdown();
+        unscheduled.Begin(9, 0f);
+        check(!unscheduled.CanFight(1f), "R7-19: a countdown without a start time never opens combat");
+        var busy = new TrialPrepHandshake();
+        busy.Reset(false);
+        busy.GuestOnConfigSync(0, true);
+        check(!busy.GuestTryAckProposal(1, 1, 1, 1, 1, 1, false, 0f) && !busy.GuestInputLocked &&
+              busy.GuestTryAckProposal(1, 1, 1, 1, 1, 1, true, 0f) && busy.GuestInputLocked,
+            "R7-19: a guest who is not ready or still changing rules cannot be locked into a start");
         guest.Reset(false);
         check(!g.CanFight(20) && !g.Stamp(id, fresh, 20),
             "PR-01: next prep forgets the prior countdown");
