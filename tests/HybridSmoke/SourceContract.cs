@@ -23,7 +23,7 @@ internal static class SourceContract {
         // Both share one Steam lobby type. Only this text keeps the two editions apart.
         Has("EasyHKMPTransportAdapter.cs", "private const string ProtocolVersion = \"shade-", "SRC: this edition has its own protocol name");
         Has("EasyHKMPTransportAdapter.cs", "protected override string Version => ProtocolVersion;", "SRC: both addons announce the protocol", 2);
-        Has("BossArenaDetector.cs", "(refresh && Time.frameCount != _scanFrame) || scene.handle", "SRC: a requested boss scan is not older than this frame");
+        Has("BossArenaDetector.cs", "if (refresh || scene.handle != _cachedSceneHandle || now >= _nextScan)", "B-01: a requested boss scan always bypasses same-frame cache");
         Has("BossArenaDetector.cs", "\"Ruins2_03\" => !IsSavedAsDone(\"Battle Control\", sceneName)", "R7-09: one dead Watcher Knight does not close the room");
         Has("BossArenaDetector.cs", "\"Ruins1_23\" => !IsSavedAsDone(\"Battle Scene v2\", sceneName)", "R7-09: the other Soul Warrior does not close the room");
         Has("BossSummonManager.cs", "!BossArenaDetector.CanSummonInto(gate.targetScene)", "R7-09: the gate asks for the state of the room");
