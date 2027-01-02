@@ -369,18 +369,20 @@ move_other_hkmp() { # MODS
 # way of keeping such a version, which it then only replaces when the player clicks Update, Reset or Reinstall on HKMP.
 # Uses perl with core JSON::PP (never python3, which is only a stub on a fresh Mac).
 lumafly() { # check|change|check_remove|remove FOLDER [EXPECTED_SIG]
-    perl -MJSON::PP -MDigest::SHA=sha256_hex -MCwd=realpath -MFile::Copy=copy -MFile::Path=make_path -e '
+    perl -MJSON::PP -MDigest::SHA=sha256_hex -MCwd=realpath -MFile::Temp=tempfile -MFile::Path=make_path -e '
         use strict;
         use warnings;
         my ($action, $folder, $managed, $backup, $expected_sig, $stage) = @ARGV;
         $expected_sig = "" unless defined $expected_sig;
         my $settings_path = "$folder/HKInstallerSettings.json";
         my $mods_path = "$folder/InstalledMods.json";
+        my $before;
         sub read_json {
             my ($file) = @_;
-            open my $fh, "<", $file or exit 1;
+            open my $fh, "<", $file or exit (-e $file ? 4 : 1);
             local $/;
             my $raw = <$fh>;
+            $before = $raw if $file eq $mods_path;
             close $fh;
             $raw =~ s/^\xEF\xBB\xBF//;
             return JSON::PP->new->utf8->decode($raw);
@@ -390,23 +392,28 @@ lumafly() { # check|change|check_remove|remove FOLDER [EXPECTED_SIG]
             return "" if ref($e) ne "HASH";
             my @keys = sort keys %{$e};
             return "" if join(",", @keys) ne "Enabled,Installed,ModlinksMod,Pinned";
+            return "" if grep { !JSON::PP::is_bool($_) } values %{$e};
             my $canon = "Enabled=" . ($e->{Enabled} ? "True" : "False")
                       . ";Installed=" . ($e->{Installed} ? "True" : "False")
                       . ";ModlinksMod=" . ($e->{ModlinksMod} ? "True" : "False")
                       . ";Pinned=" . ($e->{Pinned} ? "True" : "False");
             return sha256_hex($canon);
         }
-        my $settings = eval { read_json($settings_path) } or exit 1;
-        my $mods = eval { read_json($mods_path) } or exit 1;
+        my $settings = eval { read_json($settings_path) };
+        exit 4 unless ref($settings) eq "HASH";
+        my $mods = eval { read_json($mods_path) };
+        exit 4 unless ref($mods) eq "HASH";
         my $used = $settings->{ManagedFolder};
         exit 1 if !defined $used || $used eq "";
         my $real_used = realpath($used);
         my $real_managed = realpath($managed);
         exit 1 if !defined $real_used || !defined $real_managed || $real_used ne $real_managed;
         if ($action eq "check_remove" || $action eq "remove") {
-            exit 2 if ref($mods->{NotInModlinksMods}) ne "HASH";
+            exit 2 unless defined $mods->{NotInModlinksMods};
+            exit 3 if ref($mods->{NotInModlinksMods}) ne "HASH";
+            exit 2 unless exists $mods->{NotInModlinksMods}{HKMP};
             my $entry = $mods->{NotInModlinksMods}{HKMP};
-            exit 2 if ref($entry) ne "HASH";
+            exit 3 if ref($entry) ne "HASH";
             exit 3 if !$entry->{ModlinksMod};
             if ($expected_sig eq "" || $expected_sig eq "-" || entry_sig($entry) ne lc($expected_sig)) {
                 exit 3;
@@ -414,17 +421,26 @@ lumafly() { # check|change|check_remove|remove FOLDER [EXPECTED_SIG]
             exit 0 if $action eq "check_remove";
             delete $mods->{NotInModlinksMods}{HKMP};
             my $out = JSON::PP->new->utf8->pretty->indent_length(2)->space_before(0)->canonical->encode($mods);
-            open my $ofh, ">", "$mods_path.new" or die "write failed: $!\n";
+            my ($ofh, $tmp) = tempfile(".EasyHKMP-XXXXXXXX", DIR => $folder, UNLINK => 1);
             print {$ofh} $out or die "write failed: $!\n";
             close $ofh or die "close failed: $!\n";
-            rename("$mods_path.new", $mods_path) or die "rename failed: $!\n";
+            open my $current, "<", $mods_path or exit 4;
+            local $/;
+            exit 3 if <$current> ne $before;
+            close $current;
+            rename($tmp, $mods_path) or die "rename failed: $!\n";
             exit 0;
         }
         exit 1 if ref($mods->{Mods}) ne "HASH" || !exists $mods->{Mods}{HKMP};
         exit 0 if $action eq "check";
 
+        my $custom = $mods->{NotInModlinksMods};
+        exit 3 if defined($custom) && (ref($custom) ne "HASH" || exists $custom->{HKMP});
         make_path($backup);
-        copy($mods_path, "$backup/Lumafly InstalledMods.json") or die "copy failed: $!\n";
+        use Fcntl qw(O_WRONLY O_CREAT O_EXCL);
+        sysopen my $saved, "$backup/Lumafly InstalledMods.json", O_WRONLY|O_CREAT|O_EXCL, 0600 or exit 4;
+        print {$saved} $before or exit 4;
+        close $saved or exit 4;
         my $old = delete $mods->{Mods}{HKMP};
         $mods->{NotInModlinksMods} = {} if ref($mods->{NotInModlinksMods}) ne "HASH";
         my $pinned = (ref($old) eq "HASH" && $old->{Pinned}) ? JSON::PP::true : JSON::PP::false;

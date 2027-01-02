@@ -122,7 +122,7 @@ internal sealed class TrialEntry {
         InviteId = 0;
         Incoming = AwaitingConfirmation = false;
         _launchUntil = _hostDueUntil = ExpiresAt = 0f;
-        _waitForHost = _fromLobby = _inputArmed = _launchLoading = _inviteLoading = false;
+        _waitForHost = _fromLobby = _inputArmed = _launchLoading = _inviteLoading = _seatHintGiven = false;
     }
 
     internal static bool MatchesSession(uint inviteId, uint sessionId) =>

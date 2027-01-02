@@ -283,7 +283,7 @@ move_other_hkmp() { # MODS
 # way of keeping such a version, which it then only replaces when the player clicks Update, Reset or Reinstall on HKMP.
 lumafly() { # check|change|check_remove|remove [EXPECTED_SIG]
     python3 -I - "$1" "$LUMAFLY" "$MANAGED" "${BACKUP:-}" "${2:-}" "${3:-}" << 'PYTHON'
-import hashlib, json, os, shutil, sys
+import hashlib, json, os, sys, tempfile
 action, folder, managed, backup, expected_sig, stage = sys.argv[1:]
 path = os.path.join(folder, 'InstalledMods.json')
 def read(name):
@@ -294,20 +294,32 @@ def entry_sig(entry):
         return ''
     if sorted(entry.keys()) != ['Enabled', 'Installed', 'ModlinksMod', 'Pinned']:
         return ''
+    if any(type(v) is not bool for v in entry.values()):
+        return ''
     canon = f"Enabled={bool(entry['Enabled'])};Installed={bool(entry['Installed'])};ModlinksMod={bool(entry['ModlinksMod'])};Pinned={bool(entry['Pinned'])}"
     return hashlib.sha256(canon.encode('utf-8')).hexdigest()
 try:
     used = read(os.path.join(folder, 'HKInstallerSettings.json')).get('ManagedFolder')
-    mods = read(path)
+    with open(path, 'rb') as source:
+        before = source.read()
+    mods = json.loads(before.decode('utf-8-sig'))
+    if not isinstance(mods, dict):
+        sys.exit(4)
 except FileNotFoundError:
     sys.exit(1)
+except (OSError, ValueError, AttributeError):
+    sys.exit(4)
+if not isinstance(used, str):
+    sys.exit(4)
 if not used or os.path.realpath(used) != os.path.realpath(managed):
     sys.exit(1)
 if action in ('check_remove', 'remove'):
     custom = mods.get('NotInModlinksMods')
-    entry = custom.get('HKMP') if isinstance(custom, dict) else None
-    if not isinstance(entry, dict):
+    if custom is None or (isinstance(custom, dict) and 'HKMP' not in custom):
         sys.exit(2)
+    if not isinstance(custom, dict) or not isinstance(custom['HKMP'], dict):
+        sys.exit(3)
+    entry = custom['HKMP']
     if not entry.get('ModlinksMod'):
         sys.exit(3)
     if not expected_sig or expected_sig == '-' or entry_sig(entry) != expected_sig.lower():
@@ -315,16 +327,28 @@ if action in ('check_remove', 'remove'):
     if action == 'check_remove':
         sys.exit(0)
     custom.pop('HKMP', None)
-    with open(path + '.new', 'w', encoding='utf-8') as file:
-        json.dump(mods, file, indent=2, ensure_ascii=False)
-    os.replace(path + '.new', path)
+    fd, pending = tempfile.mkstemp(dir=folder, prefix='.EasyHKMP-')
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as file:
+            json.dump(mods, file, indent=2, ensure_ascii=False)
+        with open(path, 'rb') as source:
+            if source.read() != before:
+                sys.exit(3)
+        os.replace(pending, path)
+    finally:
+        if os.path.exists(pending):
+            os.unlink(pending)
     sys.exit(0)
 if 'HKMP' not in (mods.get('Mods') or {}):
     sys.exit(1)
 if action == 'check':
     sys.exit(0)
+custom = mods.get('NotInModlinksMods')
+if custom is not None and (not isinstance(custom, dict) or 'HKMP' in custom):
+    sys.exit(3)
 os.makedirs(backup, exist_ok=True)
-shutil.copy2(path, os.path.join(backup, 'Lumafly InstalledMods.json'))
+with open(os.path.join(backup, 'Lumafly InstalledMods.json'), 'xb') as saved:
+    saved.write(before)
 old = mods['Mods'].pop('HKMP')
 if not isinstance(mods.get('NotInModlinksMods'), dict):
     mods['NotInModlinksMods'] = {}

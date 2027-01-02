@@ -440,6 +440,52 @@ SH
         { echo "FAIL [$mode] I-27 Lumafly write must be deferred"; cat "$ROOT/out.log"; exit 1; }
     echo "PASS [$mode]: I-27 failed manifest update keeps Lumafly list intact"
 
+    # A real register/remove cycle must not use Lumafly's own pending list as scratch space.
+    local cycle="$patched_dir/luma-cycle.sh"
+    sed '/^main "\$@"/d' "$work_script" > "$cycle"
+    cat >> "$cycle" <<'SH'
+MANAGED=.
+LUMAFLY="$HOME/.config/HKModInstaller"
+BACKUP="$HOME/cycle-backup"
+lumafly_running() { return 1; }
+manifest_set() { printf '%s' "$5" > "$HOME/signature"; }
+list="$LUMAFLY/InstalledMods.json"
+printf '{"Mods":{"HKMP":{"Pinned":true},"Other":{}}}' > "$list"
+printf 'pending user edit' > "$list.new"
+register_with_lumafly
+sig=$(cat "$HOME/signature") || exit 2
+[ -n "$sig" ] || exit 3
+cp "$list" "$HOME/registered" || exit 4
+unregister_from_lumafly 1 "$sig" || exit 5
+python3 -I - "$list" <<'PY'
+import json, sys
+mods = json.load(open(sys.argv[1]))
+assert 'Other' in mods['Mods'] and 'HKMP' not in mods['NotInModlinksMods']
+PY
+[ "$?" = 0 ] || exit 6
+[ -f "$list.new" ] && [ "$(cat "$list.new")" = 'pending user edit' ] || echo LOST_PENDING
+printf '{broken' > "$list"
+unregister_from_lumafly 1 "$sig" && echo INVALID_REPORTED_SUCCESS
+cp "$HOME/registered" "$list"
+python3 -I - "$list" <<'PY'
+import json, sys
+p = sys.argv[1]
+mods = json.load(open(p))
+mods['NotInModlinksMods']['HKMP']['Enabled'] = 'false'
+json.dump(mods, open(p, 'w'))
+PY
+unregister_from_lumafly 1 "$sig" && echo CHANGED_ENTRY_REMOVED
+printf '{"Mods":{"HKMP":{}},"NotInModlinksMods":{"HKMP":{"custom":"keep"}}}' > "$list"
+cp "$list" "$HOME/conflicting"
+(register_with_lumafly)
+cmp -s "$list" "$HOME/conflicting" || echo CUSTOM_OVERWRITTEN
+exit 0
+SH
+    HOME="$lhome" bash "$cycle" > "$ROOT/cycle.log" 2>&1
+    [ "$?" = 0 ] && ! grep -Eq '^(LOST_PENDING|INVALID_REPORTED_SUCCESS|CHANGED_ENTRY_REMOVED|CUSTOM_OVERWRITTEN)' "$ROOT/cycle.log" ||
+        { echo "FAIL [$mode] Lumafly ownership and pending list"; cat "$ROOT/cycle.log"; exit 1; }
+    echo "PASS [$mode]: Lumafly registration, removal, pending list, malformed JSON and conflicting entry"
+
     # CASE 10: fail only the attempt to restore the original after an interrupted installation.
     local rb="$patched_dir/rollback.sh" m10="$ROOT/blocked-rollback-$mode"
     mkdir -p "$m10" || exit 1

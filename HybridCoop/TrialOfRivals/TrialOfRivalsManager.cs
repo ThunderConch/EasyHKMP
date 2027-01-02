@@ -205,10 +205,10 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
     }
 
     private bool CanStartTransition() {
-        if (_returnCoroutine != null) return false;
+        if (_returnCoroutine != null || !IsSceneSettled()) return false;
         var gm = GameManager.UnsafeInstance;
         var hero = HeroController.SilentInstance;
-        if (!gm || !hero || gm.profileID <= 0 || PlayerData.instance == null || _loadout.SaveLocked ||
+        if (!gm || !hero || gm.profileID <= 0 || PlayerData.instance == null || PlayerData.instance.atBench || _loadout.SaveLocked ||
             gm.IsInSceneTransition || hero.cState.dead || hero.controlReqlinquished) return false;
         if (HybridCoopManager.Instance?.Downed?.IsDowned == true) return false;
         return true;
@@ -277,8 +277,7 @@ public sealed partial class TrialOfRivalsManager : MonoBehaviour {
             CleanupMatchState();
     }
 
-    private static bool IsSeated => PlayerData.instance?.atBench == true &&
-        HeroController.SilentInstance && HeroController.SilentInstance.controlReqlinquished;
+    private static bool IsSeated => PlayerData.instance?.atBench == true && HeroController.SilentInstance;
 
     private void AcceptIncomingOffer() {
         if (Summoning || !CanStartTransition() || IsInVanillaColosseumArena() ||

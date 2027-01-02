@@ -11,6 +11,27 @@ Check(DuoAppearance.Matches(1, "same", 8, "same"), "same package at two local ID
 Check(!DuoAppearance.Matches(1, "one", 1, "two"), "different files can share a local ID");
 Check(DuoAppearance.Matches(237, null, 237, "mask"), "pending same-ID selection is reserved");
 
+// These Unity entry points have doubles in this assembly. Check their wiring separately.
+static string RuntimeSource(string name) {
+    using var stream = typeof(Program).Assembly.GetManifestResourceStream(name);
+    using var reader = new System.IO.StreamReader(stream!);
+    return reader.ReadToEnd();
+}
+Check(RuntimeSource("EasyHKMPTransportAdapter.cs").Contains("const string ProtocolVersion = \"trial-16\";"),
+    "R7: client and server must use this release channel");
+string arenaSource = RuntimeSource("BossArenaDetector.cs");
+Check(arenaSource.Contains("return !HasLiveRegularBoss(scene, refresh: true);") &&
+      arenaSource.Contains("if (refresh || scene.handle != _cachedSceneHandle"),
+    "R7: victory bypasses cached boss scans even on the same frame");
+string managerSource = RuntimeSource("TrialOfRivalsManager.cs");
+Check(managerSource.Contains("if (IsSceneSettled() && CanStartTransition()) _entry.Arrive(now);") &&
+      managerSource.Contains("_returnCoroutine != null || !IsSceneSettled()") &&
+      managerSource.Contains("PlayerData.instance.atBench || _loadout.SaveLocked") &&
+      managerSource.Contains("_entry.AwaitingConfirmation && Time.unscaledTime < _entry.ExpiresAt"),
+    "R7: loading, bench and expired confirmation cannot bypass entry guards");
+Check(RuntimeSource("DownedController.cs").Contains("TrialOfRivals?.IsEnteringFromLobby == true) return;"),
+    "R7: lobby entry defers the King's Pass shell");
+
 UpdaterRecoveryRegression.Run(Check);
 
 var firstSeat = new BenchVisit { Scene = "White_Palace_01", Marker = "RestBench", X = 17, Y = 9 };

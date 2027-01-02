@@ -103,6 +103,16 @@ internal static class EntryRegression {
             }
         }
 
+        var late = new TrialEntry();
+        late.BeginLobbyLaunch(false, true, 10f);
+        late.Arrive(308f);
+        check(late.ExpireLaunch(310f) && !late.EnteringFromLobby(310f),
+            "R7: exhausting the load budget does not start another five minutes of shell suppression");
+        late.BeginLobbyLaunch(false, true, 400f);
+        late.Arrive(401f);
+        check(late.ExpireLaunch(416f) && late.EnteringFromLobby(699f) && !late.EnteringFromLobby(700f),
+            "R7: a late host can still ask, but only inside the original lobby budget");
+
         var waiting = new TrialEntry();
         waiting.BeginLobbyLaunch(false, true, 0f);
         waiting.Arrive(20f);
@@ -120,17 +130,17 @@ internal static class EntryRegression {
               waiting.OwesDecline,
             "R6-01: a host who loads much longer needs a fresh yes, and an unanswered offer is declined");
 
-        var late = new TrialEntry();
-        late.BeginLobbyLaunch(false, true, 0f);
-        late.Arrive(20f);
-        late.ExpireLaunch(35f);
-        check(late.EnteringFromLobby(299f) && !late.EnteringFromLobby(300f),
+        var lateR7 = new TrialEntry();
+        lateR7.BeginLobbyLaunch(false, true, 0f);
+        lateR7.Arrive(20f);
+        lateR7.ExpireLaunch(35f);
+        check(lateR7.EnteringFromLobby(299f) && !lateR7.EnteringFromLobby(300f),
             "R7-17: the shell is held back no longer than the host's own loading limit");
-        late.Clear();
-        late.Open(26, true, true, 400f);
-        late.Arrive(405f);
-        late.Arrive(415f);
-        check(late.Pending(419.9f) && !late.Pending(420f), "R6-01: arriving twice does not renew an invite");
+        lateR7.Clear();
+        lateR7.Open(26, true, true, 400f);
+        lateR7.Arrive(405f);
+        lateR7.Arrive(415f);
+        check(lateR7.Pending(419.9f) && !lateR7.Pending(420f), "R6-01: arriving twice does not renew an invite");
 
         var seated = new TrialEntry();
         seated.BeginLobbyLaunch(false, true, 0f);
