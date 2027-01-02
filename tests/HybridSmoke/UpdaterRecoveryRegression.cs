@@ -48,18 +48,24 @@ internal static class UpdaterRecoveryRegression {
                 "I-31: restart removes only the proven owned old payload, preserving the changed dependency");
 
             var before = File.ReadAllText(manifest);
-            File.WriteAllText(manifest + ".upd.tmp", "pending");
+            string broken = before + $"MOD_FILE\tMods/HKMP/{mod}\t-\tduplicate\t-\n";
+            File.WriteAllText(manifest, broken);
             payload[mod] = Encoding.UTF8.GetBytes("another update");
             bool failed = false;
             try { UpdaterFileSwap.ReplaceFiles(payload, dir); }
-            catch (IOException) { failed = true; }
-            check(failed && File.ReadAllText(main) == "update" && File.ReadAllText(manifest) == before &&
-                  File.ReadAllText(manifest + ".upd.tmp") == "pending" && File.ReadAllText(external) == "custom library",
-                "I-31: a pre-existing temporary manifest survives failure and both payloads roll back");
-            File.Delete(manifest + ".upd.tmp");
+            catch (InvalidDataException) { failed = true; }
+            check(failed && File.ReadAllText(main) == "update" && File.ReadAllText(manifest) == broken &&
+                  File.ReadAllText(external) == "custom library",
+                "I-31: a manifest that cannot be updated rolls back both payloads");
+            File.WriteAllText(manifest, before);
 
-            check(UpdaterFileSwap.ReplaceFiles(payload, dir) == null,
-                "I-31: a clean managed update can schedule verified files for cleanup");
+            // The game was killed while an earlier update wrote its temporary manifest.
+            File.WriteAllText(manifest + ".upd.tmp", "pending");
+            check(UpdaterFileSwap.ReplaceFiles(payload, dir) == null && File.ReadAllText(main) == "another update" &&
+                  File.ReadAllText(manifest + ".upd.tmp") == "pending" &&
+                  Directory.GetFiles(Path.GetDirectoryName(manifest), "*.upd.*").Length == 1,
+                "R7-03: a temporary manifest from a killed update neither blocks later updates nor gets lost");
+            File.Delete(manifest + ".upd.tmp");
             var stage = Path.GetDirectoryName(Directory.GetFiles(dir, "committed.tsv", SearchOption.AllDirectories).Single());
             File.WriteAllText(main, "modified after commit");
             File.WriteAllText(Path.Combine(stage, dep + ".old"), "edited backup");

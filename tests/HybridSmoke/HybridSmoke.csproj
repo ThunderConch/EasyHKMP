@@ -21,4 +21,10 @@
     <Compile Include="../../HKMP/Util/ShadeUpdateChannel.cs" />
     <Compile Include="../../HybridCoop/Core/CoopSaveJournal.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="../../HybridCoop/EasyHKMPTransportAdapter.cs" LogicalName="EasyHKMPTransportAdapter.cs" />
+    <EmbeddedResource Include="../../HybridCoop/Core/BossArenaDetector.cs" LogicalName="BossArenaDetector.cs" />
+    <EmbeddedResource Include="../../HybridCoop/BossInstance/BossSummonManager.cs" LogicalName="BossSummonManager.cs" />
+    <EmbeddedResource Include="../../HybridCoop/Infra/CoopSaveManager.cs" LogicalName="CoopSaveManager.cs" />
+  </ItemGroup>
 </Project>

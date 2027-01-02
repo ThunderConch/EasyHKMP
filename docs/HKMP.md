@@ -217,7 +217,9 @@ python3 installer/package.py "/path/to/Managed"
 
 The packager writes `installer/EasyHKMP.zip` for local verification.
 On a dedicated Shade release, publish that archive as `EasyHKMP-shade.zip`
-under the tag matching this Shade build. Keep the original local file for the tests.
+under the tag matching this Shade build. Publish the single-file installers as
+`EasyHKMP-shade-Installer.exe`, `.command` and `.sh`. The launcher and the retry hints
+use those names, so that they never fetch the Trial edition. Keep the original local files for the tests.
 The in-game updater ignores the public Trial ZIP, a missing digest, or a URL that
 does not match the release tag and Shade asset name. If the latest release only
 contains Trial, no in-game Shade update is offered. Both players need the same build.

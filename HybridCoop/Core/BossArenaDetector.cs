@@ -122,6 +122,20 @@ namespace EasyHKMP.HybridCoop.Core
             return data != null && isUnbeaten(data);
         }
 
+        /// <summary>Checks from outside a room whether its battle can still be fought with a partner.</summary>
+        internal static bool CanSummonInto(string sceneName)
+        {
+            if (string.IsNullOrEmpty(sceneName) || PlayerData.instance == null) return false;
+            return sceneName switch
+            {
+                // These journal flags are set by the first kill: one of six Watcher Knights, or the other Soul
+                // Warrior. The room itself saves whether its own battle has ended.
+                "Ruins2_03" => !IsSavedAsDone("Battle Control", sceneName),
+                "Ruins1_23" => !IsSavedAsDone("Battle Scene v2", sceneName),
+                _ => IsRegularBossSceneUnbeaten(sceneName)
+            };
+        }
+
         private static readonly Dictionary<string, Func<PlayerData, bool>> RegularBossUnbeatenPredicates =
             new(StringComparer.Ordinal)
         {
